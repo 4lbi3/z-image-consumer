@@ -1,0 +1,94 @@
+{
+ "name": "vast-3060-12g",
+ "device_total": 12490440704,
+ "context_bytes": 118423552,
+ "disk_Bps": 3673854286.3815174,
+ "h2d_Bps": 13182023108.697628,
+ "block_a": 1.728861804454342e-05,
+ "block_b": 5.856097054412895e-10,
+ "text_layer_s": 0.004,
+ "step_extra_s": 0.08,
+ "step0_extra_s": 0.8,
+ "text_extra_s": 0.1,
+ "activation_a": 115343.36,
+ "activation_b": 0.0,
+ "vae_c": 0.0027672112631876565,
+ "vae_a": 0.546536113068611,
+ "vae_b": 0.04076090343137323,
+ "decode_bytes_per_pixel": 3200,
+ "decode_min_host_per_pixel": 1040,
+ "base_rss": 2578054119,
+ "pin_s_per_GiB": 0.7380435951054096,
+ "other_s": 0.273999999999998,
+ "overflow_s_per_GiB": 8.226830254573361,
+ "overflow_low": 0.5,
+ "overflow_high": 1.7,
+ "measured": {
+  "device": "NVIDIA GeForce RTX 3060",
+  "platform": "Linux-6.8.0-147-generic-x86_64-with-glibc2.35",
+  "torch": "2.15.0+cu132",
+  "block_s_by_tokens": {
+   "1056": 0.021439343923702836,
+   "2080": 0.0404292328748852,
+   "4128": 0.0820380779914558,
+   "6176": 0.12976772501133382,
+   "9344": 0.2116780101787299,
+   "12416": 0.30277064605616033,
+   "16512": 0.44649862102232873
+  },
+  "decode_s_by_pixels": {
+   "262144": 0.14808824216015637,
+   "589824": 0.3409979338757694,
+   "1048576": 0.6194169500377029,
+   "1638400": 1.0079416958615184
+  },
+  "overflow_probe": {
+   "seconds": 19.902302358997986,
+   "overflow_peak_device_MiB": 678,
+   "overflow_peak_host_MiB": 2306,
+   "overflow_held_MiB": 0
+  },
+  "image": {
+   "seconds": {
+    "encode": 2.26,
+    "denoise": 17.712,
+    "decode": 0.531,
+    "total": 21.767
+   },
+   "step_seconds": [
+    2.434,
+    2.175,
+    2.184,
+    2.185,
+    2.184,
+    2.188,
+    2.184,
+    2.178
+   ],
+   "memory": {
+    "torch_max_allocated_GiB": 4.524,
+    "torch_max_reserved_GiB": 4.641,
+    "process_peak_rss_GiB": 2.401,
+    "device_peak_MiB": {
+     "encode": 1107,
+     "denoise": 5063,
+     "decode": 4643,
+     "total": 5063
+    }
+   },
+   "io": {
+    "disk_bytes": 75557227480,
+    "disk_seconds": 20.569,
+    "cache_bytes": 0,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 75556269702,
+    "wait_seconds": 16.584,
+    "units_streamed": 214,
+    "units_synchronous": 0
+   }
+  }
+ },
+ "decode_extra_s": 0.15,
+ "decode_fit_bytes_per_pixel": 2920
+}

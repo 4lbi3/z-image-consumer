@@ -103,6 +103,8 @@ Più VRAM non vuol dire sempre una decode più veloce. A 1536² la decode è pi�
 
 Una scelta più accorta di cosa mettere in RAM potrebbe ridurre il tempo. Va studiata insieme al modello dei tempi.
 
+**Aggiornamento.** La causa è spiegata in [budget.md](budget.md#la-decode-esatta-ad-alta-risoluzione): gli spazi di lavoro di cuDNN finiti in RAM mappata, che i kernel scrivono a 2,7 GB/s. Il pianificatore dà per questa decode un intervallo di tempo.
+
 ## Riprodurre
 
 ```bash

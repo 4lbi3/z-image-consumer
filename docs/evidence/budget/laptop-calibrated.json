@@ -1,0 +1,94 @@
+{
+ "name": "rtx3060-laptop",
+ "device_total": 6441926656,
+ "context_bytes": 1062731776,
+ "disk_Bps": 1991029735.114711,
+ "h2d_Bps": 5311593554.458069,
+ "block_a": 1.8819557046084777e-05,
+ "block_b": 5.977378481509101e-10,
+ "text_layer_s": 0.004,
+ "step_extra_s": 0.08,
+ "step0_extra_s": 0.8,
+ "text_extra_s": 0.1,
+ "activation_a": 115343.36,
+ "activation_b": 0.0,
+ "vae_c": 0.007433908570757785,
+ "decode_extra_s": 0.15,
+ "vae_a": 0.5664500463673606,
+ "vae_b": 0.06717324832555824,
+ "decode_fit_bytes_per_pixel": 2920,
+ "decode_bytes_per_pixel": 3200,
+ "decode_min_host_per_pixel": 1040,
+ "base_rss": 2374043172,
+ "pin_s_per_GiB": 0.25636699999449775,
+ "other_s": 0.0,
+ "overflow_s_per_GiB": 14.712487893331176,
+ "overflow_low": 0.5,
+ "overflow_high": 1.7,
+ "measured": {
+  "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.15.0+cu132",
+  "block_s_by_tokens": {
+   "1056": 0.025831700004346203,
+   "2080": 0.043718699998862576,
+   "4128": 0.08827749999909429,
+   "6176": 0.13865890000306536,
+   "9344": 0.22508319999906234,
+   "12416": 0.326887600000191,
+   "16512": 0.4740294000002905
+  },
+  "decode_s_by_pixels": {
+   "262144": 0.16054150000127265,
+   "589824": 0.36490880000201287,
+   "1048576": 0.6752575999998953,
+   "1638400": 9.396799299996928
+  },
+  "overflow_probe": {
+   "seconds": 35.15765109999484,
+   "overflow_peak_device_MiB": 678,
+   "overflow_peak_host_MiB": 2306,
+   "overflow_held_MiB": 0
+  },
+  "image": {
+   "seconds": {
+    "encode": 4.516,
+    "denoise": 35.0,
+    "decode": 0.469,
+    "total": 41.531
+   },
+   "step_seconds": [
+    4.812,
+    4.235,
+    4.344,
+    4.281,
+    4.39,
+    4.329,
+    4.312,
+    4.297
+   ],
+   "memory": {
+    "torch_max_allocated_GiB": 3.85,
+    "torch_max_reserved_GiB": 3.938,
+    "process_peak_rss_GiB": 2.211,
+    "device_peak_MiB": {
+     "encode": 1048,
+     "denoise": 4306,
+     "decode": 4306,
+     "total": 4306
+    }
+   },
+   "io": {
+    "disk_bytes": 80622767064,
+    "disk_seconds": 40.493,
+    "cache_bytes": 0,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 80621759110,
+    "wait_seconds": 34.016,
+    "units_streamed": 230,
+    "units_synchronous": 0
+   }
+  }
+ }
+}

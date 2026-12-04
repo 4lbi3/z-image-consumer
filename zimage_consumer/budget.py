@@ -1,0 +1,543 @@
+"""From a VRAM and a RAM budget to a runtime configuration, with its time and memory.
+
+The planner answers, before anything runs: with this much VRAM and RAM, at this
+resolution, which configuration does the runtime use (blocks resident on the
+GPU, streaming slots, weights cached in RAM), how much memory does the process
+take at its peak, and how long does an image take. If the request does not fit,
+it says why and how much it would need.
+
+Three inputs:
+
+- the **inventory** of the weights: the size of every unit the runtime streams,
+  read from the safetensors headers (``Inventory.from_snapshot``);
+- the **machine profile**: what differs between computers, measured once by
+  ``tools/calibrate.py`` (disk and PCIe speed, CUDA context, compute time of a
+  transformer block, process RAM without caches, VAE decode);
+- the **request**: budgets, resolution, mode.
+
+The configuration rules are the runtime's own (``transformer_layout``,
+``cache_priority``): the runtime calls the same functions, so what the planner
+predicts is what runs. None of the choices changes the bits of the result: they
+only decide where weights wait and in what order they are copied.
+
+Times come from a simulation of the streaming pipeline (``simulate``), event by
+event: a loader thread reading units from disk or from the RAM cache into two
+pinned staging buffers, a copy stream filling a few GPU slots, the compute stream
+running the blocks in order. The waits that matter (a slot still in use, a
+staging buffer not yet copied, the disk) are the runtime's.
+"""
+
+from dataclasses import asdict, dataclass, field
+import json
+import math
+from pathlib import Path
+
+from .streaming import DEVICE_ALIGN, FILE_ALIGN, MERGE_GAP, spread_order
+from .weights import index_directory
+
+GiB = 2**30
+MiB = 2**20
+
+# Runtime defaults that the plan depends on (see ConsumerRuntime).
+OVERHEAD_MARGIN_MIB = 384
+RESERVE_MIB_PER_TOKEN = 0.14
+RESERVE_BASE_MIB = 160
+SLOTS = 3
+STAGING = 2
+STEPS = 8
+CAPTION_TOKENS = 128  # when the prompt is not known: a typical prompt, padded to 32
+PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output)
+RAM_MARGIN = 256 * MiB  # transient host memory: image post-processing, PNG, Python
+
+
+def _round_up(value, multiple):
+    return (value + multiple - 1) // multiple * multiple
+
+
+# ---- rules shared with the runtime ---------------------------------------------------
+
+
+def activation_reserve(tokens, per_token_mib=RESERVE_MIB_PER_TOKEN, base_mib=RESERVE_BASE_MIB):
+    """Device bytes kept free for the transformer's activations."""
+    return int((per_token_mib * tokens + base_mib) * MiB)
+
+
+def transformer_layout(cap, tokens, base_bytes, unit_bytes, work_bytes, count, slots=SLOTS, resident=None,
+                       reserve=activation_reserve):
+    """Streaming slots and resident blocks of the transformer under an allocator cap.
+
+    A tight budget (large images, little VRAM) streams through fewer slots: slower,
+    since loads overlap less with compute, but the results are the same. The
+    blocks that fit in what is left stay on the GPU."""
+    while True:
+        fixed = base_bytes + slots * unit_bytes + work_bytes
+        available = cap - fixed - reserve(tokens)
+        if available >= 0 or slots == 1:
+            break
+        slots -= 1
+    if resident is None:
+        resident = max(0, min(count, available // unit_bytes))
+    return {"slots": slots, "resident": int(resident), "available": int(available)}
+
+
+def cache_priority(dit, refiners, vae, base, text, need):
+    """Units for the RAM cache, most useful first.
+
+    1. ``need`` transformer blocks, in the reverse of the order that picks the
+       GPU-resident blocks (so the blocks least likely to be resident come first);
+    2. the units read once per image (context refiners, VAE decoder, base);
+    3. the text encoder layers, read once per new prompt;
+    4. the other transformer blocks."""
+    order = [dit[i] for i in reversed(spread_order(len(dit)))]
+    priority = order[:need] + list(refiners) + [vae, base]
+    priority += [text[i] for i in spread_order(len(text))]
+    return priority + order[need:]
+
+
+def fill_cache(priority, budget, size=lambda unit: unit.host_bytes):
+    """The units of ``priority`` that fit in ``budget`` bytes, taken in order."""
+    plan, used = [], 0
+    for unit in priority:
+        if used + size(unit) <= budget:
+            plan.append(unit)
+            used += size(unit)
+    return plan
+
+
+def dit_tokens(width, height, caption_tokens=CAPTION_TOKENS):
+    """Sequence length of the transformer: 2x2 latent patches plus the caption."""
+    return (height // 16) * (width // 16) + _round_up(caption_tokens, 32)
+
+
+# ---- inventory -----------------------------------------------------------------------
+
+
+@dataclass
+class Item:
+    name: str
+    host_bytes: int  # pinned bytes to read it (file spans, aligned)
+    device_bytes: int  # GPU buffer holding it
+    work_bytes: int = 0  # FP8 profile: bf16 buffer for its dequantized weights
+    dequant_bytes: int = 0  # FP8 profile: largest temporary of a dequantization
+
+
+def _item(name, refs):
+    """Sizes of a unit made of ``refs``, computed as ``streaming.Unit`` does."""
+    device = 0
+    for ref in refs:
+        device = _round_up(device, DEVICE_ALIGN) + ref.nbytes
+    by_file = {}
+    for ref in refs:
+        by_file.setdefault(ref.path, []).append((ref.offset, ref.offset + ref.nbytes))
+    host = 0
+    for ranges in by_file.values():
+        merged = []
+        for low, high in sorted(ranges):
+            if merged and low - merged[-1][1] <= MERGE_GAP:
+                merged[-1][1] = max(merged[-1][1], high)
+            else:
+                merged.append([low, high])
+        for low, high in merged:
+            host += _round_up(high, FILE_ALIGN) - low // FILE_ALIGN * FILE_ALIGN
+    names = {ref.name for ref in refs}
+    quantized = [ref for ref in refs if ref.name + ".scale_fp8" in names]
+    work = 0
+    for ref in quantized:
+        work = _round_up(work, DEVICE_ALIGN) + ref.nbytes * 2
+    return Item(name, host, device, work, max((ref.nbytes * 2 for ref in quantized), default=0))
+
+
+@dataclass
+class Inventory:
+    text: list
+    dit: list  # the blocks run at every step: 2 noise refiners, then the layers
+    refiners: list  # context refiners: first step only
+    base: Item
+    vae: Item
+
+    @classmethod
+    def from_snapshot(cls, snapshot, transformer_dir=None, text_encoder_dir=None):
+        snapshot = Path(snapshot)
+        text_dir = Path(text_encoder_dir) if text_encoder_dir else snapshot / "text_encoder"
+        dit_dir = Path(transformer_dir) if transformer_dir else snapshot / "transformer"
+        refs = index_directory(text_dir)
+        layers = json.loads((text_dir / "config.json").read_text(encoding="utf-8"))["num_hidden_layers"] - 1
+        text = [_item(f"text.layers.{i}", [r for n, r in refs.items() if n.startswith(f"model.layers.{i}.")])
+                for i in range(layers)]
+        refs = index_directory(dit_dir)
+        config = json.loads((dit_dir / "config.json").read_text(encoding="utf-8"))
+
+        def group(prefix):
+            return _item(f"dit.{prefix}", [r for n, r in refs.items() if n.startswith(prefix + ".")])
+
+        dit = [group(f"noise_refiner.{i}") for i in range(config["n_refiner_layers"])]
+        dit += [group(f"layers.{i}") for i in range(config["n_layers"])]
+        refiners = [group(f"context_refiner.{i}") for i in range(config["n_refiner_layers"])]
+        blocks = ("noise_refiner.", "context_refiner.", "layers.")
+        base = _item("dit.base", [r for n, r in refs.items() if not n.startswith(blocks)])
+        refs = index_directory(snapshot / "vae")
+        vae = _item("vae.decoder", [r for n, r in refs.items() if n.startswith("decoder.")])
+        return cls(text, dit, refiners, base, vae)
+
+    @property
+    def units(self):
+        return self.text + self.dit + self.refiners + [self.base, self.vae]
+
+    @property
+    def staging_bytes(self):
+        return STAGING * max(u.host_bytes for u in self.units)
+
+
+# ---- machine profile -----------------------------------------------------------------
+
+
+@dataclass
+class Machine:
+    """What differs between computers; ``tools/calibrate.py`` measures it."""
+
+    name: str = "unknown"
+    device_total: int = 6 * GiB  # bytes of VRAM the driver reports
+    context_bytes: int = 1013 * MiB  # CUDA context and libraries, outside PyTorch's allocator
+    disk_Bps: float = 2.3e9  # unbuffered reads of the weights files
+    h2d_Bps: float = 6.0e9  # pinned host to device copies
+    # Seconds of one transformer block: a*tokens + b*tokens^2 (the quadratic term is attention).
+    block_a: float = 1.85e-5
+    block_b: float = 0.0
+    text_layer_s: float = 0.004  # compute of one text encoder layer (short prompt)
+    step_extra_s: float = 0.08  # every step: embedders, final layer, scheduler, Python
+    step0_extra_s: float = 0.8  # first step of an image: the GPU ramps its clocks back up
+    text_extra_s: float = 0.1  # text phase outside the layers: tokens, embedding rows
+    # Peak transformer activations: a*tokens + b*tokens^2 bytes (measured; the runtime's
+    # reserve, 0.14 MiB per token, is above it).
+    activation_a: float = 0.11 * MiB
+    activation_b: float = 0.0
+    # Full-frame VAE decode in device memory: c + a*Mpixels + b*Mpixels^2 seconds.
+    vae_c: float = 0.0
+    decode_extra_s: float = 0.15  # decode phase around the decoder: weights, allocator, synchronization
+    vae_a: float = 0.55
+    vae_b: float = 0.06
+    # Exact decode (overflow pool). Device and host memory together, per output
+    # pixel; when it does not fit, at least the largest convolution workspace (input
+    # plus output of a 256-channel full-resolution convolution) ends up in host RAM.
+    # Measured on the VAST over 1024², 1536², 2048² and VRAM limits of 0.8-5 GiB.
+    decode_fit_bytes_per_pixel: float = 2920  # below this much VRAM per pixel the decode overflows
+    decode_bytes_per_pixel: float = 3200
+    decode_min_host_per_pixel: float = 1040
+    base_rss: int = int(2.35 * GiB)  # process RAM without the weight cache and the decode (staging included)
+    pin_s_per_GiB: float = 0.2  # registering new cache memory with the driver
+    other_s: float = 0.4  # pipeline outside the three phases: latents, image, PNG
+    # Exact decode, seconds per GiB of decode memory in mapped host RAM. Which tensors
+    # land there changes from one budget to the next (cuDNN workspaces are written
+    # many times, host writes cross PCIe slowly), so the time is a range:
+    # typical, then low and high factors.
+    overflow_s_per_GiB: float = 8.0
+    overflow_low: float = 0.5
+    overflow_high: float = 1.7
+    measured: dict = field(default_factory=dict)  # raw calibration results
+
+    def block_seconds(self, tokens):
+        return self.block_a * tokens + self.block_b * tokens * tokens
+
+    def activation_bytes(self, tokens):
+        return int(self.activation_a * tokens + self.activation_b * tokens * tokens)
+
+    def vae_seconds(self, pixels):
+        mp = pixels / 1e6
+        return self.vae_c + self.vae_a * mp + self.vae_b * mp * mp
+
+    def save(self, path):
+        Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path):
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        known = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+# ---- simulation of the streaming pipeline ----------------------------------------------
+
+
+def simulate(units, slots, machine, steps=1, staging=STAGING):
+    """Seconds of ``steps`` repetitions of ``units`` through the streaming pipeline.
+
+    ``units``: (where, bytes, compute seconds) in execution order, ``where`` one of
+    ``resident`` (already on the GPU), ``cache`` (pinned RAM) or ``disk``.
+
+    Returns the end time of each repetition. The loader is ahead of compute as far
+    as the runtime lets it: a unit is copied into a slot only once compute is done
+    with the slot's previous unit, and a disk read reuses a staging buffer only
+    once that buffer's copy has completed."""
+    disk_free = 0.0  # the loader thread: reads one unit at a time
+    copy_free = 0.0  # the copy stream
+    compute_free = 0.0
+    slot_free = [0.0] * slots  # compute end of each slot's last unit
+    staging_free = [0.0] * staging  # copy end of each staging buffer's last unit
+    streamed = disk_reads = 0
+    ends = []
+    for _ in range(steps):
+        for where, nbytes, seconds in units:
+            if where == "resident":
+                compute_free += seconds
+                continue
+            slot = streamed % slots
+            streamed += 1
+            ready = disk_free
+            if where == "disk":
+                buffer = disk_reads % staging
+                disk_reads += 1
+                start = max(disk_free, staging_free[buffer])
+                ready = disk_free = start + nbytes / machine.disk_Bps
+            copy_start = max(copy_free, slot_free[slot], ready)
+            copy_free = copy_start + nbytes / machine.h2d_Bps
+            if where == "disk":
+                staging_free[buffer] = copy_free
+            compute_free = max(compute_free, copy_free) + seconds
+            slot_free[slot] = compute_free
+        ends.append(compute_free)
+    return ends
+
+
+def _sequential_loads(items, cached, machine):
+    """Seconds to load units one after the other (resident blocks, the VAE decoder)."""
+    total = 0.0
+    for item in items:
+        read = 0.0 if item.name in cached else item.host_bytes / machine.disk_Bps
+        total += max(read, item.device_bytes / machine.h2d_Bps)
+    return total
+
+
+# ---- the plan ------------------------------------------------------------------------
+
+
+class Infeasible(ValueError):
+    def __init__(self, reason, needs):
+        super().__init__(reason)
+        self.reason = reason
+        self.needs = needs  # e.g. {"ram_GiB": 9.7} or {"vram_GiB": 3.2}
+
+
+def decode_host_bytes(width, height, vae_limit, machine):
+    """Exact decode: bytes of mapped host RAM, when the decode does not fit ``vae_limit``."""
+    pixels = width * height
+    if machine.decode_fit_bytes_per_pixel * pixels <= vae_limit:
+        return 0
+    need = int(machine.decode_bytes_per_pixel * pixels)
+    return max(need - vae_limit, int(machine.decode_min_host_per_pixel * pixels))
+
+
+def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_cache_blocks, prompt_cached=False,
+             caption_tokens=CAPTION_TOKENS, first_image=False, slots=SLOTS, resident=None, vae_tiling="exact",
+             cached_now=None):
+    """Memory and time of one image with a given runtime configuration.
+
+    The configuration is what ``ConsumerRuntime`` is given: the VRAM budget, the
+    RAM cache size and the number of transformer blocks the cache takes first.
+    ``cached_now``: names of the units already in the cache (the runtime's
+    ``cached_units()``); the others of the plan are read from disk during this
+    image. None: all of them are there; ``first_image`` is the same as an empty set."""
+    if first_image:
+        cached_now = set()
+    cap = int(vram_gib * GiB) - machine.context_bytes - OVERHEAD_MARGIN_MIB * MiB
+    tokens = dit_tokens(width, height, caption_tokens)
+    blocks = inventory.dit + inventory.refiners
+    unit_bytes = max(u.device_bytes for u in blocks)
+    work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
+    layout = transformer_layout(cap, tokens, inventory.base.device_bytes, unit_bytes, work, len(inventory.dit),
+                                slots=slots, resident=resident)
+    cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
+                                       inventory.text, dit_cache_blocks), ram_cache_bytes)
+    cache_bytes = sum(u.host_bytes for u in cached)
+    vae_limit = max(0, cap - inventory.vae.device_bytes)
+    decode_host = decode_host_bytes(width, height, vae_limit, machine) if vae_tiling == "exact" else 0
+    estimate = _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached,
+                         decode_host, prompt_cached, cached_now)
+    return {
+        "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
+                    "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling},
+        "layout": {"allocator_cap_MiB": cap // MiB, "tokens": tokens, "slots": layout["slots"],
+                   "resident_blocks": layout["resident"], "available_MiB": layout["available"] // MiB,
+                   "cached_dit_blocks": sum(u in cached for u in inventory.dit),
+                   "cached_text_layers": sum(u in cached for u in inventory.text),
+                   "ram_cache_MiB": cache_bytes // MiB},
+        "memory": {"vram_peak_MiB": (machine.context_bytes + cap) // MiB,
+                   "ram_peak_MiB": (machine.base_rss + cache_bytes + decode_host) // MiB,
+                   "decode_host_MiB": decode_host // MiB},
+        **estimate,
+    }
+
+
+def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_TOKENS):
+    """Smallest whole-device budget at which the transformer runs (one slot, nothing resident)."""
+    blocks = inventory.dit + inventory.refiners
+    unit_bytes = max(u.device_bytes for u in blocks)
+    work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
+    tokens = dit_tokens(width, height, caption_tokens)
+    need = (inventory.base.device_bytes + unit_bytes + work + machine.activation_bytes(tokens)
+            + machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB)
+    return need / GiB
+
+
+def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
+         caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None):
+    """The fastest configuration within the budgets, with its memory peaks and time.
+
+    ``vram_gib`` is the whole-device budget (CUDA context included); ``ram_gib`` the
+    process's RAM, everything included. Raises ``Infeasible`` with the minimum
+    needed when the request does not fit."""
+    if mode != "exact":
+        raise NotImplementedError("only the exact mode is planned so far")
+    least = minimum_vram_gib(inventory, machine, width, height, caption_tokens)
+    if vram_gib < least:
+        raise Infeasible(f"VRAM: {width}x{height} needs at least {least:.1f} GiB "
+                         f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
+    probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens)
+    fixed = probe["memory"]["ram_peak_MiB"] * MiB + RAM_MARGIN
+    if ram_gib * GiB < fixed:
+        decode = probe["memory"]["decode_host_MiB"] / 1024
+        why = "the process without caches" + (f", {decode:.1f} GiB of it for the exact decode" if decode else "")
+        raise Infeasible(f"RAM: {width}x{height} needs at least {fixed / GiB:.1f} GiB ({why})",
+                         {"ram_GiB": round(fixed / GiB, 2)})
+    cache_budget = int(ram_gib * GiB - fixed)
+    best = None
+    for need in range(len(inventory.dit) - probe["layout"]["resident_blocks"] + 1):
+        result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
+                          caption_tokens, first_image, cached_now=cached_now)
+        if result["layout"]["cached_dit_blocks"] < need:
+            break
+        if best is None or result["seconds"]["total"] < best["seconds"]["total"] - 0.01:
+            best = result
+    best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": mode,
+                       "prompt_cached": prompt_cached, "caption_tokens": caption_tokens}
+    return best
+
+
+def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decode_host,
+              prompt_cached, cached_now):
+    warm = {u.name for u in cached}
+    # Units entering the cache (all of them in the first image of a process) are read
+    # from disk once, into their cache buffer, which is registered with the driver;
+    # the cache serves them from their second read (steps 1 to 7).
+    names = present = warm if cached_now is None else warm & set(cached_now)
+
+    def where(item):
+        return "cache" if item.name in names else "disk"
+
+    # Text encoder: streamed layer by layer, compute is small, one pass.
+    text = 0.0
+    if not prompt_cached:
+        units = [(where(u), u.host_bytes, machine.text_layer_s) for u in inventory.text]
+        text = simulate(units, SLOTS, machine)[-1] + machine.text_extra_s
+
+    # Transformer: resident blocks loaded first, then 8 steps; the first also runs the
+    # context refiners (caption tokens only).
+    count = len(inventory.dit)
+    resident = {inventory.dit[i].name for i in spread_order(count)[:layout["resident"]]}
+    block = machine.block_seconds(tokens)
+    load = _sequential_loads([u for u in inventory.dit if u.name in resident] + [inventory.base], names, machine)
+
+    def step_units(first):
+        units = []
+        for index, item in enumerate(inventory.dit):
+            if first and index == 2:
+                refiner = machine.block_seconds(_round_up(caption_tokens, 32))
+                units += [(where(r), r.host_bytes, refiner) for r in inventory.refiners]
+            kind = "resident" if item.name in resident else where(item)
+            units.append((kind, item.host_bytes, block))
+        return units
+
+    first = simulate(step_units(True), layout["slots"], machine)[-1] + machine.step0_extra_s + machine.step_extra_s
+    names = warm
+    steady = simulate(step_units(False), layout["slots"], machine, steps=4)
+    step = steady[-1] - steady[-2] + machine.step_extra_s
+    denoise = first + (STEPS - 1) * step  # the resident loads come before the first step
+
+    # VAE decode: full frame; exact mode pays for the part in mapped host RAM.
+    pixels = width * height
+    overflow = machine.overflow_s_per_GiB * decode_host / GiB
+    decode = machine.vae_seconds(pixels) + machine.decode_extra_s + overflow
+    pin = machine.pin_s_per_GiB * sum(u.host_bytes for u in cached if u.name not in present) / GiB
+    total = text + load + denoise + decode + machine.other_s + pin
+    low = total - overflow * (1 - machine.overflow_low)
+    high = total + overflow * (machine.overflow_high - 1)
+    return {"seconds": {"encode": round(text, 2), "load": round(load, 2), "denoise": round(denoise, 2),
+                        "total_range": [round(low, 1), round(high, 1)],
+                        "step": round(step, 3),
+                        "first_step": round(first, 3), "decode": round(decode, 2),
+                        "cache_fill_pin": round(pin, 2), "total": round(total, 2)},
+            "bound": "disk" if step > count * block * 1.05 + machine.step_extra_s else "compute"}
+
+
+def format_plan(result):
+    r, l, m, s = result["request"], result["layout"], result["memory"], result["seconds"]
+    lines = [
+        f"{r['width']}x{r['height']}  VRAM {r['vram_GiB']} GiB  RAM {r['ram_GiB']} GiB  mode {r['mode']}",
+        f"  transformer: {l['resident_blocks']} resident blocks, {l['slots']} slots, {l['tokens']} tokens",
+        f"  RAM cache: {l['ram_cache_MiB'] / 1024:.1f} GiB ({l['cached_dit_blocks']} transformer blocks, "
+        f"{l['cached_text_layers']} text layers)",
+        f"  peaks: VRAM {m['vram_peak_MiB'] / 1024:.1f} GiB, RAM {m['ram_peak_MiB'] / 1024:.1f} GiB"
+        + (f" (decode {m['decode_host_MiB'] / 1024:.1f} GiB in RAM)" if m["decode_host_MiB"] else ""),
+        f"  time: {s['total']:.0f} s = encode {s['encode']:.1f} + denoise {s['denoise']:.1f} "
+        f"(step {s['step']:.2f}, {result['bound']}) + decode {s['decode']:.1f}"
+        + (f"; between {s['total_range'][0]:.0f} and {s['total_range'][1]:.0f} s (exact decode in RAM)"
+           if s["total_range"][1] > s["total"] + 0.5 else ""),
+    ]
+    return "\n".join(lines)
+
+
+def ceil_gib(value, step=0.5):
+    return math.ceil(value / step) * step
+
+
+def table(inventory, machine, width, height, vrams, rams, **options):
+    """Seconds per image over a grid of budgets; None where the request does not fit."""
+    rows = []
+    for vram in vrams:
+        row = []
+        for ram in rams:
+            try:
+                row.append(plan(inventory, machine, width, height, vram, ram, **options)["seconds"]["total"])
+            except Infeasible:
+                row.append(None)
+        rows.append(row)
+    return rows
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m zimage_consumer.budget",
+                                     description="Plan an image from a VRAM and a RAM budget: configuration, "
+                                                 "memory peaks and time, before running anything.")
+    parser.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"))
+    parser.add_argument("--machine", type=Path, required=True, help="profile from tools/calibrate.py")
+    parser.add_argument("--size", default="1024x1024", help="WIDTHxHEIGHT")
+    parser.add_argument("--vram", type=float, default=5.5, help="GiB for the whole device")
+    parser.add_argument("--ram", type=float, default=8.0, help="GiB for the whole process")
+    parser.add_argument("--same-prompt", action="store_true", help="the prompt was already encoded")
+    parser.add_argument("--first-image", action="store_true", help="first image of the process (cache empty)")
+    parser.add_argument("--table", action="store_true", help="seconds over a grid of VRAM and RAM budgets")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    width, height = (int(v) for v in args.size.lower().split("x"))
+    inventory = Inventory.from_snapshot(args.snapshot)
+    machine = Machine.load(args.machine)
+    options = {"prompt_cached": args.same_prompt, "first_image": args.first_image}
+    if args.table:
+        vrams = [v / 2 for v in range(6, 13)]  # 3.0 .. 6.0
+        rams = [4, 6, 8, 10, 12, 16]
+        grid = table(inventory, machine, width, height, vrams, rams, **options)
+        print(f"{width}x{height}, seconds per image ({machine.name}); rows VRAM GiB, columns RAM GiB")
+        print("VRAM " + "".join(f"{r:>7}" for r in rams))
+        for vram, row in zip(vrams, grid):
+            print(f"{vram:4.1f} " + "".join(f"{'-' if s is None else round(s):>7}" for s in row))
+        return
+    try:
+        result = plan(inventory, machine, width, height, args.vram, args.ram, **options)
+    except Infeasible as error:
+        print(f"does not fit: {error.reason}")
+        raise SystemExit(1)
+    print(json.dumps(result, indent=1) if args.json else format_plan(result))
+
+
+if __name__ == "__main__":
+    main()

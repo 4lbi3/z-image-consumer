@@ -95,6 +95,11 @@ def peak_rss_gib():
     if os.name == "nt":  # peak working set
         import psutil
         return psutil.Process().memory_info().peak_wset / 2**30
+    # VmHWM, not ru_maxrss: the latter survives fork and exec, so a run started by a
+    # large parent process (tools/calibrate.py) would report the parent's peak.
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1]) / 1024**2
     import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
 
@@ -102,6 +107,9 @@ def peak_rss_gib():
 def load_consumer(snapshot, args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from zimage_consumer.runtime import ConsumerRuntime
+    if args.ram_gib is not None:  # the planner decides the cache before each image
+        args.ram_cache_gib = 0.0
+        args.cache_policy = "planned"
     return ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
                            ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
                            release_memory=not args.keep_gpu_memory,
@@ -310,9 +318,13 @@ def main():
     parser.add_argument("--vram-budget-gib", type=float, default=5.5, help="consumer: whole-device budget")
     parser.add_argument("--io", choices=["direct", "buffered"], default="direct", help="consumer: file reads")
     parser.add_argument("--ram-cache-gib", type=float, default=0.0, help="consumer: pinned cache of weights")
+    parser.add_argument("--ram-gib", type=float,
+                        help="consumer: RAM budget of the whole process; the planner (zimage_consumer.budget) "
+                             "sizes the cache for each image. Needs --machine")
+    parser.add_argument("--machine", type=Path, help="consumer: machine profile from tools/calibrate.py")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
-    parser.add_argument("--cache-policy", choices=["adaptive", "dit-first"], default="adaptive",
+    parser.add_argument("--cache-policy", choices=["adaptive", "dit-first", "planned"], default="adaptive",
                         help="consumer: what the RAM cache holds first")
     parser.add_argument("--transformer-dir", type=Path, help="consumer: other transformer weights (e.g. FP8)")
     parser.add_argument("--text-encoder-dir", type=Path, help="consumer: other text encoder weights (e.g. FP8)")
@@ -337,6 +349,8 @@ def main():
     if hasattr(signal, "SIGUSR1"):
         faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
 
+    if args.ram_gib is not None and (args.machine is None or args.runtime != "consumer"):
+        parser.error("--ram-gib needs --runtime consumer and --machine")
     corpus = expand_corpus(json.loads(args.corpus.read_text(encoding="utf-8")))
     if args.items:
         by_id = {item["id"]: item for item in corpus}
@@ -355,10 +369,28 @@ def main():
         pipe = load_reference(args.snapshot, args.runtime)
     load_seconds = time.monotonic() - load_start
     env = environment(args)
+    planner = None
+    if args.ram_gib is not None:
+        from zimage_consumer import budget
+        planner = (budget.Inventory.from_snapshot(args.snapshot, args.transformer_dir, args.text_encoder_dir),
+                   budget.Machine.load(args.machine))
     try:
         for index, item in enumerate(corpus):
             out = args.output / item["id"]
+            plan = None
+            if planner is not None:
+                caption = runtime.caption_tokens(item["prompt"])
+                try:
+                    plan = budget.plan(*planner, item["width"], item["height"], args.vram_budget_gib, args.ram_gib,
+                                       caption_tokens=caption, cached_now=runtime.cached_units())
+                except budget.Infeasible as error:
+                    print(f"{item['id']}: skipped, does not fit: {error.reason}", flush=True)
+                    continue
+                runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
+                print(budget.format_plan(plan), flush=True)
             manifest = run_item(pipe, item, out, args, sampler)
+            if plan is not None:
+                manifest["plan"] = plan
             manifest["environment"] = env
             manifest["load_seconds"] = round(load_seconds, 1)
             manifest["position_in_process"] = index

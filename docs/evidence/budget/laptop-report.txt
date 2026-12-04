@@ -1,0 +1,5 @@
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout
+lbm-1024           cat-1024-s42           |     32.2               29 |    8.63   8.6    9.0 |       6.4 | 7r 3s 11dit 10txt
+lbm-1024           hanfu-1024-s42         |     36.1               34 |    8.62   8.6    9.0 |       6.4 | 7r 3s 11dit 10txt
+lbm-1024           neon_sign-wide-s42     |     31.7               29 |    8.63   8.6    9.0 |       6.4 | 7r 3s 11dit 10txt
+lbm-1536           hanfu-1536-s42         |     87.8     107 (87-135) |    8.22   8.6    9.0 |       3.7 | 5r 3s 2dit 12txt

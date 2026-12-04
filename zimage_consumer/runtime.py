@@ -37,6 +37,7 @@ from transformers.modeling_outputs import BaseModelOutputWithPast
 
 from safetensors.torch import load_file, save_file
 
+from . import budget
 from .overflow import OverflowPool
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
@@ -295,7 +296,7 @@ class ConsumerRuntime:
                             transformer_dir=str(self.transformer_dir), text_encoder_dir=str(self.text_encoder_dir),
                             vae_tiling=vae_tiling, expandable_segments=expandable_segments)
         self.release_memory = release_memory
-        if cache_policy not in ("adaptive", "dit-first"):
+        if cache_policy not in ("adaptive", "dit-first", "planned"):
             raise ValueError(cache_policy)
         self.cache_policy = cache_policy
         self.ram_cache_bytes = int(ram_cache_gib * 2**30)
@@ -396,7 +397,7 @@ class ConsumerRuntime:
         self.vae = model
 
     def _plan_cache(self):
-        """Units to keep in pinned RAM, in order of the time they save.
+        """Units to keep in pinned RAM, in order of the time they save (``budget.cache_priority``).
 
         1. ``dit_cache_need`` transformer blocks: as many as it takes for the disk
            reads of the remaining streamed blocks to hide under one step of compute.
@@ -406,17 +407,32 @@ class ConsumerRuntime:
            per new prompt and always limited by the disk.
         3. With budget left, the other transformer blocks.
         """
-        order = [self.dit_step_units[i] for i in reversed(spread_order(len(self.dit_step_units)))]
-        need = self.dit_cache_need
-        priority = order[:need] + self.refiner_units + [self.vae_unit, self.dit_base]
-        priority += [self.text_units[i] for i in spread_order(len(self.text_units))]
-        priority += order[need:]
-        plan, used = [], 0
-        for unit in priority:
-            if used + unit.host_bytes <= self.ram_cache_bytes:
-                plan.append(unit)
-                used += unit.host_bytes
-        return plan
+        priority = budget.cache_priority(self.dit_step_units, self.refiner_units, self.vae_unit, self.dit_base,
+                                         self.text_units, self.dit_cache_need)
+        return budget.fill_cache(priority, self.ram_cache_bytes)
+
+    def caption_tokens(self, prompt):
+        """Caption tokens the transformer will see for ``prompt``, padded as it pads them."""
+        pipeline = self.pipeline
+        messages = [{"role": "user", "content": prompt}]
+        text = pipeline.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
+                                                      enable_thinking=True)
+        ids = pipeline.tokenizer(text, max_length=512, truncation=True)["input_ids"]
+        return -(-len(ids) // 32) * 32
+
+    def cached_units(self):
+        """Names of the units whose bytes are in the RAM cache now."""
+        return set(self.engine.cache)
+
+    def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
+        """Set the RAM cache for the next images: its size and the transformer blocks it
+        takes first (``budget.plan`` chooses both). Evicted entries are freed; new ones
+        are read into the cache when first needed. Turns off the adaptive policy."""
+        self.cache_policy = "planned"
+        self.ram_cache_bytes = int(ram_cache_bytes)
+        self.dit_cache_need = int(dit_cache_blocks)
+        self.cache_plan = self._plan_cache()
+        self.engine.set_cache_plan([u.name for u in self.cache_plan])
 
     def _estimate_block_seconds(self, tokens):
         if not self.block_seconds:
@@ -496,7 +512,7 @@ class ConsumerRuntime:
 
     def activation_reserve(self, tokens):
         per_token, base = self.reserve
-        return int((per_token * tokens + base) * MiB)
+        return budget.activation_reserve(tokens, per_token, base)
 
     def _transformer_pre_hook(self, module, args):
         x, t, captions = args[:3]
@@ -523,19 +539,13 @@ class ConsumerRuntime:
         unit_bytes = max(u.device_bytes for u in units)
         # FP8 profile: the shared bf16 work buffer and the largest dequantization temporary.
         work_bytes = max(u.work_bytes for u in units) + max(u.dequant_temp_bytes for u in units)
-        # A tight budget (large images, small VRAM) streams through fewer slots:
-        # slower, since loads overlap less with compute, but the results are the same.
-        slots = self.slots
-        while True:
-            fixed = self.dit_base.device_bytes + slots * unit_bytes + work_bytes
-            available = self.allocator_cap - fixed - self.activation_reserve(tokens)
-            if available >= 0 or slots == 1:
-                break
-            slots -= 1
+        # A tight budget (large images, small VRAM) streams through fewer slots and
+        # keeps fewer blocks resident: slower, but the results are the same.
         count = len(self.dit_step_units)
-        resident_count = self.resident_override
-        if resident_count is None:
-            resident_count = max(0, min(count, available // unit_bytes))
+        layout = budget.transformer_layout(self.allocator_cap, tokens, self.dit_base.device_bytes, unit_bytes,
+                                           work_bytes, count, slots=self.slots, resident=self.resident_override,
+                                           reserve=self.activation_reserve)
+        slots, resident_count = layout["slots"], layout["resident"]
         # Spread the resident blocks so streamed loads overlap resident computation.
         # The order is fixed, so fewer residents are always a subset of more.
         resident = {self.dit_step_units[i] for i in spread_order(count)[:resident_count]}
