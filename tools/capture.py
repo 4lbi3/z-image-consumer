@@ -1,0 +1,324 @@
+"""Run Z-Image-Turbo and record every intermediate tensor as shape, dtype and SHA-256.
+
+The reference runtimes call the unmodified diffusers ``ZImagePipeline`` exactly as
+the model card does (bf16, 9 scheduler steps, guidance 0, CUDA generator). Only
+weight placement differs, using diffusers' own offloading, because the bf16
+transformer (12.3 GB) does not fit a 12 GB GPU:
+
+- ``group``: ``enable_group_offload`` block by block with a transfer stream
+- ``sequential``: ``enable_sequential_cpu_offload`` (accelerate, leaf modules)
+- ``hybrid``: text encoder and VAE wholly on the GPU as in the original,
+  transformer with block-level group offload
+
+Hooks only copy tensors to the CPU; they do not change any computation. Each
+item of the corpus produces a ``manifest.json`` with tensor signatures, phase
+timings and memory peaks (process RSS, PyTorch allocator and whole device).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import threading
+import time
+
+import torch
+
+# The model card's num_inference_steps=9 dates from diffusers <= 0.36, where the
+# schedule ended with a no-op forward at sigma 0. Since diffusers PR #13730 the same
+# eight sigmas (1, 0.875, ..., 0.125, shifted) are requested with 8 steps, matching
+# the authors' native implementation (Tongyi-MAI/Z-Image, num_inference_steps=8).
+STEPS = 8
+GUIDANCE = 0.0
+
+
+def signature(tensor):
+    cpu = tensor.detach().to("cpu").contiguous()
+    return {"shape": list(cpu.shape), "dtype": str(cpu.dtype).removeprefix("torch."),
+            "sha256": hashlib.sha256(cpu.reshape(-1).view(torch.uint8).numpy()).hexdigest()}, cpu
+
+
+class Recorder:
+    def __init__(self, directory, save_tensors):
+        self.directory = directory
+        self.save_tensors = save_tensors
+        self.tensors = {}
+        self.saved = {}
+
+    def __call__(self, name, tensor):
+        if name in self.tensors:
+            raise RuntimeError(f"{name} recorded twice")
+        self.tensors[name], cpu = signature(tensor)
+        if self.save_tensors:
+            self.saved[name] = cpu
+
+    def flush(self):
+        if self.save_tensors and self.saved:
+            torch.save(self.saved, self.directory / "tensors.pt")
+
+
+class DeviceSampler:
+    """Whole-device memory from nvidia-smi, sampled every 100 ms."""
+
+    def __init__(self):
+        self.samples = []
+        self.process = subprocess.Popen(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-lms", "100"],
+            stdout=subprocess.PIPE, text=True)
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            try:
+                self.samples.append((time.monotonic(), int(line.strip())))
+            except ValueError:
+                pass
+
+    def peak_between(self, start, end):
+        values = [v for t, v in self.samples if start <= t <= end]
+        return max(values) if values else None
+
+    def stop(self):
+        self.process.terminate()
+
+
+def peak_rss_gib():
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
+
+
+def load_reference(snapshot, runtime):
+    from diffusers import ZImagePipeline
+    pipe = ZImagePipeline.from_pretrained(str(snapshot), torch_dtype=torch.bfloat16)
+    cuda = torch.device("cuda")
+    if runtime == "group":
+        pipe.enable_group_offload(onload_device=cuda, offload_type="block_level",
+                                  num_blocks_per_group=1, use_stream=True)
+    elif runtime == "sequential":
+        pipe.enable_sequential_cpu_offload()
+    elif runtime == "hybrid":
+        pipe.text_encoder.to(cuda)
+        pipe.vae.to(cuda)
+        pipe.transformer.enable_group_offload(onload_device=cuda, offload_type="block_level",
+                                              num_blocks_per_group=1, use_stream=True)
+    else:
+        raise ValueError(runtime)
+    return pipe
+
+
+def instrument(pipe, record, trace_steps):
+    """Attach recording hooks; returns a state dict the callbacks update."""
+    state = {"step": 0, "timestamps": {}}
+    handles = []
+
+    def text_pre(module, args, kwargs):
+        record("text.input_ids", kwargs["input_ids"])
+        record("text.attention_mask", kwargs["attention_mask"])
+        state["timestamps"]["encode_start"] = time.monotonic()
+
+    def text_post(module, args, kwargs, output):
+        for index, hidden in enumerate(output.hidden_states):
+            record(f"text.hidden_states.{index:02d}", hidden)
+        state["timestamps"]["encode_end"] = time.monotonic()
+
+    handles.append(pipe.text_encoder.register_forward_pre_hook(text_pre, with_kwargs=True))
+    handles.append(pipe.text_encoder.register_forward_hook(text_post, with_kwargs=True))
+
+    def transformer_pre(module, args, kwargs):
+        x, t, captions = args[:3]
+        step = state["step"]
+        if step == 0:
+            state["timestamps"]["denoise_start"] = time.monotonic()
+            for index, caption in enumerate(captions):
+                record(f"prompt_embeds.{index}", caption)
+        record(f"step{step}.timestep", t)
+        record(f"step{step}.model_input", x[0])
+
+    def transformer_post(module, args, kwargs, output):
+        step = state["step"]
+        record(f"step{step}.model_output", output[0][0])
+        state["timestamps"][f"step{step}_end"] = time.monotonic()
+        state["step"] += 1
+
+    handles.append(pipe.transformer.register_forward_pre_hook(transformer_pre, with_kwargs=True))
+    handles.append(pipe.transformer.register_forward_hook(transformer_post, with_kwargs=True))
+
+    blocks = [(f"noise_refiner.{i}", m) for i, m in enumerate(pipe.transformer.noise_refiner)]
+    blocks += [(f"context_refiner.{i}", m) for i, m in enumerate(pipe.transformer.context_refiner)]
+    blocks += [(f"layers.{i:02d}", m) for i, m in enumerate(pipe.transformer.layers)]
+    for name, block in blocks:
+        def block_post(module, args, output, name=name):
+            if state["step"] in trace_steps:
+                record(f"step{state['step']}.block.{name}", output)
+        handles.append(block.register_forward_hook(block_post))
+
+    original_prepare = pipe.prepare_latents
+
+    def prepare_latents(*args, **kwargs):
+        latents = original_prepare(*args, **kwargs)
+        record("initial_latents", latents)
+        return latents
+
+    pipe.prepare_latents = prepare_latents
+
+    original_decode = pipe.vae.decode
+
+    def decode(latents, *args, **kwargs):
+        state["timestamps"]["decode_start"] = time.monotonic()
+        record("vae.decode_input", latents)
+        result = original_decode(latents, *args, **kwargs)
+        record("vae.decode_output", result[0] if isinstance(result, tuple) else result.sample)
+        state["timestamps"]["decode_end"] = time.monotonic()
+        return result
+
+    pipe.vae.decode = decode
+
+    def detach():
+        for handle in handles:
+            handle.remove()
+        del pipe.prepare_latents  # back to the class methods
+        del pipe.vae.decode
+
+    state["detach"] = detach
+    return state
+
+
+def run_item(pipe, item, out, args, sampler):
+    out.mkdir(parents=True, exist_ok=False)
+    record = Recorder(out, args.save_tensors)
+    state = instrument(pipe, record, set(args.trace_steps))
+
+    def on_step_end(pipeline, step, timestep, tensors):
+        record(f"step{step}.latents", tensors["latents"])
+        return tensors
+
+    torch.cuda.reset_peak_memory_stats()
+    started = time.monotonic()
+    generator = torch.Generator("cuda").manual_seed(item["seed"])
+    with torch.inference_mode():
+        result = pipe(prompt=item["prompt"], height=item["height"], width=item["width"],
+                      num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator,
+                      callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
+    torch.cuda.synchronize()
+    finished = time.monotonic()
+    state["detach"]()
+    image = result.images[0]
+    image.save(out / "image.png")
+    import numpy as np
+    pixels = torch.from_numpy(np.asarray(image).copy())
+    record("image.rgb8", pixels)
+    record.flush()
+
+    ts = state["timestamps"]
+    phases = {
+        "encode": (ts.get("encode_start"), ts.get("encode_end")),
+        "denoise": (ts.get("denoise_start"), ts.get(f"step{state['step'] - 1}_end")),
+        "decode": (ts.get("decode_start"), ts.get("decode_end")),
+        "total": (started, finished),
+    }
+    step_ends = [ts[f"step{i}_end"] for i in range(state["step"])]
+    step_starts = [ts["denoise_start"]] + step_ends[:-1]
+    return {
+        "item": item,
+        "seconds": {name: round(b - a, 3) for name, (a, b) in phases.items() if a and b},
+        "step_seconds": [round(b - a, 3) for a, b in zip(step_starts, step_ends)],
+        "memory": {
+            "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 3),
+            "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 3),
+            "process_peak_rss_GiB": round(peak_rss_gib(), 3),
+            "device_peak_MiB": {name: sampler.peak_between(a, b) for name, (a, b) in phases.items() if a and b},
+        },
+        "png_sha256": hashlib.sha256((out / "image.png").read_bytes()).hexdigest(),
+        "tensors": record.tensors,
+    }
+
+
+def environment(args):
+    import diffusers
+    import transformers
+    properties = torch.cuda.get_device_properties(0)
+    conversion = args.snapshot / "CONVERSION.json"
+    return {
+        "runtime": args.runtime,
+        "device": properties.name, "sm_count": properties.multi_processor_count,
+        "device_memory_MiB": properties.total_memory >> 20,
+        "driver": subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                                 capture_output=True, text=True).stdout.strip(),
+        "platform": platform.platform(), "python": sys.version.split()[0],
+        "torch": torch.__version__, "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version(),
+        "diffusers": diffusers.__version__, "transformers": transformers.__version__,
+        "flags": {
+            "matmul_allow_tf32": torch.backends.cuda.matmul.allow_tf32,
+            "matmul_bf16_reduced_precision": torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction,
+            "cudnn_allow_tf32": torch.backends.cudnn.allow_tf32,
+            "flash_sdp": torch.backends.cuda.flash_sdp_enabled(),
+            "mem_efficient_sdp": torch.backends.cuda.mem_efficient_sdp_enabled(),
+            "cudnn_sdp": torch.backends.cuda.cudnn_sdp_enabled(),
+        },
+        "env": {k: v for k, v in os.environ.items() if k.startswith(("PYTORCH_", "CUDA_", "CUBLAS", "NVIDIA_TF32"))},
+        "snapshot": str(args.snapshot),
+        "conversion_sha256": hashlib.sha256(conversion.read_bytes()).hexdigest() if conversion.exists() else None,
+        "steps": STEPS, "guidance_scale": GUIDANCE,
+    }
+
+
+def expand_corpus(spec):
+    """Every prompt at every resolution with the base seeds, extra seeds at 1024 only."""
+    items = []
+    for name, prompt in spec["prompts"].items():
+        for resolution, (width, height) in spec["resolutions"].items():
+            for seed in spec["seeds"]:
+                items.append({"id": f"{name}-{resolution}-s{seed}", "prompt": prompt,
+                              "width": width, "height": height, "seed": seed})
+        for seed in spec.get("extra_seeds", {}).get(name, []):
+            width, height = spec["resolutions"]["1024"]
+            items.append({"id": f"{name}-1024-s{seed}", "prompt": prompt,
+                          "width": width, "height": height, "seed": seed})
+    return items
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("snapshot", type=Path)
+    parser.add_argument("corpus", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--runtime", choices=["group", "sequential", "hybrid"], default="group")
+    parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
+    parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
+                        help="Steps whose 34 block outputs are recorded")
+    parser.add_argument("--save-tensors", action="store_true")
+    args = parser.parse_args()
+
+    corpus = expand_corpus(json.loads(args.corpus.read_text()))
+    if args.items:
+        by_id = {item["id"]: item for item in corpus}
+        missing = [name for name in args.items if name not in by_id]
+        if missing:
+            parser.error(f"unknown items: {missing}")
+        corpus = [by_id[name] for name in args.items]  # in the order given
+    args.output.mkdir(parents=True, exist_ok=True)
+    sampler = DeviceSampler()
+    load_start = time.monotonic()
+    pipe = load_reference(args.snapshot, args.runtime)
+    load_seconds = time.monotonic() - load_start
+    env = environment(args)
+    try:
+        for index, item in enumerate(corpus):
+            out = args.output / item["id"]
+            manifest = run_item(pipe, item, out, args, sampler)
+            manifest["environment"] = env
+            manifest["load_seconds"] = round(load_seconds, 1)
+            manifest["position_in_process"] = index
+            (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+            print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
+    finally:
+        sampler.stop()
+
+
+if __name__ == "__main__":
+    main()

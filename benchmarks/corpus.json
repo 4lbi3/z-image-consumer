@@ -1,0 +1,20 @@
+{
+ "description": "Fixed Z-Image-Turbo corpus: 12 prompts (photography, illustration, English and Chinese text rendering, short and long), three resolutions, seed 42, plus three extra seeds. Model card settings: 9 scheduler steps, guidance 0.",
+ "prompts": {
+  "hanfu": "Young Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp (⚡️), bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda (西安大雁塔), blurred colorful distant lights.",
+  "cat": "a cat",
+  "portrait": "Close-up portrait of an elderly fisherman with a weathered face and a grey beard, wearing a yellow raincoat, light rain, overcast harbor in the background, shallow depth of field, 85mm photograph.",
+  "landscape": "Wide alpine valley at sunrise, mist over a turquoise lake, pine forest, snow-capped peaks, golden light on the clouds, ultra detailed landscape photography.",
+  "neon_sign": "A rainy city street at night with a glowing pink neon sign that reads \"OPEN 24 HOURS\" above a small noodle shop, reflections on wet asphalt.",
+  "chinese_poster": "一张中秋节海报，深蓝色夜空，金色圆月，玉兔，桂花，标题文字“中秋快乐”，下方小字“月圆人团圆”，精致的平面设计。",
+  "product": "Studio product shot of a matte black wireless headphone on a white marble pedestal, soft shadows, minimal background, commercial lighting.",
+  "anime": "Anime-style illustration of a girl with short silver hair riding a bicycle along a seaside road in summer, cumulus clouds, vivid colors, cel shading.",
+  "interior": "Scandinavian living room interior, large windows, oak floor, beige sofa, plants, afternoon sunlight casting long shadows, architectural photography.",
+  "macro": "Macro photograph of a jumping spider on a green leaf, water droplets, iridescent eyes in sharp focus, bokeh background.",
+  "food": "Overhead shot of a bowl of ramen with chashu pork, soft-boiled egg, nori and green onions on a wooden table, steam rising, warm light.",
+  "long_scene": "A bustling medieval market square at golden hour: merchants selling colorful fabrics, spices and fruit under striped awnings, a stone fountain in the center with children playing, a knight in polished armor leading a white horse, pigeons taking flight, half-timbered houses with flower boxes, a cathedral spire in the distance, warm cinematic lighting, highly detailed, wide-angle composition."
+ },
+ "resolutions": {"1024": [1024, 1024], "512": [512, 512], "wide": [1344, 768]},
+ "seeds": [42],
+ "extra_seeds": {"hanfu": [7, 1234], "cat": [7], "neon_sign": [7]}
+}
