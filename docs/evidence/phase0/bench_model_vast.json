@@ -1,0 +1,35 @@
+{
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.15.0+cu132",
+ "dit_block": {
+  "block_weights_MiB": 348.1,
+  "1024": {
+   "tokens": 4224,
+   "block_ms": 83.15,
+   "step_estimate_s_32_blocks": 2.661,
+   "activation_peak_MiB": 423.0
+  },
+  "512": {
+   "tokens": 1152,
+   "block_ms": 20.69,
+   "step_estimate_s_32_blocks": 0.662,
+   "activation_peak_MiB": 115.4
+  }
+ },
+ "vae": {
+  "decoder_params_M": 49.55,
+  "all_params_M": 83.82,
+  "512": {
+   "decode_s": 0.147,
+   "activation_peak_MiB": 610.0
+  },
+  "1024": {
+   "decode_s": 0.616,
+   "activation_peak_MiB": 2434.0
+  },
+  "1536": {
+   "decode_s": 1.517,
+   "activation_peak_MiB": 5474.0
+  }
+ }
+}

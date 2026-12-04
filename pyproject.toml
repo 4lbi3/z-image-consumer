@@ -1,0 +1,28 @@
+[project]
+name = "z-image-consumer"
+version = "0.0.1"
+description = "Z-Image-Turbo on consumer GPUs (6 GB VRAM) with lossless weight streaming"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch==2.15.0",
+    "diffusers==0.43.0",
+    "transformers==5.26.0",
+    "tokenizers==0.23.3",
+    "safetensors==0.8.0",
+    "huggingface_hub==2.5.0",
+    "accelerate==1.16.0",
+    "numpy",
+    "pillow",
+    "psutil",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
