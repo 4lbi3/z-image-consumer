@@ -30,6 +30,9 @@ def main():
             "tensor_count": len(m["tensors"]), "tensors_digest": tensors_digest(m["tensors"]),
             "position_in_process": m.get("position_in_process"),
         })
+        report = m.get("runtime_report")
+        if report:
+            records[-1]["runtime"] = {"io": report.get("io"), "phases": report.get("phases")}
     (args.directory / "summary.json").write_text(json.dumps(records, indent=1))
     by_size = {}
     for r in records:

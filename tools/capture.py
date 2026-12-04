@@ -9,6 +9,8 @@ transformer (12.3 GB) does not fit a 12 GB GPU:
 - ``sequential``: ``enable_sequential_cpu_offload`` (accelerate, leaf modules)
 - ``hybrid``: text encoder and VAE wholly on the GPU as in the original,
   transformer with block-level group offload
+- ``consumer``: the same pipeline with ``zimage_consumer.runtime`` streaming the
+  weights from the checkpoint files under a VRAM budget
 
 Hooks only copy tensors to the CPU; they do not change any computation. Each
 item of the corpus produces a ``manifest.json`` with tensor signatures, phase
@@ -16,6 +18,8 @@ timings and memory peaks (process RSS, PyTorch allocator and whole device).
 """
 
 import argparse
+import faulthandler
+import signal
 import hashlib
 import json
 import os
@@ -92,6 +96,13 @@ def peak_rss_gib():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
 
 
+def load_consumer(snapshot, args):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from zimage_consumer.runtime import ConsumerRuntime
+    return ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
+                           ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident)
+
+
 def load_reference(snapshot, runtime):
     from diffusers import ZImagePipeline
     pipe = ZImagePipeline.from_pretrained(str(snapshot), torch_dtype=torch.bfloat16)
@@ -123,7 +134,8 @@ def instrument(pipe, record, trace_steps):
 
     def text_post(module, args, kwargs, output):
         for index, hidden in enumerate(output.hidden_states):
-            record(f"text.hidden_states.{index:02d}", hidden)
+            if hidden is not None:  # the consumer runtime does not compute the unused last state
+                record(f"text.hidden_states.{index:02d}", hidden)
         state["timestamps"]["encode_end"] = time.monotonic()
 
     handles.append(pipe.text_encoder.register_forward_pre_hook(text_pre, with_kwargs=True))
@@ -287,12 +299,18 @@ def main():
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--runtime", choices=["group", "sequential", "hybrid"], default="group")
+    parser.add_argument("--runtime", choices=["group", "sequential", "hybrid", "consumer"], default="group")
+    parser.add_argument("--vram-budget-gib", type=float, default=5.5, help="consumer: whole-device budget")
+    parser.add_argument("--io", choices=["direct", "buffered"], default="direct", help="consumer: file reads")
+    parser.add_argument("--ram-cache-gib", type=float, default=0.0, help="consumer: pinned cache of weights")
+    parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
+    parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
     parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
     parser.add_argument("--save-tensors", action="store_true")
     args = parser.parse_args()
+    faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
 
     corpus = expand_corpus(json.loads(args.corpus.read_text()))
     if args.items:
@@ -304,7 +322,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     sampler = DeviceSampler()
     load_start = time.monotonic()
-    pipe = load_reference(args.snapshot, args.runtime)
+    runtime = None
+    if args.runtime == "consumer":
+        runtime = load_consumer(args.snapshot, args)
+        pipe = runtime.pipeline
+    else:
+        pipe = load_reference(args.snapshot, args.runtime)
     load_seconds = time.monotonic() - load_start
     env = environment(args)
     try:
@@ -314,6 +337,8 @@ def main():
             manifest["environment"] = env
             manifest["load_seconds"] = round(load_seconds, 1)
             manifest["position_in_process"] = index
+            if runtime is not None:
+                manifest["runtime_report"] = runtime.take_report()
             (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
             print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
     finally:
