@@ -1,0 +1,22 @@
+{
+ "description": "Resolutions above 1024x1024 for the optional tiled VAE decode (Phase 4): four prompts of the main corpus at 1536x1536 and 2048x2048, seed 42, 8 steps, guidance 0.",
+ "prompts": {
+  "hanfu": "Young Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp (⚡️), bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda (西安大雁塔), blurred colorful distant lights.",
+  "landscape": "Wide alpine valley at sunrise, mist over a turquoise lake, pine forest, snow-capped peaks, golden light on the clouds, ultra detailed landscape photography.",
+  "chinese_poster": "一张中秋节海报，深蓝色夜空，金色圆月，玉兔，桂花，标题文字“中秋快乐”，下方小字“月圆人团圆”，精致的平面设计。",
+  "interior": "Scandinavian living room interior, large windows, oak floor, beige sofa, plants, afternoon sunlight casting long shadows, architectural photography."
+ },
+ "resolutions": {
+  "1536": [
+   1536,
+   1536
+  ],
+  "2048": [
+   2048,
+   2048
+  ]
+ },
+ "seeds": [
+  42
+ ]
+}

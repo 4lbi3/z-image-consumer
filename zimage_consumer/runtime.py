@@ -40,6 +40,12 @@ from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
 MiB = 2**20
+# Device memory of a full-frame decode per output pixel, from Phase 0 (610 MiB at
+# 512x512, 2434 MiB at 1024x1024, 5474 MiB at 1536x1536, CUDA context included).
+# It overestimates the allocator's share: 1536x1536 decodes within a 5.0 GiB cap.
+VAE_BYTES_PER_PIXEL = 2.4 * 1024
+# Above this multiple of the available memory, tile at once instead of trying.
+VAE_TRY_FULL_FACTOR = 1.25
 
 
 @contextmanager
@@ -64,6 +70,17 @@ def _buffers_to_cuda(module):
         for name, buffer in list(submodule._buffers.items()):
             if buffer is not None and buffer.device.type != "cuda":
                 submodule._buffers[name] = buffer.to("cuda")
+
+
+def _scales(refs, prefix, names):
+    """FP8 scales of a block's parameters, for weights written by tools/convert_fp8.py."""
+    return {name: refs[f"{prefix}{name}.scale_fp8"] for name in names if f"{prefix}{name}.scale_fp8" in refs}
+
+
+def _work_buffer(units):
+    """Shared bf16 buffer for the dequantized weights of the unit that runs, or None."""
+    size = max((u.work_bytes for u in units), default=0)
+    return torch.empty(size, dtype=torch.uint8, device="cuda") if size else None
 
 
 def _bitwise_equal(a, b):
@@ -219,7 +236,17 @@ class StreamedAutoencoderKL(AutoencoderKL):
     runtime = None
 
     def decode(self, *args, **kwargs):
-        with self.runtime.decode_phase():
+        latents = args[0] if args else kwargs["z"]
+        with self.runtime.decode_phase(latents) as phase:
+            try:
+                return super().decode(*args, **kwargs)
+            except torch.OutOfMemoryError:
+                if self.use_tiling or self.runtime.vae_tiling == "off":
+                    raise
+            # Out of the except block, so the failed attempt's tensors are released.
+            phase["retried_tiled"] = True
+            torch.cuda.empty_cache()
+            self.enable_tiling()
             return super().decode(*args, **kwargs)
 
 
@@ -233,14 +260,33 @@ class ConsumerRuntime:
     def __init__(self, snapshot, vram_budget_gib=5.5, io="direct", ram_cache_gib=0.0,
                  slots=3, staging=2, resident=None, cap_allocator=True, reserve_mib_per_token=0.14,
                  reserve_base_mib=160, overhead_margin_mib=384, release_memory=True,
-                 prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive"):
+                 prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive",
+                 transformer_dir=None, text_encoder_dir=None, vae_tiling="auto", expandable_segments=True):
+        """``transformer_dir`` and ``text_encoder_dir`` select other weights for those
+        components, such as the FP8 copies of ``tools/convert_fp8.py`` (not exact).
+
+        ``vae_tiling``: ``auto`` decodes in tiles (diffusers' tiled decode, not exact)
+        only when the full-frame decode does not fit the VRAM budget: it tiles at
+        once when the estimate is well above the budget, otherwise it tries the full
+        frame and retries in tiles on out-of-memory. ``off`` never, ``on`` always.
+
+        ``expandable_segments`` sets the PyTorch allocator option of that name. Under
+        the VRAM cap, large token counts (2048x2048) otherwise fail on fragmentation
+        with memory still free; the option does not change the results."""
+        if vae_tiling not in ("auto", "off", "on"):
+            raise ValueError(vae_tiling)
+        self.vae_tiling = vae_tiling
         self.snapshot = Path(snapshot)
+        self.transformer_dir = Path(transformer_dir) if transformer_dir else self.snapshot / "transformer"
+        self.text_encoder_dir = Path(text_encoder_dir) if text_encoder_dir else self.snapshot / "text_encoder"
         self.options = dict(vram_budget_gib=vram_budget_gib, io=io, ram_cache_gib=ram_cache_gib, slots=slots,
                             staging=staging, resident=resident, cap_allocator=cap_allocator,
                             reserve_mib_per_token=reserve_mib_per_token, reserve_base_mib=reserve_base_mib,
                             overhead_margin_mib=overhead_margin_mib, release_memory=release_memory,
                             prompt_cache_entries=prompt_cache_entries, cache_policy=cache_policy,
-                            prompt_cache_dir=str(prompt_cache_dir) if prompt_cache_dir else None)
+                            prompt_cache_dir=str(prompt_cache_dir) if prompt_cache_dir else None,
+                            transformer_dir=str(self.transformer_dir), text_encoder_dir=str(self.text_encoder_dir),
+                            vae_tiling=vae_tiling, expandable_segments=expandable_segments)
         self.release_memory = release_memory
         if cache_policy not in ("adaptive", "dit-first"):
             raise ValueError(cache_policy)
@@ -248,6 +294,8 @@ class ConsumerRuntime:
         self.ram_cache_bytes = int(ram_cache_gib * 2**30)
         self.block_seconds = {}  # tokens -> measured seconds of one transformer block
         self.prompt_cache_options = (prompt_cache_entries, prompt_cache_dir)
+        if expandable_segments:
+            torch.cuda.memory._set_allocator_settings("expandable_segments:True")
         torch.cuda.init()
         torch.empty(1, device="cuda")
         free, total = torch.cuda.mem_get_info()
@@ -280,8 +328,8 @@ class ConsumerRuntime:
     # ---- construction -------------------------------------------------------------
 
     def _build_text_encoder(self):
-        refs = index_directory(self.snapshot / "text_encoder")
-        config = Qwen3Config.from_pretrained(self.snapshot / "text_encoder")
+        refs = index_directory(self.text_encoder_dir)
+        config = Qwen3Config.from_pretrained(self.text_encoder_dir)
         config.num_hidden_layers -= 1  # the last layer only feeds hidden_states[-1]
         config._attn_implementation = "sdpa"
         model = _empty_module(lambda: Qwen3Model(config))
@@ -291,7 +339,7 @@ class ConsumerRuntime:
         self.text_units = []
         for index, layer in enumerate(model.layers):
             names = {name: refs[f"model.layers.{index}.{name}"] for name, _ in layer.named_parameters()}
-            unit = Unit(f"text.layers.{index}", layer, names)
+            unit = Unit(f"text.layers.{index}", layer, names, scales=_scales(refs, f"model.layers.{index}.", names))
             self._hook(unit, lambda: self.text)
             self.text_units.append(unit)
         identity = hashlib.sha256(json.dumps(
@@ -301,22 +349,23 @@ class ConsumerRuntime:
         self.text_encoder = StreamedTextEncoder(self, model, cache)
 
     def _build_transformer(self):
-        refs = index_directory(self.snapshot / "transformer")
-        config = ZImageTransformer2DModel.load_config(self.snapshot / "transformer")
+        refs = index_directory(self.transformer_dir)
+        config = ZImageTransformer2DModel.load_config(self.transformer_dir)
         model = _empty_module(lambda: ZImageTransformer2DModel.from_config(config))
         blocks = [(f"noise_refiner.{i}", m) for i, m in enumerate(model.noise_refiner)]
         blocks += [(f"layers.{i}", m) for i, m in enumerate(model.layers)]
         self.dit_step_units = []
         for prefix, block in blocks:
             names = {name: refs[f"{prefix}.{name}"] for name, _ in block.named_parameters()}
-            unit = Unit(f"dit.{prefix}", block, names)
+            unit = Unit(f"dit.{prefix}", block, names, scales=_scales(refs, f"{prefix}.", names))
             self._hook(unit, lambda: self.dit)
             self.dit_step_units.append(unit)
         self.refiner_units = []
         refiners = []
         for i, block in enumerate(model.context_refiner):
             names = {name: refs[f"context_refiner.{i}.{name}"] for name, _ in block.named_parameters()}
-            unit = Unit(f"dit.context_refiner.{i}", block, names)
+            unit = Unit(f"dit.context_refiner.{i}", block, names,
+                        scales=_scales(refs, f"context_refiner.{i}.", names))
             self._hook(unit, lambda: self.dit)
             self.refiner_units.append(unit)
             refiners.append(CachedRefiner(block))
@@ -398,8 +447,11 @@ class ConsumerRuntime:
                 return
             if unit not in current["resident"]:
                 current["stream"].acquire(unit)
-            elif current.get("timing_unit") is unit and current["step"] == 1:
+                return
+            if current.get("timing_unit") is unit and current["step"] == 1:
                 current["timing"][0].record()
+            if unit.quantized:
+                unit.bind(current["resident_buffers"][unit], current["stream"].work)
 
         def post(module, args, output):
             current = phase()
@@ -407,7 +459,10 @@ class ConsumerRuntime:
                 return
             if unit not in current["resident"]:
                 current["stream"].release(unit)
-            elif current.get("timing_unit") is unit and current["step"] == 1:
+                return
+            if unit.quantized:
+                unit.unbind()
+            if current.get("timing_unit") is unit and current["step"] == 1:
                 current["timing"][1].record()
 
         unit.module.register_forward_pre_hook(pre)
@@ -419,6 +474,7 @@ class ConsumerRuntime:
     def text_phase(self):
         started = time.monotonic()
         stream = StreamPhase(self.engine, self.text_units, self.slots)
+        stream.work = _work_buffer(self.text_units)
         self.text = {"stream": stream, "resident": set()}
         stream.extend(self.text_units)
         try:
@@ -454,8 +510,11 @@ class ConsumerRuntime:
         image_tokens = sum(int(xi.shape[-1] * xi.shape[-2]) // 4 for xi in x)
         caption_tokens = sum(-(-len(c) // 32) * 32 for c in captions)
         tokens = image_tokens + caption_tokens
-        unit_bytes = max(u.device_bytes for u in self.dit_step_units)
-        fixed = self.dit_base.device_bytes + self.slots * unit_bytes
+        units = self.dit_step_units + self.refiner_units
+        unit_bytes = max(u.device_bytes for u in units)
+        # FP8 profile: the shared bf16 work buffer and the largest dequantization temporary.
+        work_bytes = max(u.work_bytes for u in units) + max(u.dequant_temp_bytes for u in units)
+        fixed = self.dit_base.device_bytes + self.slots * unit_bytes + work_bytes
         available = self.allocator_cap - fixed - self.activation_reserve(tokens)
         count = len(self.dit_step_units)
         resident_count = self.resident_override
@@ -468,14 +527,18 @@ class ConsumerRuntime:
         for refiner in self.refiners:
             refiner.clear()
         buffers = [self.engine.load_resident(self.dit_base)]
-        buffers += [self.engine.load_resident(unit) for unit in self.dit_step_units if unit in resident]
+        # Quantized residents keep their FP8 bytes and are dequantized at each use.
+        resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized)
+                            for unit in self.dit_step_units if unit in resident}
         streamed = [u for u in self.dit_step_units if u not in resident]
         stream = StreamPhase(self.engine, streamed + self.refiner_units, self.slots)
+        stream.work = _work_buffer(units)
         # First step: noise refiners, then the context refiners, then the layers.
         order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
         # One resident block is timed at step 1: pure compute, no weight transfer.
         timing_unit = next((u for u in self.dit_step_units if u in resident), None)
         self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
+                    "resident_buffers": resident_buffers,
                     "order": order, "started": started, "step": 0, "tokens": tokens,
                     "timing_unit": timing_unit,
                     "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
@@ -507,17 +570,29 @@ class ConsumerRuntime:
         self._empty_cache()
 
     @contextmanager
-    def decode_phase(self):
+    def decode_phase(self, latents):
         self._end_transformer()
         started = time.monotonic()
+        pixels = latents.shape[0] * latents.shape[-2] * latents.shape[-1] * 64
+        estimate = int(VAE_BYTES_PER_PIXEL * pixels)
+        available = self.allocator_cap - self.vae_unit.device_bytes - 256 * MiB
+        too_large = estimate > VAE_TRY_FULL_FACTOR * available
+        tiled = self.vae_tiling == "on" or (self.vae_tiling == "auto" and too_large)
+        if tiled:
+            self.vae.enable_tiling()
+        else:
+            self.vae.disable_tiling()
         buffer = self.engine.load_resident(self.vae_unit)
+        record = {"phase": "vae", "estimate_MiB": estimate // MiB, "tiled": tiled}
         try:
-            yield
+            yield record
         finally:
             self.vae_unit.unbind()
             del buffer
             self._empty_cache()
-            self.plans.append({"phase": "vae", "seconds": round(time.monotonic() - started, 3)})
+            record["tiled"] = bool(self.vae.use_tiling)
+            record["seconds"] = round(time.monotonic() - started, 3)
+            self.plans.append(record)
 
     def take_report(self):
         report = {"options": self.options, "context_MiB": self.context_bytes // MiB,

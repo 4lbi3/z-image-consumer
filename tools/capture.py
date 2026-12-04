@@ -106,7 +106,8 @@ def load_consumer(snapshot, args):
                            ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
                            release_memory=not args.keep_gpu_memory,
                            prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
-                           cache_policy=args.cache_policy)
+                           cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
+                           text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling)
 
 
 def load_reference(snapshot, runtime):
@@ -313,6 +314,10 @@ def main():
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
     parser.add_argument("--cache-policy", choices=["adaptive", "dit-first"], default="adaptive",
                         help="consumer: what the RAM cache holds first")
+    parser.add_argument("--transformer-dir", type=Path, help="consumer: other transformer weights (e.g. FP8)")
+    parser.add_argument("--text-encoder-dir", type=Path, help="consumer: other text encoder weights (e.g. FP8)")
+    parser.add_argument("--vae-tiling", choices=["auto", "off", "on"], default="auto",
+                        help="consumer: tiled VAE decode (not exact); auto = only if the full decode does not fit")
     parser.add_argument("--keep-gpu-memory", action="store_true",
                         help="consumer: keep the allocator's cached blocks between phases (no empty_cache)")
     parser.add_argument("--prompt-cache-entries", type=int, default=0,
@@ -320,11 +325,15 @@ def main():
     parser.add_argument("--prompt-cache-dir", type=Path, help="consumer: directory for text encoder outputs")
     parser.add_argument("--max-rss-gib", type=float,
                         help="Fail (exit 2) after the first item whose process peak RSS exceeds this")
+    parser.add_argument("--sdpa", choices=["default", "no-flash"], default="default",
+                        help="Attention backends allowed (no-flash: a numerically different, equally valid run)")
     parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
     parser.add_argument("--save-tensors", action="store_true")
     args = parser.parse_args()
+    if args.sdpa == "no-flash":
+        torch.backends.cuda.enable_flash_sdp(False)
     if hasattr(signal, "SIGUSR1"):
         faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
 

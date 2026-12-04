@@ -46,33 +46,57 @@ def _owner(module, dotted):
 
 
 class Unit:
-    """The parameters of one module and where their bytes are in the checkpoint."""
+    """The parameters of one module and where their bytes are in the checkpoint.
 
-    def __init__(self, name, module, refs_by_parameter, partial=False):
+    ``scales`` (optional profile) maps parameter names stored as float8 e4m3 to
+    their per-row bf16 scales. Those parameters are dequantized on the GPU into a
+    shared bf16 work buffer when the unit is bound; the others are bound as views
+    of the raw bytes.
+    """
+
+    def __init__(self, name, module, refs_by_parameter, partial=False, scales=None):
         self.name = name
         self.module = module
-        self.entries = []
+        scales = scales or {}
+        self.entries = []  # (owner, attribute, ref, placeholder, scale ref or None)
         for parameter_name, ref in refs_by_parameter.items():
             owner, attribute = _owner(module, parameter_name)
             current = owner._parameters[attribute]
-            if tuple(current.shape) != ref.shape or current.dtype != ref.dtype:
-                raise ValueError(f"{name}.{parameter_name}: model {tuple(current.shape)} {current.dtype}, "
+            scale = scales.get(parameter_name)
+            expected = torch.float8_e4m3fn if scale is not None else current.dtype
+            if tuple(current.shape) != ref.shape or ref.dtype != expected:
+                raise ValueError(f"{name}.{parameter_name}: model {tuple(current.shape)} {expected}, "
                                  f"checkpoint {ref.shape} {ref.dtype}")
-            self.entries.append((owner, attribute, ref, current))
+            self.entries.append((owner, attribute, ref, current, scale))
         missing = {n for n, _ in module.named_parameters()} - set(refs_by_parameter)
         if missing and not partial:
             raise ValueError(f"{name}: parameters without checkpoint tensors: {sorted(missing)}")
 
-        offset, self.device_offsets = 0, []
-        for _, _, ref, _ in self.entries:
+        # Raw tensors copied verbatim: every parameter, plus the scales.
+        raw = [entry[2] for entry in self.entries] + [entry[4] for entry in self.entries if entry[4] is not None]
+        offset, device_offsets = 0, {}
+        for ref in raw:
             offset = _round_up(offset, DEVICE_ALIGN)
-            self.device_offsets.append(offset)
+            device_offsets[ref.name] = offset
             offset += ref.nbytes
         self.device_bytes = offset
 
+        # Dequantized parameters: their place in the bf16 work buffer.
+        offset, self.work_offsets = 0, {}
+        for _, _, ref, _, scale in self.entries:
+            if scale is not None:
+                offset = _round_up(offset, DEVICE_ALIGN)
+                self.work_offsets[ref.name] = offset
+                offset += ref.nbytes * 2
+        self.work_bytes = offset
+        self.quantized = offset > 0
+        # Largest temporary of a dequantization (the bf16 copy of one tensor).
+        self.dequant_temp_bytes = max((ref.nbytes * 2 for _, _, ref, _, s in self.entries if s is not None),
+                                      default=0)
+
         # File spans: per file, tensor ranges merged when the gap is small, aligned for O_DIRECT.
         by_file = {}
-        for _, _, ref, _ in self.entries:
+        for ref in raw:
             by_file.setdefault(ref.path, []).append((ref.offset, ref.offset + ref.nbytes))
         self.spans, host = [], 0  # (path, aligned file offset, aligned length, host offset)
         for path, ranges in by_file.items():
@@ -88,23 +112,35 @@ class Unit:
                 self.spans.append((path, start, length, host))
                 host += length
         self.host_bytes = host
-        self.host_offsets = []
-        for _, _, ref, _ in self.entries:
+        self.raw = []  # (ref, host offset, device offset)
+        for ref in raw:
             for path, start, length, host_offset in self.spans:
                 if path == ref.path and start <= ref.offset and ref.offset + ref.nbytes <= start + length:
-                    self.host_offsets.append(host_offset + ref.offset - start)
+                    self.raw.append((ref, host_offset + ref.offset - start, device_offsets[ref.name]))
                     break
             else:
                 raise AssertionError(f"{ref.name} outside the spans of {name}")
-        self.weight_bytes = sum(ref.nbytes for _, _, ref, _ in self.entries)
+        self.device_offsets = device_offsets
+        self.weight_bytes = sum(ref.nbytes for ref in raw)
 
-    def bind(self, buffer):
-        for (owner, attribute, ref, _), offset in zip(self.entries, self.device_offsets):
-            view = buffer[offset:offset + ref.nbytes].view(ref.dtype).view(ref.shape)
-            owner._parameters[attribute] = torch.nn.Parameter(view, requires_grad=False)
+    def _view(self, buffer, ref, offset):
+        return buffer[offset:offset + ref.nbytes].view(ref.dtype).view(ref.shape)
+
+    def bind(self, buffer, work=None):
+        for owner, attribute, ref, _, scale in self.entries:
+            tensor = self._view(buffer, ref, self.device_offsets[ref.name])
+            if scale is not None:
+                if work is None:
+                    raise RuntimeError(f"{self.name}: quantized unit bound without a work buffer")
+                factor = self._view(buffer, scale, self.device_offsets[scale.name])
+                offset = self.work_offsets[ref.name]
+                out = work[offset:offset + ref.nbytes * 2].view(torch.bfloat16).view(ref.shape)
+                torch.mul(tensor.to(torch.bfloat16), factor, out=out)
+                tensor = out
+            owner._parameters[attribute] = torch.nn.Parameter(tensor, requires_grad=False)
 
     def unbind(self):
-        for owner, attribute, _, placeholder in self.entries:
+        for owner, attribute, _, placeholder, _ in self.entries:
             owner._parameters[attribute] = placeholder
 
 
@@ -203,7 +239,7 @@ class Reader:
 
 def copy_unit(unit, host, device):
     """Queue the per-tensor host-to-device copies on the current stream."""
-    for (_, _, ref, _), host_offset, device_offset in zip(unit.entries, unit.host_offsets, unit.device_offsets):
+    for ref, host_offset, device_offset in unit.raw:
         device[device_offset:device_offset + ref.nbytes].copy_(host[host_offset:host_offset + ref.nbytes],
                                                                non_blocking=True)
 
@@ -270,8 +306,8 @@ class Engine:
         self.reader.read(unit, buffer, self.stats)
         return buffer, index
 
-    def load_resident(self, unit):
-        """Synchronously copy a unit into its own GPU buffer and bind it."""
+    def load_resident(self, unit, work=None, bind=True):
+        """Copy a unit into its own GPU buffer, ordered before later work, and bind it."""
         buffer = torch.empty(unit.device_bytes, dtype=torch.uint8, device="cuda")
         # The copy stream must not write the new buffer before the compute stream allocated it.
         allocated = torch.cuda.Event()
@@ -287,7 +323,8 @@ class Engine:
                 self.host.events[index] = event
         torch.cuda.current_stream().wait_event(event)
         self.stats.h2d_bytes += unit.weight_bytes
-        unit.bind(buffer)
+        if bind:
+            unit.bind(buffer, work)
         return buffer
 
     def close(self):
@@ -321,6 +358,7 @@ class StreamPhase:
         self.loaded = collections.deque()  # (unit, slot, event) in plan order
         self.inflight = None  # taken from the plan, not yet in loaded
         self.active = {}
+        self.work = None  # bf16 buffer for dequantized weights, if any unit is quantized
         self.condition = threading.Condition()
         self.stopping = False
         self.error = None
@@ -393,12 +431,12 @@ class StreamPhase:
                         f"active={[u.name for u in self.active]}")
         self.engine.stats.wait_seconds += time.perf_counter() - started
         if slot is None:  # not planned: load it now into a temporary buffer
-            buffer = self.engine.load_resident(unit)
+            buffer = self.engine.load_resident(unit, self.work)
             self.engine.stats.units_synchronous += 1
             self.active[unit] = buffer
             return
         torch.cuda.current_stream().wait_event(event)
-        unit.bind(slot.buffer)
+        unit.bind(slot.buffer, self.work)
         self.active[unit] = slot
 
     def release(self, unit):
