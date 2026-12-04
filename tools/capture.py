@@ -92,6 +92,9 @@ class DeviceSampler:
 
 
 def peak_rss_gib():
+    if os.name == "nt":  # peak working set
+        import psutil
+        return psutil.Process().memory_info().peak_wset / 2**30
     import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
 
@@ -100,7 +103,10 @@ def load_consumer(snapshot, args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from zimage_consumer.runtime import ConsumerRuntime
     return ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
-                           ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident)
+                           ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
+                           release_memory=not args.keep_gpu_memory,
+                           prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
+                           cache_policy=args.cache_policy)
 
 
 def load_reference(snapshot, runtime):
@@ -305,12 +311,22 @@ def main():
     parser.add_argument("--ram-cache-gib", type=float, default=0.0, help="consumer: pinned cache of weights")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
+    parser.add_argument("--cache-policy", choices=["adaptive", "dit-first"], default="adaptive",
+                        help="consumer: what the RAM cache holds first")
+    parser.add_argument("--keep-gpu-memory", action="store_true",
+                        help="consumer: keep the allocator's cached blocks between phases (no empty_cache)")
+    parser.add_argument("--prompt-cache-entries", type=int, default=0,
+                        help="consumer: text encoder outputs kept in memory (0: off)")
+    parser.add_argument("--prompt-cache-dir", type=Path, help="consumer: directory for text encoder outputs")
+    parser.add_argument("--max-rss-gib", type=float,
+                        help="Fail (exit 2) after the first item whose process peak RSS exceeds this")
     parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
     parser.add_argument("--save-tensors", action="store_true")
     args = parser.parse_args()
-    faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
 
     corpus = expand_corpus(json.loads(args.corpus.read_text()))
     if args.items:
@@ -341,6 +357,10 @@ def main():
                 manifest["runtime_report"] = runtime.take_report()
             (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
             print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
+            rss = manifest["memory"]["process_peak_rss_GiB"]
+            if args.max_rss_gib is not None and rss > args.max_rss_gib:
+                print(f"peak RSS {rss} GiB exceeds --max-rss-gib {args.max_rss_gib}", flush=True)
+                sys.exit(2)
     finally:
         sampler.stop()
 

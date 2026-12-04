@@ -15,9 +15,16 @@ hold the exact checkpoint bytes. What the runtime changes:
 - VAE: only the decoder is loaded, for the duration of the decode.
 - Phases are sequential: text encoder, then transformer, then VAE, and each frees
   its GPU memory before the next begins.
+
+Caches, all of exact bytes: a pinned RAM copy of chosen weight units (the
+transformer blocks streamed at every step first), and the text encoder output per
+tokenized prompt, in memory and optionally on disk.
 """
 
+import collections
 from contextlib import contextmanager
+import hashlib
+import json
 from pathlib import Path
 import time
 
@@ -27,7 +34,9 @@ from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, ZImagePipe
 from transformers import Qwen2Tokenizer, Qwen3Config, Qwen3Model
 from transformers.modeling_outputs import BaseModelOutputWithPast
 
-from .streaming import Engine, StreamPhase, Unit
+from safetensors.torch import load_file, save_file
+
+from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
 MiB = 2**20
@@ -92,24 +101,87 @@ class RowEmbedding(torch.nn.Module):
         return rows.to(input_ids.device)
 
 
+class PromptCache:
+    """Layer-34 output of the text encoder per (input_ids, attention_mask), exact bytes."""
+
+    def __init__(self, identity, entries=16, directory=None):
+        self.identity = identity
+        self.entries = entries
+        self.directory = Path(directory) if directory else None
+        self.memory = collections.OrderedDict()
+
+    def key(self, input_ids, attention_mask):
+        digest = hashlib.sha256(self.identity.encode())
+        for tensor in (input_ids, attention_mask):
+            cpu = tensor.detach().to("cpu").contiguous()
+            digest.update(f"{cpu.dtype}{tuple(cpu.shape)}".encode())
+            digest.update(cpu.view(torch.uint8).numpy().tobytes())
+        return digest.hexdigest()
+
+    def get(self, key):
+        """(tensor on CPU, where) or (None, None)."""
+        if key in self.memory:
+            self.memory.move_to_end(key)
+            return self.memory[key], "memory"
+        if self.directory is not None:
+            path = self.directory / f"{key}.safetensors"
+            if path.exists():
+                tensor = load_file(path)["hidden"]
+                self._remember(key, tensor)
+                return tensor, "disk"
+        return None, None
+
+    def put(self, key, tensor):
+        tensor = tensor.detach().to("cpu").contiguous()
+        self._remember(key, tensor)
+        if self.directory is not None:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            path = self.directory / f"{key}.safetensors"
+            temporary = path.with_suffix(".tmp")
+            save_file({"hidden": tensor}, str(temporary))
+            temporary.replace(path)
+
+    def _remember(self, key, tensor):
+        if self.entries <= 0:
+            return
+        self.memory[key] = tensor
+        self.memory.move_to_end(key)
+        while len(self.memory) > self.entries:
+            self.memory.popitem(last=False)
+
+
 class StreamedTextEncoder(torch.nn.Module):
     """Calls the Qwen3 model and returns hidden states indexed like the original's."""
 
-    def __init__(self, runtime, model):
+    def __init__(self, runtime, model, prompt_cache=None):
         super().__init__()
         self.runtime = runtime
         self.model = model
+        self.prompt_cache = prompt_cache
 
     @property
     def dtype(self):
         return torch.bfloat16
 
     def forward(self, input_ids=None, attention_mask=None, output_hidden_states=None, **kwargs):
+        # The original returns 37 states and the pipeline takes [-2], the output of
+        # layer 34. The final, normalized state is never used and is not computed.
+        cache, key = self.prompt_cache, None
+        if cache is not None and not kwargs:
+            key = cache.key(input_ids, attention_mask)
+            hidden, where = cache.get(key)
+            if hidden is not None:
+                self.runtime.plans.append({"phase": "text", "prompt_cache": where, "seconds": 0.0})
+                hidden = hidden.to(input_ids.device)
+                count = self.model.config.num_hidden_layers + 1
+                return BaseModelOutputWithPast(last_hidden_state=hidden,
+                                               hidden_states=(None,) * (count - 1) + (hidden, None))
         with self.runtime.text_phase():
             output = self.model(input_ids=input_ids, attention_mask=attention_mask,
                                 output_hidden_states=True, **kwargs)
-        # The original returns 37 states and the pipeline takes [-2], the output of
-        # layer 34. The final, normalized state is never used and is not computed.
+        if key is not None:
+            cache.put(key, output.hidden_states[-1])
+            self.runtime.plans[-1]["prompt_cache"] = "miss"
         return BaseModelOutputWithPast(last_hidden_state=output.hidden_states[-1],
                                        hidden_states=tuple(output.hidden_states) + (None,))
 
@@ -160,12 +232,22 @@ class ConsumerZImagePipeline(ZImagePipeline):
 class ConsumerRuntime:
     def __init__(self, snapshot, vram_budget_gib=5.5, io="direct", ram_cache_gib=0.0,
                  slots=3, staging=2, resident=None, cap_allocator=True, reserve_mib_per_token=0.14,
-                 reserve_base_mib=160, overhead_margin_mib=384):
+                 reserve_base_mib=160, overhead_margin_mib=384, release_memory=True,
+                 prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive"):
         self.snapshot = Path(snapshot)
         self.options = dict(vram_budget_gib=vram_budget_gib, io=io, ram_cache_gib=ram_cache_gib, slots=slots,
                             staging=staging, resident=resident, cap_allocator=cap_allocator,
                             reserve_mib_per_token=reserve_mib_per_token, reserve_base_mib=reserve_base_mib,
-                            overhead_margin_mib=overhead_margin_mib)
+                            overhead_margin_mib=overhead_margin_mib, release_memory=release_memory,
+                            prompt_cache_entries=prompt_cache_entries, cache_policy=cache_policy,
+                            prompt_cache_dir=str(prompt_cache_dir) if prompt_cache_dir else None)
+        self.release_memory = release_memory
+        if cache_policy not in ("adaptive", "dit-first"):
+            raise ValueError(cache_policy)
+        self.cache_policy = cache_policy
+        self.ram_cache_bytes = int(ram_cache_gib * 2**30)
+        self.block_seconds = {}  # tokens -> measured seconds of one transformer block
+        self.prompt_cache_options = (prompt_cache_entries, prompt_cache_dir)
         torch.cuda.init()
         torch.empty(1, device="cuda")
         free, total = torch.cuda.mem_get_info()
@@ -179,8 +261,10 @@ class ConsumerRuntime:
         self._build_transformer()
         self._build_vae()
         units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit]
+        self.dit_cache_need = len(self.dit_step_units) if cache_policy == "dit-first" else 0
+        self.cache_plan = self._plan_cache()
         self.engine = Engine(max(u.host_bytes for u in units), io=io, staging_count=staging,
-                             cache_bytes=int(ram_cache_gib * 2**30))
+                             cache_plan=[u.name for u in self.cache_plan])
         self.slots = slots
         self.resident_override = resident
         self.reserve = (reserve_mib_per_token, reserve_base_mib)
@@ -210,7 +294,11 @@ class ConsumerRuntime:
             unit = Unit(f"text.layers.{index}", layer, names)
             self._hook(unit, lambda: self.text)
             self.text_units.append(unit)
-        self.text_encoder = StreamedTextEncoder(self, model)
+        identity = hashlib.sha256(json.dumps(
+            sorted((r.name, Path(r.path).name, r.offset, r.nbytes) for r in refs.values())).encode()).hexdigest()
+        entries, directory = self.prompt_cache_options
+        cache = PromptCache(identity, entries, directory) if entries > 0 or directory else None
+        self.text_encoder = StreamedTextEncoder(self, model, cache)
 
     def _build_transformer(self):
         refs = index_directory(self.snapshot / "transformer")
@@ -249,16 +337,78 @@ class ConsumerRuntime:
         self.vae_unit = Unit("vae.decoder", model.decoder, decoder)
         self.vae = model
 
+    def _plan_cache(self):
+        """Units to keep in pinned RAM, in order of the time they save.
+
+        1. ``dit_cache_need`` transformer blocks: as many as it takes for the disk
+           reads of the remaining streamed blocks to hide under one step of compute.
+           They are taken in the reverse of the order that picks the GPU-resident
+           blocks, so the blocks least likely to be resident are cached first.
+        2. The blocks read once per image, then the text encoder layers, read once
+           per new prompt and always limited by the disk.
+        3. With budget left, the other transformer blocks.
+        """
+        order = [self.dit_step_units[i] for i in reversed(spread_order(len(self.dit_step_units)))]
+        need = self.dit_cache_need
+        priority = order[:need] + self.refiner_units + [self.vae_unit, self.dit_base]
+        priority += [self.text_units[i] for i in spread_order(len(self.text_units))]
+        priority += order[need:]
+        plan, used = [], 0
+        for unit in priority:
+            if used + unit.host_bytes <= self.ram_cache_bytes:
+                plan.append(unit)
+                used += unit.host_bytes
+        return plan
+
+    def _estimate_block_seconds(self, tokens):
+        if not self.block_seconds:
+            return None
+        measured = min(self.block_seconds, key=lambda t: abs(t - tokens))
+        # Linear in tokens: underestimates the attention share for fewer tokens,
+        # which errs towards caching more.
+        return self.block_seconds[measured] * tokens / measured
+
+    def _update_cache_need(self, tokens, resident_count):
+        """Raise the number of cached transformer blocks if this resolution needs more."""
+        if self.cache_policy != "adaptive" or self.ram_cache_bytes <= 0:
+            return None
+        block = self._estimate_block_seconds(tokens)
+        bandwidth = self.engine.reader.bandwidth()
+        if block is None or bandwidth is None:
+            return None
+        count = len(self.dit_step_units)
+        unit_bytes = max(u.host_bytes for u in self.dit_step_units)
+        hidden = int(0.85 * count * block * bandwidth // unit_bytes)  # disk blocks one step can hide
+        need = max(0, count - resident_count - hidden)
+        if need > self.dit_cache_need:
+            self.dit_cache_need = need
+            torch.cuda.synchronize()
+            self.cache_plan = self._plan_cache()
+            self.engine.set_cache_plan([u.name for u in self.cache_plan])
+        return {"block_ms": round(block * 1000, 2), "disk_GBps": round(bandwidth / 1e9, 2), "need": need}
+
+    def _empty_cache(self):
+        if self.release_memory:
+            torch.cuda.empty_cache()
+
     def _hook(self, unit, phase):
         def pre(module, args):
             current = phase()
-            if current is not None and unit not in current["resident"]:
+            if current is None:
+                return
+            if unit not in current["resident"]:
                 current["stream"].acquire(unit)
+            elif current.get("timing_unit") is unit and current["step"] == 1:
+                current["timing"][0].record()
 
         def post(module, args, output):
             current = phase()
-            if current is not None and unit not in current["resident"]:
+            if current is None:
+                return
+            if unit not in current["resident"]:
                 current["stream"].release(unit)
+            elif current.get("timing_unit") is unit and current["step"] == 1:
+                current["timing"][1].record()
 
         unit.module.register_forward_pre_hook(pre)
         unit.module.register_forward_hook(post)
@@ -276,7 +426,7 @@ class ConsumerRuntime:
         finally:
             stream.close()
             self.text = None
-            torch.cuda.empty_cache()
+            self._empty_cache()
             self.plans.append({"phase": "text", "seconds": round(time.monotonic() - started, 3)})
 
     def activation_reserve(self, tokens):
@@ -294,6 +444,8 @@ class ConsumerRuntime:
             self._begin_transformer(x, captions)
             first = [u for u in self.dit["order"] if u not in self.dit["resident"]]
             self.dit["stream"].extend(first)
+        else:
+            self.dit["step"] += 1
         # Prefetch the next step: the same blocks, without the context refiner.
         self.dit["stream"].extend(self.dit["streamed"])
 
@@ -310,8 +462,9 @@ class ConsumerRuntime:
         if resident_count is None:
             resident_count = max(0, min(count, available // unit_bytes))
         # Spread the resident blocks so streamed loads overlap resident computation.
-        chosen = {round((i + 0.5) * count / resident_count - 0.5) for i in range(resident_count)} if resident_count else set()
-        resident = {self.dit_step_units[i] for i in chosen}
+        # The order is fixed, so fewer residents are always a subset of more.
+        resident = {self.dit_step_units[i] for i in spread_order(count)[:resident_count]}
+        cache_estimate = self._update_cache_need(tokens, resident_count)
         for refiner in self.refiners:
             refiner.clear()
         buffers = [self.engine.load_resident(self.dit_base)]
@@ -320,18 +473,27 @@ class ConsumerRuntime:
         stream = StreamPhase(self.engine, streamed + self.refiner_units, self.slots)
         # First step: noise refiners, then the context refiners, then the layers.
         order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
+        # One resident block is timed at step 1: pure compute, no weight transfer.
+        timing_unit = next((u for u in self.dit_step_units if u in resident), None)
         self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
-                    "order": order, "started": started}
+                    "order": order, "started": started, "step": 0, "tokens": tokens,
+                    "timing_unit": timing_unit,
+                    "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
         self.plans.append({"phase": "transformer", "tokens": tokens, "resident_blocks": len(resident),
                            "resident_names": sorted(u.name for u in resident),
                            "allocator_cap_MiB": self.allocator_cap // MiB,
                            "activation_reserve_MiB": self.activation_reserve(tokens) // MiB,
-                           "load_seconds": round(time.monotonic() - started, 3)})
+                           "load_seconds": round(time.monotonic() - started, 3),
+                           "cache_estimate": cache_estimate, "dit_cache_need": self.dit_cache_need})
 
     def _end_transformer(self):
         if self.dit is None:
             return
-        self.dit["stream"].close()
+        self.dit["stream"].close()  # synchronizes
+        if self.dit["timing_unit"] is not None and self.dit["step"] >= 1:
+            start, end = self.dit["timing"]
+            self.block_seconds[self.dit["tokens"]] = start.elapsed_time(end) / 1000
+            self.plans[-1]["block_ms_measured"] = round(start.elapsed_time(end), 2)
         for unit in self.dit["resident"]:
             unit.unbind()
         self.dit_base.unbind()
@@ -342,7 +504,7 @@ class ConsumerRuntime:
             refiner.clear()
         self.plans[-1]["seconds"] = round(time.monotonic() - self.dit["started"], 3)
         self.dit = None
-        torch.cuda.empty_cache()
+        self._empty_cache()
 
     @contextmanager
     def decode_phase(self):
@@ -354,13 +516,17 @@ class ConsumerRuntime:
         finally:
             self.vae_unit.unbind()
             del buffer
-            torch.cuda.empty_cache()
+            self._empty_cache()
             self.plans.append({"phase": "vae", "seconds": round(time.monotonic() - started, 3)})
 
     def take_report(self):
         report = {"options": self.options, "context_MiB": self.context_bytes // MiB,
                   "allocator_cap_MiB": self.allocator_cap // MiB, "phases": self.plans,
-                  "io": self.engine.stats.as_dict(), "ram_cache_MiB": self.engine.host.cache_used // MiB}
+                  "io": self.engine.stats.as_dict(), "ram_cache_MiB": self.engine.cache_bytes // MiB,
+                  "ram_cache_plan": {"units": len(self.cache_plan),
+                                     "MiB": sum(u.host_bytes for u in self.cache_plan) // MiB,
+                                     "dit_blocks": sum(u in self.cache_plan for u in self.dit_step_units),
+                                     "text_layers": sum(u in self.cache_plan for u in self.text_units)}}
         self.plans = []
         self.engine.stats = type(self.engine.stats)()
         return report

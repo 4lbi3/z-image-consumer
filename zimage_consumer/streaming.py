@@ -13,15 +13,21 @@ A background thread reads units in the order they will run and copies them on a
 dedicated CUDA stream, so transfers overlap computation on the default stream.
 Events order every reuse: a slot is overwritten only after the compute stream has
 finished with it, and a staging buffer only after its copies completed. An
-optional pinned RAM cache keeps the bytes of some units to skip the disk.
+optional pinned RAM cache keeps the bytes of chosen units to skip the disk.
+
+Host memory is pinned with ``cudaHostRegister`` on page-aligned anonymous
+mappings rather than with torch's pinned allocator, which rounds every
+allocation up to a power of two (a 362 MiB block would hold 512 MiB of RAM).
 """
 
 import collections
-import os
+import mmap
 import threading
 import time
 
 import torch
+
+from .fileio import PositionalFile
 
 FILE_ALIGN = 4096  # O_DIRECT offset, length and buffer alignment
 DEVICE_ALIGN = 256  # each tensor starts at a 256-byte boundary in its GPU buffer
@@ -102,11 +108,41 @@ class Unit:
             owner._parameters[attribute] = placeholder
 
 
+def spread_order(count):
+    """Indices ``0..count-1`` ordered so that every prefix is spread evenly (bit reversal)."""
+    bits = max(1, (count - 1).bit_length())
+    return sorted(range(count), key=lambda i: (int(format(i, f"0{bits}b")[::-1], 2), i))
+
+
+class PinnedBuffer:
+    """Exactly ``nbytes`` of page-aligned host memory, pinned for asynchronous copies."""
+
+    def __init__(self, nbytes):
+        self.nbytes = nbytes
+        self.mapping = mmap.mmap(-1, nbytes)
+        self.tensor = torch.frombuffer(self.mapping, dtype=torch.uint8)
+        error = torch.cuda.cudart().cudaHostRegister(self.tensor.data_ptr(), nbytes, 0)
+        if int(getattr(error, "value", error)) != 0:
+            raise RuntimeError(f"cudaHostRegister({nbytes}) failed: {error}")
+
+    def close(self):
+        if self.tensor is None:
+            return
+        torch.cuda.cudart().cudaHostUnregister(self.tensor.data_ptr())
+        self.tensor = None
+        try:
+            self.mapping.close()
+        except BufferError:  # a view still exists; the mapping goes with it
+            pass
+
+
 class Stats:
     def __init__(self):
         self.disk_bytes = 0
         self.disk_seconds = 0.0
         self.cache_bytes = 0
+        self.cache_fill_bytes = 0
+        self.pin_seconds = 0.0  # cudaHostRegister of new cache entries
         self.h2d_bytes = 0
         self.wait_seconds = 0.0  # compute thread blocked waiting for a unit
         self.units_streamed = 0
@@ -123,42 +159,46 @@ class Reader:
         if io not in ("direct", "buffered"):
             raise ValueError(io)
         self.io = io
-        self.descriptors = {}
-        self.sizes = {}
+        self.files = {}
         self.lock = threading.Lock()
+        self.total_bytes = 0  # since start, for the bandwidth estimate of the cache planner
+        self.total_seconds = 0.0
 
-    def _descriptor(self, path):
+    def _file(self, path):
         with self.lock:
-            if path not in self.descriptors:
-                flags = os.O_RDONLY
-                if self.io == "direct":
-                    flags |= os.O_DIRECT
-                self.descriptors[path] = os.open(path, flags)
-                self.sizes[path] = os.path.getsize(path)
-            return self.descriptors[path]
+            if path not in self.files:
+                self.files[path] = PositionalFile(path, direct=self.io == "direct")
+            return self.files[path]
 
     def read(self, unit, host, stats):
         """Fill ``host`` (pinned uint8 tensor, page aligned) with the unit's spans."""
         array = host.numpy()
         started = time.perf_counter()
         for path, start, length, host_offset in unit.spans:
-            descriptor = self._descriptor(path)
+            file = self._file(path)
             view = memoryview(array[host_offset:host_offset + length])
             done = 0
             while done < length:
-                count = os.preadv(descriptor, [view[done:]], start + done)
+                count = file.readinto(view[done:], start + done)
                 if count <= 0:
-                    if start + done >= self.sizes[path]:
+                    if start + done >= file.size:
                         break  # aligned span past the end of the file
                     raise OSError(f"short read from {path} at {start + done}")
                 done += count
             stats.disk_bytes += done
-        stats.disk_seconds += time.perf_counter() - started
+            self.total_bytes += done
+        elapsed = time.perf_counter() - started
+        stats.disk_seconds += elapsed
+        self.total_seconds += elapsed
+
+    def bandwidth(self):
+        """Measured read bandwidth in bytes per second, once enough has been read."""
+        return self.total_bytes / self.total_seconds if self.total_bytes >= 2**30 else None
 
     def close(self):
-        for descriptor in self.descriptors.values():
-            os.close(descriptor)
-        self.descriptors.clear()
+        for file in self.files.values():
+            file.close()
+        self.files.clear()
 
 
 def copy_unit(unit, host, device):
@@ -169,15 +209,12 @@ def copy_unit(unit, host, device):
 
 
 class HostPool:
-    """Pinned staging buffers plus an optional pinned cache of unit bytes."""
+    """Pinned staging buffers, reused in turn once their copies have completed."""
 
-    def __init__(self, buffer_bytes, count, cache_bytes=0):
-        self.buffers = [torch.empty(buffer_bytes, dtype=torch.uint8, pin_memory=True) for _ in range(count)]
+    def __init__(self, buffer_bytes, count):
+        self.buffers = [PinnedBuffer(buffer_bytes) for _ in range(count)]
         self.events = [None] * count
         self.next = 0
-        self.cache = {}
-        self.cache_budget = cache_bytes
-        self.cache_used = 0
 
     def staging(self):
         index = self.next
@@ -185,39 +222,52 @@ class HostPool:
         if self.events[index] is not None:
             self.events[index].synchronize()
             self.events[index] = None
-        return index, self.buffers[index]
-
-    def cached(self, unit):
-        return self.cache.get(unit.name)
-
-    def maybe_cache(self, unit, host):
-        if unit.name in self.cache or self.cache_used + unit.host_bytes > self.cache_budget:
-            return
-        copy = torch.empty(unit.host_bytes, dtype=torch.uint8, pin_memory=True)
-        copy.copy_(host[:unit.host_bytes])
-        self.cache[unit.name] = copy
-        self.cache_used += unit.host_bytes
+        return index, self.buffers[index].tensor
 
 
 class Engine:
-    """Shared reader, host buffers, copy stream and statistics."""
+    """Shared reader, host buffers, RAM cache, copy stream and statistics.
 
-    def __init__(self, max_host_bytes, io="direct", staging_count=2, cache_bytes=0):
+    ``cache_plan`` names the units whose bytes are kept in pinned RAM. Each is read
+    from disk straight into its own cache buffer the first time it is needed.
+    """
+
+    def __init__(self, max_host_bytes, io="direct", staging_count=2, cache_plan=()):
         self.reader = Reader(io)
-        self.host = HostPool(max_host_bytes, staging_count, cache_bytes)
+        self.host = HostPool(max_host_bytes, staging_count)
+        self.cache_plan = set(cache_plan)
+        self.cache = {}
         self.copy_stream = torch.cuda.Stream()
         self.stats = Stats()
         self.lock = threading.Lock()  # host buffers are shared by the loader and synchronous loads
 
+    def set_cache_plan(self, names):
+        """Change the cached units; evicted entries are freed. Call with no copies in flight."""
+        with self.lock:
+            self.cache_plan = set(names)
+            for name in [n for n in self.cache if n not in self.cache_plan]:
+                self.cache.pop(name).close()
+
+    @property
+    def cache_bytes(self):
+        return sum(buffer.nbytes for buffer in self.cache.values())
+
     def fetch(self, unit):
         """Host tensor with the unit bytes and the staging index to guard, if any."""
-        cached = self.host.cached(unit)
+        cached = self.cache.get(unit.name)
         if cached is not None:
             self.stats.cache_bytes += unit.host_bytes
-            return cached, None
+            return cached.tensor, None
+        if unit.name in self.cache_plan:
+            started = time.perf_counter()
+            buffer = PinnedBuffer(unit.host_bytes)
+            self.stats.pin_seconds += time.perf_counter() - started
+            self.reader.read(unit, buffer.tensor, self.stats)
+            self.stats.cache_fill_bytes += unit.host_bytes
+            self.cache[unit.name] = buffer
+            return buffer.tensor, None
         index, buffer = self.host.staging()
         self.reader.read(unit, buffer, self.stats)
-        self.host.maybe_cache(unit, buffer)
         return buffer, index
 
     def load_resident(self, unit):

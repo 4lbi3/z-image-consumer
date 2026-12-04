@@ -2,12 +2,14 @@
 
 For each ``<id>/manifest.json`` in the candidate directory, the reference manifest
 with the same id is compared with ``compare.compare``. Tensors listed with
-``--allow-missing`` may be absent from the candidate (the consumer runtime does
-not compute the last Qwen3 hidden state). Writes ``comparison.json`` in the
+``--allow-missing`` (shell-style patterns) may be absent from the candidate: the
+consumer runtime does not compute the last Qwen3 hidden state, and on a prompt
+cache hit it returns only the state the pipeline uses. Writes ``comparison.json`` in the
 candidate directory and exits with status 1 unless every item is bitwise equal.
 """
 
 import argparse
+import fnmatch
 import json
 from pathlib import Path
 import sys
@@ -31,7 +33,9 @@ def main():
             failed += 1
             continue
         result = compare(load(reference), load(path))
-        unexpected = [k for k in result["only_a"] if k not in args.allow_missing] + result["only_b"]
+        unexpected = [k for k in result["only_a"]
+                      if not any(fnmatch.fnmatchcase(k, pattern) for pattern in args.allow_missing)]
+        unexpected += result["only_b"]
         ok = not result["differing"] and not unexpected and result["png_equal"]
         rows.append({"id": item, "ok": ok, "compared": result["compared"], "equal": result["equal"],
                      "first_difference": result["first_difference"], "unexpected_keys": unexpected,

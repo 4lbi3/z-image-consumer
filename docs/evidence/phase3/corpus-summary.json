@@ -1,0 +1,3530 @@
+[
+ {
+  "id": "anime-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.062,
+   "denoise": 22.196,
+   "decode": 0.725,
+   "total": 25.912
+  },
+  "step_seconds": [
+   3.433,
+   2.674,
+   2.678,
+   2.675,
+   2.683,
+   2.685,
+   2.683,
+   2.684
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.461,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5179,
+    "decode": 4569,
+    "total": 5179
+   }
+  },
+  "png_sha256": "f911f0e2e03ce8307025e46c07838a202d09eb3fcbc3d349ccabdd32abf7324e",
+  "tensor_count": 109,
+  "tensors_digest": "3e78a709eb485e38daac213e24385a9091c07094b3ff5f963ee7c022573f7d65",
+  "position_in_process": 25,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.708,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.941,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.981,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.21,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.95,
+     "refiner_hits": 14,
+     "seconds": 23.131
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.661
+    }
+   ]
+  }
+ },
+ {
+  "id": "anime-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.262,
+   "decode": 0.255,
+   "total": 7.54
+  },
+  "step_seconds": [
+   1.225,
+   0.72,
+   0.72,
+   0.72,
+   0.719,
+   0.719,
+   0.72,
+   0.719
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.464,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4961,
+    "total": 4961
+   }
+  },
+  "png_sha256": "665e2da89e02c43fdcb5797031c9556862005b1c216f039aecf862acfd2a8529",
+  "tensor_count": 74,
+  "tensors_digest": "5cedac3ea7a35e2794d76eb2e91d8a87a5f0b377d5a23725ffce6bf1bdf2c342",
+  "position_in_process": 26,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.098,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.104,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.15,
+      "disk_GBps": 3.67,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.12,
+     "refiner_hits": 14,
+     "seconds": 7.313
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.183
+    }
+   ]
+  }
+ },
+ {
+  "id": "anime-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.741,
+   "decode": 0.713,
+   "total": 23.387
+  },
+  "step_seconds": [
+   3.368,
+   2.622,
+   2.625,
+   2.625,
+   2.624,
+   2.626,
+   2.626,
+   2.626
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.464,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 4507,
+    "total": 5033
+   }
+  },
+  "png_sha256": "696dfb437d2a6e7407f0688013425f05d9d72b06ac80b5af32f6a574dd3246b0",
+  "tensor_count": 74,
+  "tensors_digest": "77906f401d229755e6f2720c4b95b72f9eeb8cc84b97c806fde513818abd4428",
+  "position_in_process": 27,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.946,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 80.11,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.22,
+     "refiner_hits": 14,
+     "seconds": 22.678
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.65
+    }
+   ]
+  }
+ },
+ {
+  "id": "cat-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.052,
+   "denoise": 22.122,
+   "decode": 0.722,
+   "total": 25.825
+  },
+  "step_seconds": [
+   3.458,
+   2.663,
+   2.667,
+   2.667,
+   2.666,
+   2.667,
+   2.666,
+   2.667
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.548,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.415,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5261,
+    "decode": 4569,
+    "total": 5261
+   }
+  },
+  "png_sha256": "cda06b3c17226eaf2c76a7ea36c16e40c70c2a047a9355292e9f018c6f39c5cb",
+  "tensor_count": 109,
+  "tensors_digest": "056619f889b5b16a41e9d1403d1636adbc960ff8963c40e991fc33594f738699",
+  "position_in_process": 5,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.708,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.951,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.975,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4128,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 737,
+     "load_seconds": 0.907,
+     "cache_estimate": {
+      "block_ms": 78.98,
+      "disk_GBps": 3.67,
+      "need": 2
+     },
+     "dit_cache_need": 17,
+     "block_ms_measured": 80.11,
+     "refiner_hits": 14,
+     "seconds": 23.056
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.659
+    }
+   ]
+  }
+ },
+ {
+  "id": "cat-1024-s7",
+  "size": "1024x1024",
+  "seed": 7,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 22.1,
+   "decode": 0.724,
+   "total": 23.757
+  },
+  "step_seconds": [
+   3.422,
+   2.667,
+   2.668,
+   2.668,
+   2.669,
+   2.67,
+   2.668,
+   2.669
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.548,
+   "torch_max_reserved_GiB": 4.998,
+   "process_peak_rss_GiB": 8.431,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5219,
+    "decode": 4567,
+    "total": 5219
+   }
+  },
+  "png_sha256": "5d5512d67464d3bb8c6ee0983ce9573b1963592c410ff6c647224ba1846ad290",
+  "tensor_count": 74,
+  "tensors_digest": "e2446d7505aef76b1040f379c9824488f157f2e2c45e857f960bc8a8b4518d55",
+  "position_in_process": 8,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.784,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.049,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4128,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 737,
+     "load_seconds": 0.91,
+     "cache_estimate": {
+      "block_ms": 80.11,
+      "disk_GBps": 3.65,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.11,
+     "refiner_hits": 14,
+     "seconds": 23.036
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.66
+    }
+   ]
+  }
+ },
+ {
+  "id": "cat-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.694,
+   "decode": 0.258,
+   "total": 7.973
+  },
+  "step_seconds": [
+   1.224,
+   1.015,
+   0.821,
+   0.77,
+   0.716,
+   0.717,
+   0.715,
+   0.716
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.538,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.43,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 3997,
+    "total": 4961
+   }
+  },
+  "png_sha256": "85b28de81ca5ca4cf7a4bd37ead93a125b91256f3fa52e04be92f9f5a7a09270",
+  "tensor_count": 74,
+  "tensors_digest": "c1eadbc2d6c8bc6ff68842184a8843e7e82ee3beb52225b7d0087f823ee82853",
+  "position_in_process": 6,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.596,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.563,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1056,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 307,
+     "load_seconds": 1.009,
+     "cache_estimate": {
+      "block_ms": 17.44,
+      "disk_GBps": 3.67,
+      "need": 18
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.02,
+     "refiner_hits": 14,
+     "seconds": 7.745
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "cat-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.639,
+   "decode": 0.707,
+   "total": 23.277
+  },
+  "step_seconds": [
+   3.37,
+   2.606,
+   2.61,
+   2.609,
+   2.61,
+   2.61,
+   2.611,
+   2.612
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.544,
+   "torch_max_reserved_GiB": 4.736,
+   "process_peak_rss_GiB": 8.43,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5031,
+    "decode": 4507,
+    "total": 5031
+   }
+  },
+  "png_sha256": "2ac59a5464658b459a2c64e80caac7ab4a9d5f674f971601e36a1c3fe8faac26",
+  "tensor_count": 74,
+  "tensors_digest": "96bc650cde1b8c2e83eb4350fd9f9a5110b41d0878d71e9be7682f4fe398398a",
+  "position_in_process": 7,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.782,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.897,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4064,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 728,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 78.87,
+      "disk_GBps": 3.64,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.83,
+     "refiner_hits": 14,
+     "seconds": 22.575
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.647
+    }
+   ]
+  }
+ },
+ {
+  "id": "chinese_poster-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.055,
+   "denoise": 22.193,
+   "decode": 0.724,
+   "total": 25.901
+  },
+  "step_seconds": [
+   3.438,
+   2.674,
+   2.677,
+   2.676,
+   2.677,
+   2.684,
+   2.684,
+   2.684
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.441,
+   "device_peak_MiB": {
+    "encode": 973,
+    "denoise": 5261,
+    "decode": 5085,
+    "total": 5261
+   }
+  },
+  "png_sha256": "f3d8436fc2ade82364ab4d60cc4c3f1a641756d032756c78b2e39bfad2a03d34",
+  "tensor_count": 109,
+  "tensors_digest": "9693384c5329deff739c2594134046c7a25c74ede5c165a0aa7ac2453b1f2a1c",
+  "position_in_process": 19,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.709,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.941,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.974,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.32,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.21,
+     "refiner_hits": 14,
+     "seconds": 23.128
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.662
+    }
+   ]
+  }
+ },
+ {
+  "id": "chinese_poster-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.26,
+   "decode": 0.256,
+   "total": 7.539
+  },
+  "step_seconds": [
+   1.225,
+   0.72,
+   0.719,
+   0.719,
+   0.719,
+   0.719,
+   0.719,
+   0.72
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.444,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4735,
+    "total": 4961
+   }
+  },
+  "png_sha256": "4e75cae0780d43251ff5936bbdf90d6be5b0e6ec720ed6c1cbef4d7d003c3c28",
+  "tensor_count": 74,
+  "tensors_digest": "3a6c6da5fb33e0ab6cd1ac805589c4825ec3fa3528962a99298abebd7d2eb83a",
+  "position_in_process": 20,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.098,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.108,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.04,
+      "disk_GBps": 3.67,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.15,
+     "refiner_hits": 14,
+     "seconds": 7.311
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.183
+    }
+   ]
+  }
+ },
+ {
+  "id": "chinese_poster-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.745,
+   "decode": 0.712,
+   "total": 23.392
+  },
+  "step_seconds": [
+   3.37,
+   2.622,
+   2.625,
+   2.625,
+   2.626,
+   2.626,
+   2.626,
+   2.626
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.444,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 4507,
+    "total": 5033
+   }
+  },
+  "png_sha256": "8601ffea38a4b788e9ea5c0c2a4916daf5748c93b4eb877a5d79fa4142ea83be",
+  "tensor_count": 74,
+  "tensors_digest": "a69c870df53949095ff142495890529797af3904b4f018f58f198b44fa166e21",
+  "position_in_process": 21,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.784,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.956,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.911,
+     "cache_estimate": {
+      "block_ms": 79.87,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.11,
+     "refiner_hits": 14,
+     "seconds": 22.684
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.649
+    }
+   ]
+  }
+ },
+ {
+  "id": "food-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.054,
+   "denoise": 22.167,
+   "decode": 0.725,
+   "total": 25.876
+  },
+  "step_seconds": [
+   3.443,
+   2.674,
+   2.675,
+   2.675,
+   2.674,
+   2.675,
+   2.676,
+   2.676
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.476,
+   "device_peak_MiB": {
+    "encode": 973,
+    "denoise": 5261,
+    "decode": 4569,
+    "total": 5261
+   }
+  },
+  "png_sha256": "5d289cba2424a8674002df080d71a39b6b5440dcc48e79590401a6870af8f7f9",
+  "tensor_count": 109,
+  "tensors_digest": "e6398c7ed04a2b6bd81f478e4d5f8077deb6c5131e6186147f63be087c390661",
+  "position_in_process": 34,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.708,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.914,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.974,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.01,
+      "disk_GBps": 3.68,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.2,
+     "refiner_hits": 14,
+     "seconds": 23.102
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.66
+    }
+   ]
+  }
+ },
+ {
+  "id": "food-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 6.247,
+   "decode": 0.255,
+   "total": 7.528
+  },
+  "step_seconds": [
+   1.216,
+   0.719,
+   0.718,
+   0.718,
+   0.719,
+   0.718,
+   0.72,
+   0.719
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.48,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4961,
+    "total": 4961
+   }
+  },
+  "png_sha256": "925fffcbf044eb6d31260c7f0317c6296a05febe51a99c859ff4378dc60386f9",
+  "tensor_count": 74,
+  "tensors_digest": "50b374df63e5cff50cdb697506adea8e986ddc5b0237d4fb87c2fb25e33c63fb",
+  "position_in_process": 35,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.096,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.101,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.013,
+     "cache_estimate": {
+      "block_ms": 19.38,
+      "disk_GBps": 3.68,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.02,
+     "refiner_hits": 14,
+     "seconds": 7.301
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "food-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 21.676,
+   "decode": 0.712,
+   "total": 23.32
+  },
+  "step_seconds": [
+   3.36,
+   2.613,
+   2.618,
+   2.617,
+   2.617,
+   2.617,
+   2.617,
+   2.616
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.48,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 5033,
+    "total": 5033
+   }
+  },
+  "png_sha256": "b0f4cad9891609fdb35b0537196570e3bac622f1ec3de1d1c6794091bb6506ea",
+  "tensor_count": 74,
+  "tensors_digest": "f8101ee21e4a59a6f8f9abd652548a4c924094619d5d391ad1486b674a80c6a8",
+  "position_in_process": 36,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.915,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 79.82,
+      "disk_GBps": 3.68,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.69,
+     "refiner_hits": 14,
+     "seconds": 22.612
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.648
+    }
+   ]
+  }
+ },
+ {
+  "id": "hanfu-1024-s1234",
+  "size": "1024x1024",
+  "seed": 1234,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 22.26,
+   "decode": 0.724,
+   "total": 23.917
+  },
+  "step_seconds": [
+   3.462,
+   2.683,
+   2.686,
+   2.685,
+   2.686,
+   2.686,
+   2.686,
+   2.686
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.561,
+   "torch_max_reserved_GiB": 5.006,
+   "process_peak_rss_GiB": 8.41,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5099,
+    "decode": 5099,
+    "total": 5099
+   }
+  },
+  "png_sha256": "f28d3794d0c7971cba580ce2508c9e06a6d1e0fd6d45fa9afa83175acb80ce80",
+  "tensor_count": 74,
+  "tensors_digest": "e78f6f1af1e42d0dcd8ce9cbc43c7a4b5ec85dbd2e23df71832e6a3ff0e64b88",
+  "position_in_process": 4,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.781,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.143,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 0.91,
+     "cache_estimate": {
+      "block_ms": 79.99,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 17,
+     "block_ms_measured": 80.17,
+     "refiner_hits": 14,
+     "seconds": 23.197
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.659
+    }
+   ]
+  }
+ },
+ {
+  "id": "hanfu-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 5.99,
+   "denoise": 22.911,
+   "decode": 1.034,
+   "total": 30.945
+  },
+  "step_seconds": [
+   4.119,
+   2.684,
+   2.695,
+   2.676,
+   2.678,
+   2.681,
+   2.682,
+   2.696
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.561,
+   "torch_max_reserved_GiB": 4.965,
+   "process_peak_rss_GiB": 8.339,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5261,
+    "decode": 5097,
+    "total": 5261
+   }
+  },
+  "png_sha256": "9b09990fbb1d3dc43591cabffa2ab22fef169111698e4cd67c9c4abd4229ea80",
+  "tensor_count": 109,
+  "tensors_digest": "2a7bfa5feb44e8a3f97ac015f5449d7e39ba92addb209063d1ebbd59f3ea18b2",
+  "position_in_process": 0,
+  "runtime": {
+   "io": {
+    "disk_bytes": 78451821528,
+    "disk_seconds": 21.417,
+    "cache_bytes": 0,
+    "cache_fill_bytes": 6281043968,
+    "pin_seconds": 4.264,
+    "h2d_bytes": 78450835078,
+    "wait_seconds": 16.253,
+    "units_streamed": 223,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 5.905,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 0.934,
+     "cache_estimate": null,
+     "dit_cache_need": 0,
+     "block_ms_measured": 79.44,
+     "refiner_hits": 14,
+     "seconds": 23.972
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.868
+    }
+   ]
+  }
+ },
+ {
+  "id": "hanfu-1024-s7",
+  "size": "1024x1024",
+  "seed": 7,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 22.24,
+   "decode": 0.724,
+   "total": 23.898
+  },
+  "step_seconds": [
+   3.45,
+   2.681,
+   2.685,
+   2.684,
+   2.684,
+   2.685,
+   2.685,
+   2.685
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.561,
+   "torch_max_reserved_GiB": 5.006,
+   "process_peak_rss_GiB": 8.41,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5307,
+    "decode": 4569,
+    "total": 5307
+   }
+  },
+  "png_sha256": "882ef2545983c8e941fdc79fc2c0ef3693fc5fbcb60449fd0db5d81e3200a86c",
+  "tensor_count": 74,
+  "tensors_digest": "4e60d6c57da3f110a87fee4096863c0a44d382466ab34d7bf8c2a36253bdf4a4",
+  "position_in_process": 3,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.784,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.108,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 79.44,
+      "disk_GBps": 3.67,
+      "need": 2
+     },
+     "dit_cache_need": 17,
+     "block_ms_measured": 79.99,
+     "refiner_hits": 14,
+     "seconds": 23.175
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.659
+    }
+   ]
+  }
+ },
+ {
+  "id": "hanfu-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 11.701,
+   "decode": 0.257,
+   "total": 14.497
+  },
+  "step_seconds": [
+   6.64,
+   0.723,
+   0.723,
+   0.724,
+   0.723,
+   0.723,
+   0.723,
+   0.722
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.55,
+   "torch_max_reserved_GiB": 4.68,
+   "process_peak_rss_GiB": 8.363,
+   "device_peak_MiB": {
+    "encode": 227,
+    "denoise": 4973,
+    "decode": 1373,
+    "total": 4973
+   }
+  },
+  "png_sha256": "0db739c36af8771fb80c8117694464f7c687c3e3fdd19b68951f302c5e226415",
+  "tensor_count": 74,
+  "tensors_digest": "7842601483574db2d8c17bd0a0c36413dfa19a823a591cb4dcb702922f2a8569",
+  "position_in_process": 1,
+  "runtime": {
+   "io": {
+    "disk_bytes": 24950106448,
+    "disk_seconds": 6.833,
+    "cache_bytes": 44265508864,
+    "cache_fill_bytes": 6151032832,
+    "pin_seconds": 4.148,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 4.281,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1152,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 321,
+     "load_seconds": 2.523,
+     "cache_estimate": {
+      "block_ms": 21.67,
+      "disk_GBps": 3.66,
+      "need": 17
+     },
+     "dit_cache_need": 17,
+     "block_ms_measured": 19.03,
+     "refiner_hits": 14,
+     "seconds": 14.265
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.184
+    }
+   ]
+  }
+ },
+ {
+  "id": "hanfu-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 22.141,
+   "decode": 0.711,
+   "total": 23.786
+  },
+  "step_seconds": [
+   3.449,
+   2.668,
+   2.671,
+   2.671,
+   2.67,
+   2.671,
+   2.67,
+   2.671
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.557,
+   "torch_max_reserved_GiB": 4.979,
+   "process_peak_rss_GiB": 8.396,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5085,
+    "decode": 5085,
+    "total": 5085
+   }
+  },
+  "png_sha256": "16b4aa5041b5d173cfae692faed1fece085a74840281d6b0bcc36536f9097f5a",
+  "tensor_count": 74,
+  "tensors_digest": "9146b88edf551d38517ed628a73e6d9e0607e31b46b1094f13ec20e9713a9c20",
+  "position_in_process": 2,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.783,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.078,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 78.24,
+      "disk_GBps": 3.66,
+      "need": 2
+     },
+     "dit_cache_need": 17,
+     "block_ms_measured": 79.59,
+     "refiner_hits": 14,
+     "seconds": 23.077
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.646
+    }
+   ]
+  }
+ },
+ {
+  "id": "interior-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.054,
+   "denoise": 22.208,
+   "decode": 0.725,
+   "total": 25.918
+  },
+  "step_seconds": [
+   3.444,
+   2.674,
+   2.676,
+   2.677,
+   2.684,
+   2.685,
+   2.684,
+   2.685
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.467,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5179,
+    "decode": 4569,
+    "total": 5179
+   }
+  },
+  "png_sha256": "eaf6369d34c5fefeed057c8fbe63cdd6606a47abd0e27daf32ef1ff7064a3089",
+  "tensor_count": 109,
+  "tensors_digest": "f5d9abb172b73e0346595221a3c01de897fcf816c0b7153c44d225178793cab2",
+  "position_in_process": 28,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.709,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.943,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.973,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 79.95,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.26,
+     "refiner_hits": 14,
+     "seconds": 23.143
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.662
+    }
+   ]
+  }
+ },
+ {
+  "id": "interior-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.252,
+   "decode": 0.257,
+   "total": 7.533
+  },
+  "step_seconds": [
+   1.218,
+   0.719,
+   0.719,
+   0.718,
+   0.719,
+   0.721,
+   0.719,
+   0.719
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.471,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 1369,
+    "total": 4961
+   }
+  },
+  "png_sha256": "0377595961b0d2451bb0658f471694d0e6badae8d30149ec016955cc2092ff70",
+  "tensor_count": 74,
+  "tensors_digest": "b959f23cf0e2596aa0d8d579f48f4d525c35d8cf2a5d43d432637ae8726f7747",
+  "position_in_process": 29,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.095,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.11,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.12,
+      "disk_GBps": 3.67,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.13,
+     "refiner_hits": 14,
+     "seconds": 7.304
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "interior-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.717,
+   "decode": 0.713,
+   "total": 23.362
+  },
+  "step_seconds": [
+   3.365,
+   2.616,
+   2.618,
+   2.618,
+   2.624,
+   2.626,
+   2.625,
+   2.625
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.471,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 4505,
+    "total": 5033
+   }
+  },
+  "png_sha256": "dbed503e95450b0a3ea3f0ccc428001a11fe4cd3c3e1f8667ff11c752efeb8d9",
+  "tensor_count": 74,
+  "tensors_digest": "46d8379e174e87703c55038195669292d0f6f895de28876eaa3286888c9ceaa6",
+  "position_in_process": 30,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.784,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.943,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.91,
+     "cache_estimate": {
+      "block_ms": 80.22,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.01,
+     "refiner_hits": 14,
+     "seconds": 22.654
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.649
+    }
+   ]
+  }
+ },
+ {
+  "id": "landscape-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.053,
+   "denoise": 22.174,
+   "decode": 0.724,
+   "total": 25.88
+  },
+  "step_seconds": [
+   3.456,
+   2.671,
+   2.674,
+   2.674,
+   2.674,
+   2.675,
+   2.674,
+   2.675
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.435,
+   "device_peak_MiB": {
+    "encode": 975,
+    "denoise": 5261,
+    "decode": 4567,
+    "total": 5261
+   }
+  },
+  "png_sha256": "b9b17f2675163daab57602fb45f83b29b2bc535bdfaa5cc50e7f7c51bf1b5bbb",
+  "tensor_count": 109,
+  "tensors_digest": "d387d78528abb77f7d88fb493fc3a33909e48ad636169b0ce252f9efa37ba48d",
+  "position_in_process": 12,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.703,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.917,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.973,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.14,
+      "disk_GBps": 3.66,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.03,
+     "refiner_hits": 14,
+     "seconds": 23.109
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.659
+    }
+   ]
+  }
+ },
+ {
+  "id": "landscape-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.251,
+   "decode": 0.256,
+   "total": 7.529
+  },
+  "step_seconds": [
+   1.22,
+   0.721,
+   0.719,
+   0.719,
+   0.718,
+   0.717,
+   0.719,
+   0.718
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.436,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4961,
+    "total": 4961
+   }
+  },
+  "png_sha256": "ef18afeefcaa3502a2635b7d19bf1d6eeb1f409246a65c430d27de953caa91b0",
+  "tensor_count": 74,
+  "tensors_digest": "9318bac88ed8bbabd15f666318a907efd1360ebb387a611df11fecfe7d891e3d",
+  "position_in_process": 13,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.096,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.099,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.04,
+      "disk_GBps": 3.66,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.04,
+     "refiner_hits": 14,
+     "seconds": 7.303
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "landscape-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.666,
+   "decode": 0.711,
+   "total": 23.309
+  },
+  "step_seconds": [
+   3.352,
+   2.614,
+   2.617,
+   2.616,
+   2.616,
+   2.616,
+   2.617,
+   2.618
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.436,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 5033,
+    "total": 5033
+   }
+  },
+  "png_sha256": "cff0c15069ecc2298b0efc61256a60847bc8743d011b619a56d2eb9864762700",
+  "tensor_count": 74,
+  "tensors_digest": "7e8dc6a7347078e8cd78b1e8739a9441a2261d8c84303a615a0c2dcb9c498720",
+  "position_in_process": 14,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.782,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.908,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 79.88,
+      "disk_GBps": 3.66,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.68,
+     "refiner_hits": 14,
+     "seconds": 22.602
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.647
+    }
+   ]
+  }
+ },
+ {
+  "id": "long_scene-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.057,
+   "denoise": 22.219,
+   "decode": 0.725,
+   "total": 25.93
+  },
+  "step_seconds": [
+   3.449,
+   2.681,
+   2.681,
+   2.681,
+   2.681,
+   2.682,
+   2.682,
+   2.684
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.557,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.484,
+   "device_peak_MiB": {
+    "encode": 973,
+    "denoise": 5261,
+    "decode": 4569,
+    "total": 5261
+   }
+  },
+  "png_sha256": "5d8527f51b9c1bdd5cca178fc95ebded2f2232f31fc84655e8610b25cfa6bf07",
+  "tensor_count": 109,
+  "tensors_digest": "339ad28b916fedca414b89335d1750193052f0c9a9fff6fa9dbfc34734a6062e",
+  "position_in_process": 37,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.708,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.938,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.974,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4192,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 746,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 79.56,
+      "disk_GBps": 3.68,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.22,
+     "refiner_hits": 14,
+     "seconds": 23.155
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.662
+    }
+   ]
+  }
+ },
+ {
+  "id": "long_scene-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 6.274,
+   "decode": 0.254,
+   "total": 7.55
+  },
+  "step_seconds": [
+   1.227,
+   0.721,
+   0.72,
+   0.721,
+   0.721,
+   0.721,
+   0.72,
+   0.722
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.547,
+   "torch_max_reserved_GiB": 4.67,
+   "process_peak_rss_GiB": 8.484,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4963,
+    "decode": 4963,
+    "total": 4963
+   }
+  },
+  "png_sha256": "b00991789b1636db77ef1f840ed4f30b83a1bab42e7a0da391efcd72f4c4a47b",
+  "tensor_count": 74,
+  "tensors_digest": "092f69e08564d7e2f39353198738d90ec31cb554b4852242598c85fcf63f7af7",
+  "position_in_process": 38,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.098,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.109,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1120,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 316,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 18.5,
+      "disk_GBps": 3.68,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.03,
+     "refiner_hits": 14,
+     "seconds": 7.325
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "long_scene-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 22.088,
+   "decode": 0.712,
+   "total": 23.73
+  },
+  "step_seconds": [
+   3.419,
+   2.664,
+   2.667,
+   2.668,
+   2.666,
+   2.667,
+   2.669,
+   2.668
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.55,
+   "torch_max_reserved_GiB": 4.979,
+   "process_peak_rss_GiB": 8.484,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5279,
+    "decode": 5085,
+    "total": 5279
+   }
+  },
+  "png_sha256": "0abeb32772fa5b61c9f99f3470c97d260e8c4124c8849258458b8fb1dfd0aa96",
+  "tensor_count": 74,
+  "tensors_digest": "df648e44926792734294c22a462d4f4c1832e6e7670b72413aeac47198aabe0d",
+  "position_in_process": 39,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.07,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4128,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 737,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.03,
+      "disk_GBps": 3.68,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.6,
+     "refiner_hits": 14,
+     "seconds": 23.023
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.648
+    }
+   ]
+  }
+ },
+ {
+  "id": "macro-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.054,
+   "denoise": 22.184,
+   "decode": 0.725,
+   "total": 25.892
+  },
+  "step_seconds": [
+   3.439,
+   2.673,
+   2.676,
+   2.675,
+   2.676,
+   2.679,
+   2.683,
+   2.684
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.471,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5179,
+    "decode": 4569,
+    "total": 5179
+   }
+  },
+  "png_sha256": "8a7cf144e864b12802e86b4980e52574b463eed07d77536ebaa5929aca552771",
+  "tensor_count": 109,
+  "tensors_digest": "d739620e64312850a7a25fe618773dc2b223d921650a4a47d21b8facc0442aaa",
+  "position_in_process": 31,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.707,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.932,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.973,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.26,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.01,
+     "refiner_hits": 14,
+     "seconds": 23.119
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.662
+    }
+   ]
+  }
+ },
+ {
+  "id": "macro-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 6.246,
+   "decode": 0.257,
+   "total": 7.526
+  },
+  "step_seconds": [
+   1.221,
+   0.719,
+   0.718,
+   0.718,
+   0.718,
+   0.716,
+   0.716,
+   0.719
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.474,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4861,
+    "total": 4961
+   }
+  },
+  "png_sha256": "943eae03f0806704f5c9548ea2b6d49b1e9ad76b74d2c76b83a6fdbf81989028",
+  "tensor_count": 74,
+  "tensors_digest": "f3c2ae7a5ff5d33818d4ef04e1fe1227123337d7ecf516aa15c183986fbcac86",
+  "position_in_process": 32,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.094,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.101,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.13,
+      "disk_GBps": 3.67,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.38,
+     "refiner_hits": 14,
+     "seconds": 7.297
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "macro-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 21.7,
+   "decode": 0.713,
+   "total": 23.346
+  },
+  "step_seconds": [
+   3.376,
+   2.614,
+   2.617,
+   2.617,
+   2.618,
+   2.618,
+   2.617,
+   2.622
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.475,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 5033,
+    "total": 5033
+   }
+  },
+  "png_sha256": "8f3ff864d9271a9ddeb04b5f831f672385eca6ce945f49792e76356acd2b1dc3",
+  "tensor_count": 74,
+  "tensors_digest": "199abdde40ccd000bdd0fccca03eb1473db85ceb120d3ddd0fddac0b530f91a7",
+  "position_in_process": 33,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.784,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.919,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 80.01,
+      "disk_GBps": 3.68,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.82,
+     "refiner_hits": 14,
+     "seconds": 22.636
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.649
+    }
+   ]
+  }
+ },
+ {
+  "id": "neon_sign-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.055,
+   "denoise": 22.159,
+   "decode": 0.724,
+   "total": 25.866
+  },
+  "step_seconds": [
+   3.434,
+   2.673,
+   2.676,
+   2.676,
+   2.675,
+   2.675,
+   2.675,
+   2.676
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.436,
+   "device_peak_MiB": {
+    "encode": 973,
+    "denoise": 5261,
+    "decode": 4567,
+    "total": 5261
+   }
+  },
+  "png_sha256": "45304074c3899f03290b42e1ebafe23f9466c25813fd1d0ad1a01b76bbef3bc6",
+  "tensor_count": 109,
+  "tensors_digest": "c3f9365a76d350fe27c681581aac97c97fc3cdfbbce82da8c95f0a6da364551b",
+  "position_in_process": 15,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.709,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.913,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.975,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.907,
+     "cache_estimate": {
+      "block_ms": 80.03,
+      "disk_GBps": 3.66,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.11,
+     "refiner_hits": 14,
+     "seconds": 23.094
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.659
+    }
+   ]
+  }
+ },
+ {
+  "id": "neon_sign-1024-s7",
+  "size": "1024x1024",
+  "seed": 7,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 22.228,
+   "decode": 0.725,
+   "total": 23.886
+  },
+  "step_seconds": [
+   3.444,
+   2.681,
+   2.684,
+   2.683,
+   2.684,
+   2.684,
+   2.683,
+   2.685
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.998,
+   "process_peak_rss_GiB": 8.44,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5299,
+    "decode": 5085,
+    "total": 5299
+   }
+  },
+  "png_sha256": "6204e2dc45e5efa050d7532ff96567f7e98a7000248adca1f00517a7a58a47a7",
+  "tensor_count": 74,
+  "tensors_digest": "dc06b59c731786bdbada017feb35e9d17a3e44d4b0f5679cf202910347c895b4",
+  "position_in_process": 18,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 8.097,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 80.11,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.32,
+     "refiner_hits": 14,
+     "seconds": 23.164
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.662
+    }
+   ]
+  }
+ },
+ {
+  "id": "neon_sign-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.249,
+   "decode": 0.256,
+   "total": 7.527
+  },
+  "step_seconds": [
+   1.221,
+   0.718,
+   0.717,
+   0.717,
+   0.718,
+   0.719,
+   0.72,
+   0.718
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.439,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4961,
+    "total": 4961
+   }
+  },
+  "png_sha256": "63882bd5a9239a0513588b674f65a54558630d5ac89f82f149dbd4be8de6d6b4",
+  "tensor_count": 74,
+  "tensors_digest": "2f92b2fa6837cf8ad08b3d341ee69cd48f5ce361a6b91db94a8d7f9d3f5e946d",
+  "position_in_process": 16,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.098,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.106,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.04,
+      "disk_GBps": 3.66,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.04,
+     "refiner_hits": 14,
+     "seconds": 7.3
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.182
+    }
+   ]
+  }
+ },
+ {
+  "id": "neon_sign-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.002,
+   "denoise": 21.693,
+   "decode": 0.714,
+   "total": 23.339
+  },
+  "step_seconds": [
+   3.359,
+   2.613,
+   2.617,
+   2.617,
+   2.618,
+   2.618,
+   2.625,
+   2.626
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.439,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 4505,
+    "total": 5033
+   }
+  },
+  "png_sha256": "a26cec2ce630f7fe9dcf42bf6510e9258804df33149170b231cba8331452ff3a",
+  "tensor_count": 74,
+  "tensors_digest": "6b81ada3d1531cb4b30234395613678478445354719cac6c666036812e410c4b",
+  "position_in_process": 17,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.914,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 79.68,
+      "disk_GBps": 3.67,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.87,
+     "refiner_hits": 14,
+     "seconds": 22.629
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.649
+    }
+   ]
+  }
+ },
+ {
+  "id": "portrait-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.055,
+   "denoise": 22.2,
+   "decode": 0.722,
+   "total": 25.906
+  },
+  "step_seconds": [
+   3.474,
+   2.674,
+   2.676,
+   2.676,
+   2.674,
+   2.675,
+   2.676,
+   2.675
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.555,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.431,
+   "device_peak_MiB": {
+    "encode": 971,
+    "denoise": 5261,
+    "decode": 4569,
+    "total": 5261
+   }
+  },
+  "png_sha256": "c1521c0ae8cf3806ce8c309a603d6b0ccc33886d623cdff84b2aa6898c9aa0ad",
+  "tensor_count": 109,
+  "tensors_digest": "4cca381c42b4f8a6195ed0813de3b7fa9c12310bd16962c3cc05dd503fc460cb",
+  "position_in_process": 9,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.706,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.918,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.974,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4160,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 742,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 79.59,
+      "disk_GBps": 3.65,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.14,
+     "refiner_hits": 14,
+     "seconds": 23.135
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.66
+    }
+   ]
+  }
+ },
+ {
+  "id": "portrait-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.243,
+   "decode": 0.256,
+   "total": 7.521
+  },
+  "step_seconds": [
+   1.217,
+   0.719,
+   0.717,
+   0.718,
+   0.718,
+   0.718,
+   0.718,
+   0.719
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.668,
+   "process_peak_rss_GiB": 8.431,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4961,
+    "decode": 4961,
+    "total": 4961
+   }
+  },
+  "png_sha256": "4f33f7dc4d6c83c59cab23554be075f506c3111b33ff47a7ef926636a6e786d9",
+  "tensor_count": 74,
+  "tensors_digest": "3f02597fe08e8af5c8fb65477ff9c7f676d9baaeb475282480fb5a77742ecfac",
+  "position_in_process": 10,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.093,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.098,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1088,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 312,
+     "load_seconds": 1.011,
+     "cache_estimate": {
+      "block_ms": 19.6,
+      "disk_GBps": 3.65,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.04,
+     "refiner_hits": 14,
+     "seconds": 7.295
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.183
+    }
+   ]
+  }
+ },
+ {
+  "id": "portrait-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 21.683,
+   "decode": 0.712,
+   "total": 23.328
+  },
+  "step_seconds": [
+   3.368,
+   2.613,
+   2.617,
+   2.616,
+   2.617,
+   2.617,
+   2.617,
+   2.617
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.546,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.435,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 5033,
+    "total": 5033
+   }
+  },
+  "png_sha256": "f1e2a053fe7c116f6212b9f4d527092a35bdafb0da13c1ab72873c9d17046adf",
+  "tensor_count": 74,
+  "tensors_digest": "56a2922fe38bdcc043f7b01285799d8023a1a6f3ecfe16ece499f3ef76fca18c",
+  "position_in_process": 11,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.917,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4096,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 733,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 79.49,
+      "disk_GBps": 3.66,
+      "need": 2
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 79.88,
+     "refiner_hits": 14,
+     "seconds": 22.618
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.648
+    }
+   ]
+  }
+ },
+ {
+  "id": "product-1024-s42",
+  "size": "1024x1024",
+  "seed": 42,
+  "seconds": {
+   "encode": 2.053,
+   "denoise": 22.159,
+   "decode": 0.725,
+   "total": 25.868
+  },
+  "step_seconds": [
+   3.445,
+   2.666,
+   2.669,
+   2.67,
+   2.677,
+   2.678,
+   2.678,
+   2.677
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.548,
+   "torch_max_reserved_GiB": 4.961,
+   "process_peak_rss_GiB": 8.457,
+   "device_peak_MiB": {
+    "encode": 973,
+    "denoise": 5261,
+    "decode": 5013,
+    "total": 5261
+   }
+  },
+  "png_sha256": "29008fb311a830738f19f38c4f8f2d9878803e8d404d7d33ad0c23fb2810c40c",
+  "tensor_count": 109,
+  "tensors_digest": "2b581da36798512d4f34a769ec562fd7d4bd92e9b88d42a88c4288b661fb4824",
+  "position_in_process": 22,
+  "runtime": {
+   "io": {
+    "disk_bytes": 28397151784,
+    "disk_seconds": 7.707,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 78812655750,
+    "wait_seconds": 9.908,
+    "units_streamed": 224,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.973,
+     "prompt_cache": "miss"
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4128,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 737,
+     "load_seconds": 0.908,
+     "cache_estimate": {
+      "block_ms": 80.11,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.03,
+     "refiner_hits": 14,
+     "seconds": 23.095
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.661
+    }
+   ]
+  }
+ },
+ {
+  "id": "product-512-s42",
+  "size": "512x512",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 6.236,
+   "decode": 0.258,
+   "total": 7.517
+  },
+  "step_seconds": [
+   1.218,
+   0.717,
+   0.717,
+   0.716,
+   0.718,
+   0.717,
+   0.716,
+   0.717
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.538,
+   "torch_max_reserved_GiB": 4.666,
+   "process_peak_rss_GiB": 8.46,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 4959,
+    "decode": 4959,
+    "total": 4959
+   }
+  },
+  "png_sha256": "4cbb2168c20f2c7d0ae0ab927863c46b12d86cbbc5668e364dfaa5c76d3f6270",
+  "tensor_count": 74,
+  "tensors_digest": "59beb1590e1f0260f1ff1b04dbbc1b66cb3cfdab6bc323895df24900b7e22abf",
+  "position_in_process": 23,
+  "runtime": {
+   "io": {
+    "disk_bytes": 18799079424,
+    "disk_seconds": 5.097,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 69214753926,
+    "wait_seconds": 3.093,
+    "units_streamed": 181,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 1056,
+     "resident_blocks": 10,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 307,
+     "load_seconds": 1.01,
+     "cache_estimate": {
+      "block_ms": 19.02,
+      "disk_GBps": 3.67,
+      "need": 17
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 19.16,
+     "refiner_hits": 14,
+     "seconds": 7.288
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.183
+    }
+   ]
+  }
+ },
+ {
+  "id": "product-wide-s42",
+  "size": "1344x768",
+  "seed": 42,
+  "seconds": {
+   "encode": 0.003,
+   "denoise": 21.704,
+   "decode": 0.711,
+   "total": 23.348
+  },
+  "step_seconds": [
+   3.365,
+   2.618,
+   2.62,
+   2.619,
+   2.621,
+   2.62,
+   2.62,
+   2.62
+  ],
+  "memory": {
+   "torch_max_allocated_GiB": 4.545,
+   "torch_max_reserved_GiB": 4.738,
+   "process_peak_rss_GiB": 8.461,
+   "device_peak_MiB": {
+    "encode": null,
+    "denoise": 5033,
+    "decode": 5033,
+    "total": 5033
+   }
+  },
+  "png_sha256": "0eb704c5faac9858fb6407f76de8256bbb6be4a12dcf423f8574e0f3b06c579f",
+  "tensor_count": 74,
+  "tensors_digest": "523e979abb79d5877b3272399be6e3f965e9773de88558480437f7a4bd14dad9",
+  "position_in_process": 24,
+  "runtime": {
+   "io": {
+    "disk_bytes": 21331849216,
+    "disk_seconds": 5.785,
+    "cache_bytes": 50416541696,
+    "cache_fill_bytes": 0,
+    "pin_seconds": 0.0,
+    "h2d_bytes": 71747498630,
+    "wait_seconds": 7.915,
+    "units_streamed": 189,
+    "units_synchronous": 0
+   },
+   "phases": [
+    {
+     "phase": "text",
+     "prompt_cache": "memory",
+     "seconds": 0.0
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4064,
+     "resident_blocks": 9,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 5135,
+     "activation_reserve_MiB": 728,
+     "load_seconds": 0.909,
+     "cache_estimate": {
+      "block_ms": 79.83,
+      "disk_GBps": 3.67,
+      "need": 1
+     },
+     "dit_cache_need": 18,
+     "block_ms_measured": 80.03,
+     "refiner_hits": 14,
+     "seconds": 22.641
+    },
+    {
+     "phase": "vae",
+     "seconds": 0.648
+    }
+   ]
+  }
+ }
+]
