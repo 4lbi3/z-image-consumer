@@ -316,8 +316,8 @@ def main():
                         help="consumer: what the RAM cache holds first")
     parser.add_argument("--transformer-dir", type=Path, help="consumer: other transformer weights (e.g. FP8)")
     parser.add_argument("--text-encoder-dir", type=Path, help="consumer: other text encoder weights (e.g. FP8)")
-    parser.add_argument("--vae-tiling", choices=["auto", "off", "on"], default="auto",
-                        help="consumer: tiled VAE decode (not exact); auto = only if the full decode does not fit")
+    parser.add_argument("--vae-tiling", choices=["auto", "off", "on", "exact"], default="auto",
+                        help="consumer: tiled VAE decode (not exact); auto = only if the full decode does not fit; exact = full frame at any budget, overflowing to host RAM")
     parser.add_argument("--keep-gpu-memory", action="store_true",
                         help="consumer: keep the allocator's cached blocks between phases (no empty_cache)")
     parser.add_argument("--prompt-cache-entries", type=int, default=0,

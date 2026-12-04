@@ -126,6 +126,7 @@ Un piccolo corpus di riferimento ([`benchmarks/corpus-highres.json`](../benchmar
 |---|---|---|
 | Base (Fasi 2 e 3) | sì, bit per bit, fino a 1344×768 | sempre |
 | Alta risoluzione | DiT sì; decode a 1536² quasi (65 dB), a 2048² a tile (43 dB) | automatico oltre 1024² |
+| Modalità esatta (`--vae-tiling exact`) | sì, bit per bit, a ogni risoluzione e budget: vedi [esatto.md](esatto.md) | modalità bit-identica |
 | FP8 (`--transformer-dir`, `--text-encoder-dir`) | no: variante con dettagli diversi | RAM scarsa, o PCIe lento (da misurare sul portatile) |
 
 ## Riprodurre

@@ -23,6 +23,7 @@ tokenized prompt, in memory and optionally on disk.
 
 import collections
 from contextlib import contextmanager
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -36,6 +37,7 @@ from transformers.modeling_outputs import BaseModelOutputWithPast
 
 from safetensors.torch import load_file, save_file
 
+from .overflow import OverflowPool
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
@@ -238,6 +240,8 @@ class StreamedAutoencoderKL(AutoencoderKL):
     def decode(self, *args, **kwargs):
         latents = args[0] if args else kwargs["z"]
         with self.runtime.decode_phase(latents) as phase:
+            if phase["exact"]:
+                return self.runtime.decode_exact(functools.partial(super().decode, *args, **kwargs), phase)
             try:
                 return super().decode(*args, **kwargs)
             except torch.OutOfMemoryError:
@@ -269,11 +273,14 @@ class ConsumerRuntime:
         only when the full-frame decode does not fit the VRAM budget: it tiles at
         once when the estimate is well above the budget, otherwise it tries the full
         frame and retries in tiles on out-of-memory. ``off`` never, ``on`` always.
+        ``exact`` decodes the full frame with the first-choice cuDNN algorithms at
+        any budget: what does not fit in VRAM goes to mapped host RAM (slower), so
+        no allocation fails and cuDNN never falls back (see ``overflow.py``).
 
         ``expandable_segments`` sets the PyTorch allocator option of that name. Under
         the VRAM cap, large token counts (2048x2048) otherwise fail on fragmentation
         with memory still free; the option does not change the results."""
-        if vae_tiling not in ("auto", "off", "on"):
+        if vae_tiling not in ("auto", "off", "on", "exact"):
             raise ValueError(vae_tiling)
         self.vae_tiling = vae_tiling
         self.snapshot = Path(snapshot)
@@ -302,8 +309,10 @@ class ConsumerRuntime:
         self.device_total = total
         self.context_bytes = total - free - torch.cuda.memory_reserved()
         self.allocator_cap = int(vram_budget_gib * 2**30) - self.context_bytes - overhead_margin_mib * MiB
+        self.cap_fraction = self.allocator_cap / total if cap_allocator else None
         if cap_allocator:
-            torch.cuda.set_per_process_memory_fraction(self.allocator_cap / total)
+            torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
+        self.overflow = OverflowPool() if vae_tiling == "exact" else None
 
         self._build_text_encoder()
         self._build_transformer()
@@ -514,8 +523,15 @@ class ConsumerRuntime:
         unit_bytes = max(u.device_bytes for u in units)
         # FP8 profile: the shared bf16 work buffer and the largest dequantization temporary.
         work_bytes = max(u.work_bytes for u in units) + max(u.dequant_temp_bytes for u in units)
-        fixed = self.dit_base.device_bytes + self.slots * unit_bytes + work_bytes
-        available = self.allocator_cap - fixed - self.activation_reserve(tokens)
+        # A tight budget (large images, small VRAM) streams through fewer slots:
+        # slower, since loads overlap less with compute, but the results are the same.
+        slots = self.slots
+        while True:
+            fixed = self.dit_base.device_bytes + slots * unit_bytes + work_bytes
+            available = self.allocator_cap - fixed - self.activation_reserve(tokens)
+            if available >= 0 or slots == 1:
+                break
+            slots -= 1
         count = len(self.dit_step_units)
         resident_count = self.resident_override
         if resident_count is None:
@@ -531,7 +547,7 @@ class ConsumerRuntime:
         resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized)
                             for unit in self.dit_step_units if unit in resident}
         streamed = [u for u in self.dit_step_units if u not in resident]
-        stream = StreamPhase(self.engine, streamed + self.refiner_units, self.slots)
+        stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
         stream.work = _work_buffer(units)
         # First step: noise refiners, then the context refiners, then the layers.
         order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
@@ -542,7 +558,7 @@ class ConsumerRuntime:
                     "order": order, "started": started, "step": 0, "tokens": tokens,
                     "timing_unit": timing_unit,
                     "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
-        self.plans.append({"phase": "transformer", "tokens": tokens, "resident_blocks": len(resident),
+        self.plans.append({"phase": "transformer", "tokens": tokens, "slots": slots, "resident_blocks": len(resident),
                            "resident_names": sorted(u.name for u in resident),
                            "allocator_cap_MiB": self.allocator_cap // MiB,
                            "activation_reserve_MiB": self.activation_reserve(tokens) // MiB,
@@ -577,13 +593,14 @@ class ConsumerRuntime:
         estimate = int(VAE_BYTES_PER_PIXEL * pixels)
         available = self.allocator_cap - self.vae_unit.device_bytes - 256 * MiB
         too_large = estimate > VAE_TRY_FULL_FACTOR * available
+        exact = self.vae_tiling == "exact"
         tiled = self.vae_tiling == "on" or (self.vae_tiling == "auto" and too_large)
         if tiled:
             self.vae.enable_tiling()
         else:
             self.vae.disable_tiling()
         buffer = self.engine.load_resident(self.vae_unit)
-        record = {"phase": "vae", "estimate_MiB": estimate // MiB, "tiled": tiled}
+        record = {"phase": "vae", "estimate_MiB": estimate // MiB, "tiled": tiled, "exact": exact}
         try:
             yield record
         finally:
@@ -593,6 +610,20 @@ class ConsumerRuntime:
             record["tiled"] = bool(self.vae.use_tiling)
             record["seconds"] = round(time.monotonic() - started, 3)
             self.plans.append(record)
+
+    def decode_exact(self, decode, record):
+        """Run ``decode`` in the overflow pool, with the VRAM the budget leaves."""
+        limit = max(0, self.allocator_cap - torch.cuda.memory_reserved())
+        if self.cap_fraction is not None:  # the pool keeps to the budget itself
+            torch.cuda.set_per_process_memory_fraction(1.0)
+        try:
+            result = self.overflow.run(limit, decode)
+        finally:
+            if self.cap_fraction is not None:
+                torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
+        record["device_limit_MiB"] = limit // MiB
+        record.update(self.overflow.report())
+        return result
 
     def take_report(self):
         report = {"options": self.options, "context_MiB": self.context_bytes // MiB,
