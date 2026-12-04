@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
     records = []
     for path in sorted(args.directory.glob("*/manifest.json")):
-        m = json.loads(path.read_text())
+        m = json.loads(path.read_text(encoding="utf-8"))
         item = m["item"]
         records.append({
             "id": item["id"], "size": f"{item['width']}x{item['height']}", "seed": item["seed"],
@@ -33,7 +33,7 @@ def main():
         report = m.get("runtime_report")
         if report:
             records[-1]["runtime"] = {"io": report.get("io"), "phases": report.get("phases")}
-    (args.directory / "summary.json").write_text(json.dumps(records, indent=1))
+    (args.directory / "summary.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
     by_size = {}
     for r in records:
         by_size.setdefault(r["size"], []).append(r)

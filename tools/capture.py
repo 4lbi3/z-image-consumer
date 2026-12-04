@@ -337,7 +337,7 @@ def main():
     if hasattr(signal, "SIGUSR1"):
         faulthandler.register(signal.SIGUSR1, all_threads=True)  # stack dump on demand
 
-    corpus = expand_corpus(json.loads(args.corpus.read_text()))
+    corpus = expand_corpus(json.loads(args.corpus.read_text(encoding="utf-8")))
     if args.items:
         by_id = {item["id"]: item for item in corpus}
         missing = [name for name in args.items if name not in by_id]
@@ -364,7 +364,7 @@ def main():
             manifest["position_in_process"] = index
             if runtime is not None:
                 manifest["runtime_report"] = runtime.take_report()
-            (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+            (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
             print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
             rss = manifest["memory"]["process_peak_rss_GiB"]
             if args.max_rss_gib is not None and rss > args.max_rss_gib:

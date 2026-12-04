@@ -15,7 +15,7 @@ import sys
 
 def load(path):
     path = Path(path)
-    return json.loads((path / "manifest.json" if path.is_dir() else path).read_text())
+    return json.loads((path / "manifest.json" if path.is_dir() else path).read_text(encoding="utf-8"))
 
 
 def numeric(a_dir, b_dir, names):

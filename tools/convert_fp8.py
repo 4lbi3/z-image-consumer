@@ -78,11 +78,11 @@ def main():
     index_name = next((p.name for p in source.glob("*.index.json")), None)
     if index_name:
         (target / index_name).write_text(json.dumps({"metadata": {"total_size": total}, "weight_map": weight_map},
-                                                    indent=2))
+                                                    indent=2), encoding="utf-8")
     errors = [v["relative_error"] for v in record["tensors"].values() if "relative_error" in v]
     record["summary"] = {"quantized": len(errors), "total_bytes": total,
                          "relative_error_max": max(errors), "relative_error_mean": sum(errors) / len(errors)}
-    (target / "CONVERSION_FP8.json").write_text(json.dumps(record, indent=1))
+    (target / "CONVERSION_FP8.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     print(json.dumps(record["summary"]))
 
 

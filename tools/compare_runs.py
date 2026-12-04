@@ -43,7 +43,7 @@ def main():
         failed += not ok
         print(f"{item}: {'equal' if ok else 'DIFFERENT'} {result['equal']}/{result['compared']}"
               + ("" if ok else f" first={result['first_difference']} unexpected={unexpected}"))
-    (args.candidate / "comparison.json").write_text(json.dumps(rows, indent=1))
+    (args.candidate / "comparison.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
     print(f"{len(rows) - failed}/{len(rows)} items bitwise equal to {args.reference}")
     sys.exit(1 if failed or not rows else 0)
 

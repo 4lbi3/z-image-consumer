@@ -113,3 +113,22 @@ tools/exact_matrix.sh
     --runtime consumer --vram-budget-gib 4.5 --vae-tiling exact --items hanfu-2048-s42
 .venv/bin/python tools/compare_runs.py runs/reference-highres runs/ex
 ```
+
+## Prima prova sul portatile
+
+Il 4 dicembre 2026, sul portatile di destinazione: RTX 3060 Laptop 6 GB, Windows 11, driver 595.79, 10,9 GiB di RAM libera. Stesso stack della VAST (torch 2.15.0+cu132, Python 3.12), pesi copiati dalla VAST e verificati con gli SHA-256 di `CONVERSION.json` (21/21). Tutte le prove sono in modalità esatta, con 5,5 GiB di budget di VRAM.
+
+| Immagine | Cache RAM | Totale | Passo | Decode | RAM della decode | RSS massimo |
+|---|---:|---:|---:|---:|---:|---:|
+| 1024² (2 seed) | 0 | 38–40 s | 4,0 s | 0,8–1,1 s | 0 | 2,3 GiB |
+| 1024² (3 immagini) | 6 GiB | 32 s a regime | 3,4 s | 1,0 s | 0 | 8,3 GiB |
+| 1536² | 0 | 93 s | 7,8 s | 25,7 s | 2,3 GiB | 4,5 GiB |
+
+**Cosa funziona.** Il runtime gira su Windows senza modifiche: lettore con `FILE_FLAG_NO_BUFFERING`, RAM pinned registrata, decode esatta con RAM mappata. `cudaHostAlloc` mappata regge fino a 6 GiB, a circa 0,2 s per GiB. L'unico errore era nei tool: letture di testo senza codifica esplicita, che su Windows usano cp1252 e falliscono sul corpus in cinese. Ora tutti i file di testo sono letti e scritti in UTF-8.
+
+**Le stesse immagini con e senza cache.** Sul portatile i PNG con 6 GiB di cache sono identici a quelli senza cache: la cache non cambia i bit nemmeno qui. Sono diversi dai PNG della VAST, come atteso su una GPU diversa; l'equivalenza con l'originale sul portatile la dirà l'oracolo locale.
+
+**Cosa è diverso dalla VAST.**
+- **Il calcolo va alla stessa velocità**: 80 ms per blocco a 1024², come sulla VAST.
+- **Il disco è il limite**: circa 2,3 GB/s. Senza cache ogni immagine a 1024² legge 83 GB e la GPU aspetta i pesi per 26 s su 33. Con 6 GiB di cache l'attesa scende a 18 s e il passo a 3,4 s. Con più RAM libera la cache potrebbe crescere ancora.
+- **Il contesto CUDA su Windows occupa 1013 MiB**, contro poche centinaia su Linux. Con 5,5 GiB di budget restano 4,1 GiB per i tensori, quindi 7 blocchi residenti invece di 9. Qui lo schermo usa la GPU integrata (0 MiB occupati sulla NVIDIA a riposo), quindi il budget potrebbe salire verso 5,8–5,9 GiB.

@@ -29,7 +29,7 @@ def cuda_time(fn, repeat=5, warmup=2):
 
 
 def load_prefix(module, snapshot, prefix):
-    index = json.loads((snapshot / "transformer/diffusion_pytorch_model.safetensors.index.json").read_text())
+    index = json.loads((snapshot / "transformer/diffusion_pytorch_model.safetensors.index.json").read_text(encoding="utf-8"))
     state = {}
     for key, shard in index["weight_map"].items():
         if key.startswith(prefix):

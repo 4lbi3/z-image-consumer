@@ -93,7 +93,7 @@ def main():
         a, b = load(reference), load(path)
         record = {"id": path.parent.name, "size": f"{a.shape[1]}x{a.shape[0]}", **measure(a, b)}
         rows.append(record)
-    (args.candidate / "quality.json").write_text(json.dumps(rows, indent=1))
+    (args.candidate / "quality.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
     by_size = {}
     for row in rows:
         by_size.setdefault(row["size"], []).append(row)

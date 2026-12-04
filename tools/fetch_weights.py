@@ -60,14 +60,14 @@ def main():
     info = HfApi().model_info(REPO, revision=REVISION, files_metadata=True)
     siblings = {s.rfilename: s for s in info.siblings if not s.rfilename.startswith("assets/")}
     manifest_path = args.output / "CONVERSION.json"
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {
         "repo": REPO, "revision": REVISION, "torch": torch.__version__,
         "platform": platform.platform(), "cast": "Tensor.to(torch.bfloat16) on CPU",
         "files": {}, "transformer_tensors": {},
     }
 
     def save_manifest():
-        manifest_path.write_text(json.dumps(manifest, indent=1))
+        manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
 
     # Transformer first: its float32 shards are the largest transient files.
     order = sorted(siblings, key=lambda name: (not name.startswith(TRANSFORMER_PREFIX), name))
@@ -122,10 +122,10 @@ def main():
         print(f"{name}: ok ({record.get('download_seconds')} s)", flush=True)
 
     index_path = args.output / "transformer/diffusion_pytorch_model.safetensors.index.json"
-    index = json.loads(index_path.read_text())
+    index = json.loads(index_path.read_text(encoding="utf-8"))
     index.setdefault("metadata", {})["total_size"] = sum(
         2 * torch.Size(t["shape"]).numel() for t in manifest["transformer_tensors"].values())
-    index_path.write_text(json.dumps(index, indent=2))
+    index_path.write_text(json.dumps(index, indent=2), encoding="utf-8")
     manifest["converted_index_sha256"] = file_sha256(index_path)
     save_manifest()
     shutil.rmtree(staging, ignore_errors=True)
