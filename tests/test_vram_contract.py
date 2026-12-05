@@ -99,3 +99,43 @@ class PhysicalLimits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsDeviceView(unittest.TestCase):
+    """On Windows CUDA does not see other programs: the driver's count is used."""
+
+    def view(self, readings, reserved=0):
+        from zimage_consumer import engine as engine_module
+        readings = iter(readings)
+        patches = [mock.patch.object(engine_module, "device_used_bytes", lambda uuid: next(readings)),
+                   mock.patch.object(engine_module, "_uuid_before_cuda", lambda: "GPU-x"),
+                   mock.patch("zimage_consumer.provenance.gpu_uuid", lambda: "GPU-x"),
+                   mock.patch.object(torch.cuda, "init", lambda: None),
+                   mock.patch.object(torch.cuda, "mem_get_info", return_value=(5 * GiB, 6 * GiB)),
+                   mock.patch.object(torch.cuda, "memory_reserved", return_value=reserved)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return engine_module.DeviceView(windows=True)
+
+    def test_other_program_is_seen(self):
+        # 1121 MiB in use before this process, 97 MiB of context after, then the same.
+        view = self.view([1121 * MiB, 1218 * MiB, 1218 * MiB])
+        self.assertEqual(view.base, 97 * MiB)
+        self.assertEqual(view.others_bytes(), 1121 * MiB)
+
+    def test_own_allocations_are_not_others(self):
+        view = self.view([0, 97 * MiB, 97 * MiB + 2 * GiB], reserved=0)
+        with mock.patch.object(torch.cuda, "memory_reserved", return_value=2 * GiB):
+            self.assertEqual(view.others_bytes(), 0)
+
+    def test_engine_defaults_leave_room_on_windows(self):
+        view = self.view([1121 * MiB, 1218 * MiB, 1218 * MiB, 1218 * MiB, 1218 * MiB])
+        engine = Engine.__new__(Engine)
+        engine.machine = budget.Machine(device_total=6 * GiB, context_bytes=1013 * MiB)
+        engine.runtime = None
+        engine.device_view = view
+        # CUDA's own count on Windows: 1013 MiB in use whatever the others hold.
+        with mock.patch.object(torch.cuda, "mem_get_info", return_value=(6 * GiB - 1013 * MiB, 6 * GiB)):
+            self.assertLessEqual(engine.defaults()["vram_gib"], 4.8)
+            self.assertLessEqual(engine.vram_free_gib(), 4.91)

@@ -159,7 +159,7 @@ RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe at about 2 GB/s, exact mode, VRAM / RAM
 | 1536² | first | 13.8 s | 74.8 s | 8.7 GiB |
 | 2048² | first | 13.5 s | 148.9 s | 8.7 GiB |
 
-The time from the command to the first PNG also includes starting Python and importing PyTorch.
+The time from the command to the first PNG also includes starting Python, importing PyTorch and planning: from a fresh clone, `generate` of the first 1024² image took 52 s, 34 s of it the generation.
 
 The laptop mostly waits for the disk: each step reads the transformer weights that are not in the RAM cache. More RAM for the cache, or a faster SSD, is what makes it faster.
 

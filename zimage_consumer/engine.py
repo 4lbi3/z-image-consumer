@@ -146,6 +146,74 @@ def pixels_sha256(image):
     return hashlib.sha256(np.ascontiguousarray(np.asarray(image)).tobytes()).hexdigest()
 
 
+def device_used_bytes(uuid):
+    """Device memory in use, every process included, as the driver counts it (nvidia-smi);
+    None when it cannot be read."""
+    import subprocess
+    try:
+        done = subprocess.run(["nvidia-smi", "--id", uuid, "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=10)
+        return int(done.stdout.strip().splitlines()[0]) * 2**20 if done.returncode == 0 else None
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+class DeviceView:
+    """What other programs hold on the GPU, where CUDA cannot tell.
+
+    On Linux ``cudaMemGetInfo`` counts every process, and ``Engine`` subtracts this
+    process's part. On Windows (WDDM) it does not: it always shows the same ~1 GiB in use
+    with or without other programs (measured on the laptop: another process holding 1 GiB
+    left it unchanged), while the driver's own count (nvidia-smi) has them. So on Windows
+    the device's count is read before and after this process creates its CUDA context;
+    the difference is this process's base, and later the others are what is in use less
+    that base and PyTorch's reservation. Kernels loaded later count as others: the
+    estimate errs on the side of a smaller budget."""
+
+    def __init__(self, windows=None):
+        import sys
+        self.windows = sys.platform == "win32" if windows is None else windows
+        self.uuid = None
+        self.base = None
+        if not self.windows:
+            return
+        from .provenance import gpu_uuid
+        before = device_used_bytes(_uuid_before_cuda())
+        torch.cuda.init()
+        torch.cuda.mem_get_info()  # the context exists from here
+        self.uuid = gpu_uuid()
+        after = device_used_bytes(self.uuid) if self.uuid else None
+        if before is not None and after is not None:
+            self.base = max(0, after - before - torch.cuda.memory_reserved())
+
+    def others_bytes(self):
+        """Bytes other programs hold now; None where CUDA's own count is right (Linux)."""
+        if not self.windows or self.base is None:
+            return None
+        used = device_used_bytes(self.uuid)
+        if used is None:
+            return None
+        return max(0, used - torch.cuda.memory_reserved() - self.base)
+
+
+def _uuid_before_cuda():
+    """The UUID of the device CUDA will call 0, without creating a context: the first one
+    nvidia-smi lists in PCI bus order, as ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` would number them,
+    or the one ``CUDA_VISIBLE_DEVICES`` names first."""
+    import subprocess
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip()
+    if visible.startswith("GPU-"):
+        return visible
+    try:
+        done = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
+                              capture_output=True, text=True, timeout=10)
+        rows = [line.split(", ") for line in done.stdout.strip().splitlines()]
+        index = int(visible) if visible.isdigit() else 0
+        return next(uuid for i, uuid in rows if int(i) == index)
+    except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+        return "0"
+
+
 class Engine:
     """One runtime, one image at a time; plans may be asked for from any thread."""
 
@@ -169,6 +237,7 @@ class Engine:
         self.encoded = OrderedDict()  # prompts in the runtime's prompt cache, most recent last
         self.lock = threading.Lock()  # held while an image runs
         self.busy = False
+        self.device_view = DeviceView()  # before anything else touches the GPU
 
     # ---- planning -------------------------------------------------------------------
 
@@ -208,9 +277,14 @@ class Engine:
 
     def vram_others_bytes(self):
         """Device memory that other programs hold now: all that is used, less this process's
-        allocator and its own context (the calibrated one)."""
+        allocator and its own context (the calibrated one). On Windows CUDA does not see
+        the other programs (``DeviceView``): the device's own count is read instead."""
         free, total = torch.cuda.mem_get_info()  # creates this process's CUDA context, if not there yet
-        return max(0, total - free - torch.cuda.memory_reserved() - self.machine.context_bytes), total
+        view = getattr(self, "device_view", None)
+        others = view.others_bytes() if view is not None else None
+        if others is None:
+            others = max(0, total - free - torch.cuda.memory_reserved() - self.machine.context_bytes)
+        return others, total
 
     def vram_free_gib(self):
         """The largest whole-process VRAM budget the GPU can give now."""

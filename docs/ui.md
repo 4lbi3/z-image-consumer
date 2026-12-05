@@ -16,7 +16,7 @@ uv run python -m zimage_consumer generate --prompt-file prompt.txt --vram 4 --ra
 uv run python -m zimage_consumer generate "..." --size 2048x2048 --plan-only   # the plan, nothing runs
 ```
 
-- `--vram` and `--ram` are budgets for the whole process: GiB of VRAM, CUDA context included, and GiB of RAM. Without them the budgets are what the GPU and the RAM have free now, less a margin.
+- `--vram` and `--ram` are budgets for the whole process: GiB of VRAM, CUDA context included, and GiB of RAM. Without them the budgets are what the GPU and the RAM have free now, less a margin. What other programs hold on the GPU is read from CUDA on Linux, and from the driver's own count (`nvidia-smi`) on Windows, where CUDA does not see other processes.
 - `--machine` is the machine profile from `tools/calibrate.py` (default `profile.json`).
 - `--snapshot` is the weights directory (default `models/Z-Image-Turbo`).
 - The PNGs go to `outputs/` (`--out`).
@@ -34,7 +34,7 @@ The page is at http://127.0.0.1:7860. It is one HTML file (`zimage_consumer/ui/i
 - **Prompt, size, seed.** The sizes are multiples of 16 from 256 to 2048, with presets for common aspect ratios. The seed can be drawn anew for each image.
 - **Mode.** Exact or performance.
 - **Budget.** Two sliders, VRAM and RAM. The part of each track below the minimum for the chosen size is red.
-  - *All free*: what is free now, less a margin.
+  - *All free*: what is free now, less a margin, read again when the button is pressed.
   - *Light*: at most 4 GiB of VRAM and 6 GiB of RAM.
   - *Least*: the smallest budgets that fit this size.
 - **Plan.** The planner answers while the sliders move. It shows:

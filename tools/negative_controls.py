@@ -43,6 +43,9 @@ MUTATIONS = [
      "self.allocator_cap = budget.allocator_cap(vram_budget_gib, self.context_bytes) - margin_change",
      "self.allocator_cap = budget.allocator_cap(vram_budget_gib, self.outside_bytes) - margin_change",
      "tests.test_vram_contract"),
+    ("P1-3 Windows: other programs unseen", "zimage_consumer/engine.py",
+     "        others = view.others_bytes() if view is not None else None",
+     "        others = None", "tests.test_vram_contract"),
     ("P1-3 budget above the device", "zimage_consumer/runtime.py",
      "        if vram_budget_gib * 2**30 > self.device_total:", "        if False:", "tests.test_vram_contract"),
     # P1-4: recovery
