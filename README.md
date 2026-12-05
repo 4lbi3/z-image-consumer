@@ -2,7 +2,7 @@
 
 Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
 
-> Status: research prototype, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet.
+> Status: research prototype, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified. A command line and a local web UI drive them.
 
 ## What it does
 
@@ -12,6 +12,7 @@ The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf
 - **Exact caches.** An optional pinned RAM cache keeps chosen blocks to skip the disk. A prompt cache keeps text encoder outputs.
 - **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors so that cuDNN's workspace always stays in VRAM. This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
 - **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
+- **A command line and a local web UI.** Two sliders for the budgets, with the planner's estimate updated as they move. The runtime stays loaded between images, with its caches.
 
 Two modes:
 
@@ -74,21 +75,26 @@ uv sync
 uv run python tools/fetch_weights.py models/Z-Image-Turbo
 # Measure this machine: disk, PCIe, compute, decode transfers (a few minutes)
 uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
-# What a budget gives, before running anything
-uv run python -m zimage_consumer.budget --machine profile.json --size 1024x1024 --vram 5.5 --ram 9
-uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 --table
-# Generate corpus items under that budget, recording every tensor's SHA-256
-uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo \
-    --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json \
-    --vae-tiling exact --items hanfu-1024-s42
-# Performance mode: FP8 weights (about 10 GB more on disk) and the planner's choice
+# The web UI, at http://127.0.0.1:7860
+uv run python -m zimage_consumer serve --open
+# Or the command line; the PNGs go to outputs/
+uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 1024x1024 --vram 5.5 --ram 9
+# Optional, for the performance mode: FP8 weights (about 10 GB more on disk)
 uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
 uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
-uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/fast \
-    --runtime consumer --mode performance --vram-budget-gib 5.5 --ram-gib 4 --machine profile.json
+uv run python -m zimage_consumer generate "..." --mode performance --vram 5.5 --ram 4
 ```
 
-Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simpler command-line and a UI are planned.
+Without `--vram` and `--ram` the budgets are what is free now, less a margin. Each PNG records its request, the profile that ran and the SHA-256 of its pixels. Details in [docs/ui.md](docs/ui.md).
+
+The research tools work on corpus files of prompts, sizes and seeds (`benchmarks/*.json`):
+
+```sh
+# What a budget gives, before running anything
+uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 --table
+# Run corpus items under a budget, recording every tensor's SHA-256
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo     --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json     --vae-tiling exact --items hanfu-1024-s42
+```
 
 ## Documentation
 
@@ -103,13 +109,14 @@ Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simple
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
 | [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
+| [docs/ui.md](docs/ui.md) | Command line and web UI |
 
 ## Roadmap
 
 1. Exact mode under every budget: **done**.
 2. VRAM/RAM budget planner with a time estimate: **done**.
 3. Performance mode: **done**.
-4. User interface, a local reference oracle for the laptop, release.
+4. User interface: **done** (command line and local web UI). Next: a local reference oracle for the laptop, release.
 
 ## License
 

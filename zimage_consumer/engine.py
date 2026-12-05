@@ -1,0 +1,335 @@
+"""Images on demand from a long-lived process: the planner chooses, the runtime runs.
+
+The command line (``python -m zimage_consumer generate``) and the local web UI
+(``python -m zimage_consumer serve``) both go through ``Engine``. For each request
+it does what ``tools/capture.py`` does for each corpus item, without recording
+tensors:
+
+1. ``budget.plan`` chooses the configuration for the VRAM and RAM budgets (and,
+   in the performance mode, the profile: FP8 weights, tiled decode);
+2. the runtime is built, or rebuilt when the profile needs other weights, and
+   given the plan's RAM cache and VRAM budget;
+3. the unmodified diffusers ``ZImagePipeline`` runs on it with the original's
+   settings (bf16, 8 steps, guidance 0, a CUDA generator seeded per image).
+
+In the exact mode the image is bit for bit the original pipeline's on the same
+GPU, whatever the budgets. ``Result.pixels_sha256`` is the SHA-256 of the RGB
+bytes, the ``image.rgb8`` signature of ``tools/capture.py``: it can be compared
+with any recorded run, whatever metadata the PNG carries.
+"""
+
+from collections import OrderedDict
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+import gc
+import hashlib
+import json
+import math
+from pathlib import Path
+import threading
+import time
+
+import numpy as np
+import torch
+
+from . import budget
+
+STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
+GUIDANCE = 0.0
+SIZE_MULTIPLE = 16  # the pipeline's VAE scale factor times the patch size
+MIN_SIDE, MAX_SIDE = 256, 2048
+PNG_KEY = "z-image-consumer"
+BF16 = {"dit": "bf16", "text": "bf16"}
+
+
+class Cancelled(Exception):
+    """The image was stopped between two denoising steps."""
+
+
+@dataclass
+class Request:
+    prompt: str
+    width: int = 1024
+    height: int = 1024
+    seed: int = 42
+    vram_gib: float = 5.5
+    ram_gib: float = 9.0
+    mode: str = "exact"
+
+    def check(self):
+        """The request as the pipeline accepts it; raises ValueError otherwise."""
+        if not self.prompt or not self.prompt.strip():
+            raise ValueError("the prompt is empty")
+        for name in ("width", "height"):
+            value = getattr(self, name)
+            if not MIN_SIDE <= value <= MAX_SIDE or value % SIZE_MULTIPLE:
+                raise ValueError(f"{name} must be a multiple of {SIZE_MULTIPLE} from {MIN_SIDE} to {MAX_SIDE}, "
+                                 f"not {value}")
+        if self.mode not in ("exact", "performance"):
+            raise ValueError(f"mode must be exact or performance, not {self.mode}")
+        if not 0 <= self.seed < 2**63:
+            raise ValueError("the seed must be from 0 to 2^63 - 1")
+        if self.vram_gib <= 0 or self.ram_gib <= 0:
+            raise ValueError("the budgets must be positive")
+        return self
+
+    @classmethod
+    def from_dict(cls, data):
+        known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
+        for name in ("width", "height", "seed"):
+            if name in known:
+                known[name] = int(known[name])
+        for name in ("vram_gib", "ram_gib"):
+            if name in known:
+                known[name] = float(known[name])
+        return cls(**known).check()
+
+
+@dataclass
+class Result:
+    request: Request
+    image: object  # PIL.Image
+    plan: dict
+    seconds: dict  # measured: load (runtime built or rebuilt), encode, denoise, decode, total
+    pixels_sha256: str
+    exact: bool
+    memory: dict = field(default_factory=dict)
+    created: str = ""
+
+    def metadata(self):
+        return {"request": asdict(self.request), "profile": self.plan["profile"], "exact": self.exact,
+                "pixels_sha256": self.pixels_sha256, "seconds": self.seconds,
+                "predicted_seconds": self.plan["seconds"]["total"], "memory": self.memory,
+                "steps": STEPS, "guidance_scale": GUIDANCE, "created": self.created}
+
+    def save(self, directory):
+        """Save the PNG with the request and the result in a text chunk; returns its path."""
+        from PIL.PngImagePlugin import PngInfo
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = self.created.replace("-", "").replace(":", "").replace("T", "-")[:15]
+        path = directory / f"{stamp}-{self.request.seed}.png"
+        suffix = 1
+        while path.exists():
+            suffix += 1
+            path = directory / f"{stamp}-{self.request.seed}-{suffix}.png"
+        info = PngInfo()
+        info.add_text(PNG_KEY, json.dumps(self.metadata()))
+        info.add_text("parameters", self.request.prompt)
+        self.image.save(path, pnginfo=info)
+        return path
+
+
+def read_metadata(path):
+    """The metadata ``Result.save`` wrote in a PNG, or None."""
+    from PIL import Image
+    with Image.open(path) as image:
+        text = image.text.get(PNG_KEY) if hasattr(image, "text") else None
+    return json.loads(text) if text else None
+
+
+def pixels_sha256(image):
+    return hashlib.sha256(np.ascontiguousarray(np.asarray(image)).tobytes()).hexdigest()
+
+
+class Engine:
+    """One runtime, one image at a time; plans may be asked for from any thread."""
+
+    def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
+                 io="direct"):
+        from transformers import Qwen2Tokenizer
+        from .runtime import enable_expandable_segments
+        enable_expandable_segments()  # as ConsumerRuntime does, before anything touches the GPU
+        self.snapshot = Path(snapshot)
+        self.machine_path = Path(machine)
+        self.machine = budget.Machine.load(self.machine_path)
+        self.inventory = budget.Inventory.from_snapshot(self.snapshot)
+        self.fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(self.snapshot) + "-fp8")
+        self.fp8 = budget.fp8_inventory(self.snapshot, self.fp8_dir)
+        self.tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
+        self.prompt_cache = (prompt_cache_entries, prompt_cache_dir)
+        self.io = io
+        self.runtime = None
+        self.loaded = None  # {"dit": ..., "text": ...} of the runtime's weights
+        self.cached_now = set()  # the runtime's RAM cache after the last image
+        self.encoded = OrderedDict()  # prompts in the runtime's prompt cache, most recent last
+        self.lock = threading.Lock()  # held while an image runs
+        self.busy = False
+
+    # ---- planning -------------------------------------------------------------------
+
+    def warm(self):
+        """Run the planner once: its first call builds the decode plans' meta model (seconds)."""
+        try:
+            budget.plan(self.inventory, self.machine, 1024, 1024, 6.0, 12.0)
+        except budget.Infeasible:
+            pass
+
+    def caption_tokens(self, prompt):
+        from .runtime import caption_tokens
+        return caption_tokens(self.tokenizer, prompt)
+
+    def plan(self, request):
+        """The plan for ``request`` from the runtime's state now (weights, caches).
+        Raises ``budget.Infeasible`` when it does not fit."""
+        request.check()
+        performance = request.mode == "performance"
+        # A new runtime: none yet, or the exact mode after FP8 weights. (In the
+        # performance mode the planner prices a switch of weights itself.)
+        fresh = self.runtime is None or (not performance and self.loaded != BF16)
+        prompt_cached = not fresh and request.prompt in self.encoded and self.prompt_cache[0] > 0
+        result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
+                             request.ram_gib, mode=request.mode, prompt_cached=prompt_cached,
+                             caption_tokens=self.caption_tokens(request.prompt), first_image=fresh,
+                             cached_now=set(self.cached_now), fp8=self.fp8 if performance else None,
+                             loaded=None if fresh else self.loaded)
+        if fresh:  # building the runtime costs what a rebuild does
+            result["seconds"]["rebuild"] = self.machine.rebuild_s
+            result["seconds"]["total"] = round(result["seconds"]["total"] + self.machine.rebuild_s, 2)
+        return result
+
+    def defaults(self):
+        """Budgets that leave room for what else runs now: VRAM not used by other
+        processes, RAM available, each with a margin."""
+        import psutil
+        free, total = torch.cuda.mem_get_info()  # creates this process's CUDA context, if not there yet
+        others = max(0, total - free - torch.cuda.memory_reserved() - self.machine.context_bytes)
+        vram = math.floor((total - others) / 2**30 * 10 - 2) / 10
+        ram_available = psutil.virtual_memory().available / 2**30
+        if self.runtime is not None:  # what the runtime holds is ours to give
+            ram_available += psutil.Process().memory_info().rss / 2**30
+        ram = max(4.0, math.floor((ram_available - 1.0) * 2) / 2)
+        return {"vram_gib": vram, "ram_gib": ram, "device_total_gib": round(total / 2**30, 2),
+                "ram_total_gib": round(psutil.virtual_memory().total / 2**30, 1),
+                "ram_available_gib": round(ram_available, 1)}
+
+    # ---- generation -----------------------------------------------------------------
+
+    def _runtime_for(self, plan, request):
+        """The runtime with the plan's weights, budget and cache; seconds spent building it."""
+        from .runtime import ConsumerRuntime
+        profile = plan["profile"]
+        weights = {"dit": profile["dit"], "text": profile["text"]}
+        started = time.monotonic()
+        if self.runtime is None or weights != self.loaded:
+            if self.runtime is not None:
+                self.runtime.close()
+                self.runtime = None
+                gc.collect()
+            self.cached_now = set()
+            self.encoded.clear()
+            entries, directory = self.prompt_cache
+            self.runtime = ConsumerRuntime(
+                self.snapshot, vram_budget_gib=request.vram_gib, io=self.io, ram_cache_gib=0.0,
+                cache_policy="planned", prompt_cache_entries=entries, prompt_cache_dir=directory,
+                transformer_dir=self.fp8_dir / "transformer" if profile["dit"] == "fp8" else None,
+                text_encoder_dir=self.fp8_dir / "text_encoder" if profile["text"] == "fp8" else None,
+                vae_tiling=profile["decode"])
+            self.runtime.pipeline.set_progress_bar_config(disable=True)
+            self.loaded = weights
+        else:
+            self.runtime.set_vram_budget(request.vram_gib)
+        self.runtime.vae_tiling = profile["decode"]
+        self.runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
+        return time.monotonic() - started
+
+    def generate(self, request, progress=None, cancel=None):
+        """Plan and run one image. ``progress(event)`` receives dicts: ``{"phase": "plan",
+        "plan": ...}``, then ``load``, ``encode``, ``step`` (with ``step``, the steps
+        done, from 0 when the transformer starts, and ``steps``), ``decode``.
+        ``cancel()`` returning true stops the image between two steps (``Cancelled``).
+        Raises ``budget.Infeasible`` when the request does not fit."""
+        request.check()
+        progress = progress or (lambda event: None)
+        with self.lock:
+            self.busy = True
+            try:
+                return self._generate(request, progress, cancel)
+            finally:
+                self.busy = False
+
+    def _generate(self, request, progress, cancel):
+        started = time.monotonic()
+        plan = self.plan(request)
+        progress({"phase": "plan", "plan": plan})
+        progress({"phase": "load"})
+        load = self._runtime_for(plan, request)
+        runtime = self.runtime
+        pipe = runtime.pipeline
+        marks = {"start": started, "loaded": time.monotonic()}
+
+        def on_text(module, args, kwargs):
+            marks["encode"] = time.monotonic()
+            progress({"phase": "encode"})
+
+        def on_transformer(module, args, kwargs):
+            if "denoise" not in marks:
+                marks["denoise"] = time.monotonic()
+                progress({"phase": "step", "step": 0, "steps": STEPS})
+
+        def on_step_end(pipeline, step, timestep, tensors):
+            progress({"phase": "step", "step": step + 1, "steps": STEPS})
+            if step + 1 < STEPS and cancel is not None and cancel():
+                raise Cancelled()
+            if step + 1 == STEPS:
+                marks["decode"] = time.monotonic()
+                progress({"phase": "decode"})
+            return tensors
+
+        handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
+                   pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
+        torch.cuda.reset_peak_memory_stats()
+        generator = torch.Generator("cuda").manual_seed(request.seed)
+        try:
+            with torch.inference_mode():
+                output = pipe(prompt=request.prompt, height=request.height, width=request.width,
+                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator,
+                              callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
+            torch.cuda.synchronize()
+        except Cancelled:
+            runtime.abort()
+            raise
+        except BaseException:
+            # A failure inside a phase may leave buffers bound: start over with a new runtime.
+            self.drop_runtime()
+            raise
+        finally:
+            for handle in handles:
+                handle.remove()
+        finished = time.monotonic()
+        image = output.images[0]
+        self.encoded[request.prompt] = True
+        self.encoded.move_to_end(request.prompt)
+        while len(self.encoded) > max(1, self.prompt_cache[0]):
+            self.encoded.popitem(last=False)
+        self.cached_now = runtime.cached_units()
+        report = runtime.take_report()
+        encode_start = marks.get("encode", marks["loaded"])
+        seconds = {"load": round(load, 2),
+                   "encode": round(marks.get("denoise", finished) - encode_start, 2),
+                   "denoise": round(marks.get("decode", finished) - marks.get("denoise", finished), 2),
+                   "decode": round(finished - marks.get("decode", finished), 2),
+                   "total": round(finished - started, 2)}
+        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
+                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
+                  "process_rss_GiB": round(_rss_gib(), 2)}
+        return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
+                      exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
+
+    def drop_runtime(self):
+        if self.runtime is not None:
+            try:
+                self.runtime.close()
+            except Exception:
+                pass
+        self.runtime = self.loaded = None
+        self.cached_now = set()
+        self.encoded.clear()
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+def _rss_gib():
+    import psutil
+    return psutil.Process().memory_info().rss / 2**30

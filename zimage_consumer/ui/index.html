@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>z-image-consumer</title>
+<style>
+:root {
+  --bg: #0e1014; --panel: #15181e; --panel-2: #1b1f27; --line: #262b35; --line-2: #313744;
+  --text: #e6e8ec; --muted: #9098a6; --faint: #646c7a;
+  --accent: #6d8cff; --accent-2: #4f6fe8; --accent-soft: rgba(109, 140, 255, .14);
+  --exact: #3fbf86; --exact-soft: rgba(63, 191, 134, .14);
+  --approx: #e3a43a; --approx-soft: rgba(227, 164, 58, .14);
+  --bad: #ef5d5d; --bad-soft: rgba(239, 93, 93, .12);
+  --seg-load: #5a6273; --seg-encode: #8a7bea; --seg-tload: #4c9fd6; --seg-denoise: #6d8cff; --seg-decode: #3fbf86;
+  --radius: 10px;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+button, input, textarea { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+
+.app { display: grid; grid-template-columns: 410px 1fr; height: 100vh; }
+@media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } }
+
+/* ---- controls ---- */
+.side { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 24px; }
+.brand { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+.brand .device { color: var(--faint); font-size: 12px; text-align: right; }
+.section { margin-top: 16px; }
+.label { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted);
+         font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 7px; }
+.label .hint { text-transform: none; letter-spacing: 0; color: var(--faint); }
+textarea { width: 100%; min-height: 108px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
+           border-radius: var(--radius); padding: 10px 11px; outline: none; }
+textarea:focus, input[type=number]:focus { border-color: var(--accent); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; cursor: pointer;
+        font-size: 13px; color: var(--muted); }
+.chip:hover { border-color: var(--line-2); color: var(--text); }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.row { display: flex; gap: 8px; align-items: center; }
+input[type=number] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
+                     width: 90px; outline: none; font-variant-numeric: tabular-nums; }
+input[type=number].wide { flex: 1; width: auto; }
+.times { color: var(--faint); }
+.icon-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; }
+.icon-btn:hover { border-color: var(--line-2); }
+.check { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; margin-top: 7px; cursor: pointer; }
+
+.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel-2); border: 1px solid var(--line);
+       border-radius: var(--radius); padding: 3px; }
+.seg button { background: none; border: 0; padding: 7px; border-radius: 7px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: var(--line-2); color: var(--text); }
+.mode-note { color: var(--faint); font-size: 12.5px; margin-top: 7px; }
+
+.slider { margin-top: 10px; }
+.slider .top { display: flex; justify-content: space-between; align-items: baseline; }
+.slider .name { font-weight: 600; }
+.slider .value { font-weight: 600; }
+.slider .sub { color: var(--faint); font-size: 12px; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; margin: 2px 0 0; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track, var(--line-2)); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track, var(--line-2)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--text); margin-top: -5px; border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
+input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text);
+  border: 3px solid var(--panel); }
+.presets { display: flex; gap: 6px; margin-top: 10px; }
+
+/* ---- plan ---- */
+.plan { margin-top: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 14px; }
+.plan.refused { border-color: rgba(239, 93, 93, .5); background: var(--bad-soft); }
+.plan .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.plan .eta { font-size: 26px; font-weight: 650; letter-spacing: -.5px; }
+.plan .eta small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.badge { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; white-space: nowrap; }
+.badge.exact { color: var(--exact); background: var(--exact-soft); }
+.badge.approx { color: var(--approx); background: var(--approx-soft); }
+.badge.plain { color: var(--muted); background: var(--line); }
+.bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 11px 0 6px; background: var(--line); }
+.bar span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.mem { margin-top: 12px; display: grid; gap: 9px; }
+.mem .top { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
+.mem .top b { color: var(--text); font-weight: 600; }
+.meter { position: relative; height: 8px; border-radius: 4px; background: var(--line); margin-top: 4px; overflow: hidden; }
+.meter .budget { position: absolute; top: 0; bottom: 0; left: 0; background: rgba(255,255,255,.07); border-right: 2px solid var(--muted); }
+.meter .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); border-radius: 4px 0 0 4px; }
+.meter .cache { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--accent-2) 0 4px, #3d57bd 4px 8px); }
+.details { color: var(--faint); font-size: 12px; margin-top: 10px; }
+.profile { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.profile span { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--line); color: var(--muted); }
+.profile span.lossy { background: var(--approx-soft); color: var(--approx); }
+.refusal { color: #ffb4b4; }
+.refusal button { margin-top: 9px; }
+
+.go { margin-top: 16px; display: flex; gap: 8px; }
+.primary { flex: 1; background: var(--accent); border: 0; border-radius: var(--radius); padding: 11px; font-weight: 650;
+           cursor: pointer; color: #0b0f1d; font-size: 15px; }
+.primary:hover { background: #819bff; }
+.primary:disabled { background: var(--line-2); color: var(--faint); cursor: not-allowed; }
+.secondary { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 11px 14px; cursor: pointer; }
+.secondary:hover { border-color: var(--muted); }
+.queue-note { color: var(--faint); font-size: 12px; margin-top: 7px; min-height: 17px; }
+
+/* ---- stage ---- */
+.main { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; min-height: 0; }
+.stage { position: relative; display: flex; align-items: center; justify-content: center; padding: 22px; min-height: 0; overflow: hidden; }
+.stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 8px 40px rgba(0,0,0,.45); }
+.empty { color: var(--faint); text-align: center; max-width: 380px; }
+.empty b { color: var(--muted); display: block; font-size: 15px; margin-bottom: 4px; }
+.progress { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: min(520px, calc(100% - 40px));
+            background: rgba(21, 24, 30, .94); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 12px 14px;
+            backdrop-filter: blur(6px); }
+.progress .top { display: flex; justify-content: space-between; align-items: baseline; }
+.progress .phase { font-weight: 600; }
+.progress .time { color: var(--muted); font-size: 13px; }
+.progress .track { height: 6px; border-radius: 3px; background: var(--line); margin-top: 9px; overflow: hidden; }
+.progress .track span { display: block; height: 100%; background: var(--accent); width: 0; transition: width .25s linear; }
+.steps { display: flex; gap: 4px; margin-top: 8px; }
+.steps i { flex: 1; height: 3px; border-radius: 2px; background: var(--line); }
+.steps i.done { background: var(--accent); }
+.progress .actions { margin-top: 9px; display: flex; justify-content: flex-end; }
+.link-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; font-size: 13px; }
+.link-btn:hover { color: var(--text); }
+
+.info { border-top: 1px solid var(--line); background: var(--panel); padding: 11px 18px; display: grid; gap: 7px; }
+.info .prompt { color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.info .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; align-items: center; }
+.info .meta b { color: var(--text); font-weight: 600; }
+.info .actions { display: flex; gap: 6px; margin-left: auto; }
+.sha { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; cursor: copy; }
+.small-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 12.5px; }
+.small-btn:hover { border-color: var(--line-2); }
+
+.history { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 14px; display: flex; gap: 8px; overflow-x: auto; min-height: 92px; }
+.history img { height: 72px; width: auto; border-radius: 5px; cursor: pointer; border: 2px solid transparent; opacity: .82; flex: none; }
+.history img:hover { opacity: 1; }
+.history img.on { border-color: var(--accent); opacity: 1; }
+.history .none { color: var(--faint); font-size: 12.5px; align-self: center; padding-left: 4px; }
+
+.toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel-2); border: 1px solid var(--line-2); border-left: 3px solid var(--bad);
+         padding: 10px 14px; border-radius: 8px; max-width: 420px; display: none; }
+.warming { color: var(--faint); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <h1>z-image-consumer</h1>
+      <div class="device" id="device">…</div>
+    </div>
+
+    <div class="section">
+      <div class="label">Prompt <span class="hint">Ctrl+Enter to generate</span></div>
+      <textarea id="prompt" placeholder="Describe the image…" spellcheck="false"></textarea>
+    </div>
+
+    <div class="section">
+      <div class="label">Size</div>
+      <div class="chips" id="sizes"></div>
+      <div class="row" style="margin-top:8px">
+        <input type="number" id="width" min="256" max="2048" step="16" aria-label="Width">
+        <span class="times">×</span>
+        <input type="number" id="height" min="256" max="2048" step="16" aria-label="Height">
+        <span class="times" id="megapixels"></span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="label">Seed</div>
+      <div class="row">
+        <input type="number" id="seed" class="wide" min="0" step="1" aria-label="Seed">
+        <button class="icon-btn" id="dice" title="Random seed">🎲</button>
+      </div>
+      <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
+    </div>
+
+    <div class="section">
+      <div class="label">Mode</div>
+      <div class="seg" id="mode">
+        <button data-mode="exact">Exact</button>
+        <button data-mode="performance">Performance</button>
+      </div>
+      <div class="mode-note" id="modeNote"></div>
+    </div>
+
+    <div class="section">
+      <div class="label">Budget <span class="hint" id="warming"></span></div>
+      <div class="slider">
+        <div class="top"><span class="name">VRAM</span><span class="value num" id="vramValue"></span></div>
+        <input type="range" id="vram" step="0.1">
+        <div class="sub num" id="vramSub"></div>
+      </div>
+      <div class="slider">
+        <div class="top"><span class="name">RAM</span><span class="value num" id="ramValue"></span></div>
+        <input type="range" id="ram" step="0.5">
+        <div class="sub num" id="ramSub"></div>
+      </div>
+      <div class="presets">
+        <button class="chip" id="presetFree" title="What the GPU and the RAM have free now, less a margin">All free</button>
+        <button class="chip" id="presetLight" title="Leave room for other programs">Light</button>
+        <button class="chip" id="presetLeast" title="The least this size needs">Least</button>
+      </div>
+    </div>
+
+    <div class="plan" id="plan"><span class="warming">Planning…</span></div>
+
+    <div class="go">
+      <button class="primary" id="generate">Generate</button>
+    </div>
+    <div class="queue-note" id="queueNote"></div>
+  </aside>
+
+  <main class="main">
+    <div class="stage" id="stage">
+      <div class="empty" id="empty"><b>No image yet</b>Write a prompt, choose the budgets and press Generate. The estimate on the left is the planner's, before anything runs.</div>
+      <img id="image" alt="" hidden>
+      <div class="progress" id="progress" hidden>
+        <div class="top"><span class="phase" id="phase"></span><span class="time num" id="ptime"></span></div>
+        <div class="track"><span id="pbar"></span></div>
+        <div class="steps" id="steps"></div>
+        <div class="actions"><button class="link-btn" id="cancel">Cancel</button></div>
+      </div>
+    </div>
+    <div class="info" id="info" hidden>
+      <div class="prompt" id="infoPrompt"></div>
+      <div class="meta" id="infoMeta"></div>
+    </div>
+    <div class="history" id="history"><span class="none">Images you generate appear here.</span></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 1) => Number(v).toFixed(d);
+const secs = (s) => s >= 90 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+
+const NOTES = {
+  exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
+  performance: "May use FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
+};
+const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding" };
+
+let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
+let selected = null, history = [], minimum = {};
+const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: 42, newSeed: false, mode: "exact", vram: null, ram: null },
+                               JSON.parse(localStorage.getItem("zic.settings") || "{}"));
+
+function save() { localStorage.setItem("zic.settings", JSON.stringify(settings)); }
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
+}
+async function api(path, body) {
+  const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+// ---- controls ------------------------------------------------------------------
+function request() {
+  return { prompt: settings.prompt, width: settings.width, height: settings.height, seed: settings.seed,
+           vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode };
+}
+
+function render() {
+  $("prompt").value !== settings.prompt && ($("prompt").value = settings.prompt);
+  $("width").value = settings.width; $("height").value = settings.height;
+  $("megapixels").textContent = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
+  $("seed").value = settings.seed; $("newSeed").checked = settings.newSeed;
+  for (const chip of $("sizes").children)
+    chip.classList.toggle("on", +chip.dataset.w === settings.width && +chip.dataset.h === settings.height);
+  for (const b of $("mode").children) b.classList.toggle("on", b.dataset.mode === settings.mode);
+  let note = NOTES[settings.mode];
+  if (settings.mode === "performance" && info && !info.fp8_available)
+    note += " No FP8 weights found (tools/convert_fp8.py): only the tiled decode can be chosen.";
+  $("modeNote").textContent = note;
+  $("vram").value = settings.vram; $("ram").value = settings.ram;
+  $("vramValue").textContent = `${fmt(settings.vram)} GiB`;
+  $("ramValue").textContent = `${fmt(settings.ram)} GiB`;
+  if (info) {
+    const d = info.defaults;
+    $("vramSub").textContent = `of ${fmt(d.device_total_gib)} GiB on the GPU` + (minimum.vram ? ` · this size needs ≥ ${fmt(Math.ceil(minimum.vram * 10) / 10)}` : "");
+    $("ramSub").textContent = `of ${fmt(d.ram_total_gib)} GiB, ${fmt(d.ram_available_gib)} available` + (minimum.ram ? ` · needs ≥ ${fmt(Math.ceil(minimum.ram * 10) / 10)}` : "");
+    paintTrack($("vram"), minimum.vram);
+    paintTrack($("ram"), minimum.ram);
+  }
+}
+
+function paintTrack(input, least) {
+  const min = +input.min, max = +input.max, value = +input.value;
+  const at = (v) => `${Math.max(0, Math.min(100, (v - min) / (max - min) * 100))}%`;
+  const red = least ? at(least) : "0%";
+  input.style.setProperty("--track",
+    `linear-gradient(90deg, rgba(239,93,93,.45) 0 ${red}, var(--accent) ${red} ${at(value)}, var(--line-2) ${at(value)} 100%)`);
+}
+
+function change(patch, replan = true) {
+  Object.assign(settings, patch); save(); render();
+  if (replan) schedulePlan();
+}
+
+function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(updatePlan, 120); }
+
+async function updatePlan() {
+  if (!info) return;
+  const seq = ++planSeq;
+  let answer;
+  try { answer = await api("/api/plan", request()); }
+  catch (error) { if (seq === planSeq) showPlanError(error.message); return; }
+  if (seq !== planSeq) return;
+  plan = answer; minimum = answer.minimum || {};
+  render(); renderPlan();
+}
+
+function showPlanError(text) {
+  plan = null;
+  $("plan").className = "plan refused";
+  $("plan").innerHTML = "";
+  const div = document.createElement("div"); div.className = "refusal"; div.textContent = text;
+  $("plan").append(div);
+  $("generate").disabled = true;
+}
+
+function renderPlan() {
+  const box = $("plan");
+  box.innerHTML = "";
+  if (!plan.ok) {
+    box.className = "plan refused";
+    const div = document.createElement("div"); div.className = "refusal";
+    div.textContent = `Does not fit. ${plan.reason}.`;
+    box.append(div);
+    const [key, need] = Object.entries(plan.needs)[0] || [];
+    if (key) {
+      const which = key.startsWith("vram") ? "vram" : "ram";
+      const step = which === "vram" ? 0.1 : 0.5;
+      const value = Math.ceil(need / step) * step;
+      const input = $(which);
+      if (value <= +input.max) {
+        const b = document.createElement("button"); b.className = "small-btn";
+        b.textContent = `Use ${fmt(value)} GiB of ${which.toUpperCase()}`;
+        b.onclick = () => change({ [which]: +fmt(value) });
+        div.append(document.createElement("br"), b);
+      }
+    }
+    $("generate").disabled = true;
+    return;
+  }
+  $("generate").disabled = false;
+  box.className = "plan";
+  const s = plan.seconds, m = plan.memory, p = plan.profile;
+  const range = plan.range[1] - plan.range[0] > 1 ? `<small>${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s</small>` : "";
+  const badge = plan.exact ? `<span class="badge exact">Bit-exact</span>` : `<span class="badge approx">Approximate</span>`;
+  const head = document.createElement("div"); head.className = "head";
+  head.innerHTML = `<div><div class="label" style="margin:0">Estimated time</div><div class="eta num">≈ ${secs(plan.total)}${range}</div></div>
+                    <div style="display:grid;gap:5px;justify-items:end">${badge}<span class="badge plain">${plan.bound}-bound</span></div>`;
+  box.append(head);
+
+  const parts = [["load", s.load, "Runtime"], ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
+                 ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
+  const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
+  const bar = document.createElement("div"); bar.className = "bar";
+  const legend = document.createElement("div"); legend.className = "legend";
+  for (const [key, value, name] of parts) {
+    const span = document.createElement("span");
+    span.style.width = `${value / total * 100}%`; span.style.background = `var(--seg-${key})`;
+    span.title = `${name}: ${fmt(value)} s`;
+    bar.append(span);
+    const item = document.createElement("span");
+    item.innerHTML = `<i style="background:var(--seg-${key})"></i>${name} <span class="num">${fmt(value)} s</span>`;
+    legend.append(item);
+  }
+  box.append(bar, legend);
+
+  const d = info.defaults;
+  const mem = document.createElement("div"); mem.className = "mem";
+  mem.append(meter("VRAM peak", m.vram_peak_gib, settings.vram, d.device_total_gib, 0),
+             meter("RAM peak", m.ram_peak_gib, settings.ram, Math.max(d.ram_total_gib, settings.ram), m.ram_cache_gib));
+  box.append(mem);
+
+  const l = plan.layout;
+  const details = document.createElement("div"); details.className = "details";
+  details.textContent = `${l.resident_blocks} of 32 transformer blocks stay on the GPU, ${l.slots} streaming slots · ` +
+    `RAM cache ${fmt(m.ram_cache_gib)} GiB (${l.cached_dit_blocks} blocks, ${l.cached_text_layers} text layers)` +
+    (m.decode_host_gib > 0.05 ? ` · decode uses ${fmt(m.decode_host_gib)} GiB of RAM` : "");
+  box.append(details);
+
+  if (settings.mode === "performance") {
+    const prof = document.createElement("div"); prof.className = "profile";
+    for (const [name, value, lossy] of [["Transformer", p.dit, p.dit === "fp8"], ["Text encoder", p.text, p.text === "fp8"],
+                                        ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]]) {
+      const span = document.createElement("span"); span.className = lossy ? "lossy" : "";
+      span.textContent = `${name}: ${value.toUpperCase ? (value === "fp8" || value === "bf16" ? value.toUpperCase() : value) : value}`;
+      prof.append(span);
+    }
+    box.append(prof);
+  }
+}
+
+function meter(name, peak, budgetValue, scale, cache) {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<div class="top"><span>${name}</span><span class="num"><b>${fmt(peak)}</b> of ${fmt(budgetValue)} GiB</span></div>`;
+  const bar = document.createElement("div"); bar.className = "meter";
+  const pct = (v) => `${Math.min(100, v / scale * 100)}%`;
+  const b = document.createElement("div"); b.className = "budget"; b.style.width = pct(budgetValue);
+  const f = document.createElement("div"); f.className = "fill"; f.style.width = pct(peak);
+  bar.append(b, f);
+  if (cache > 0.05) {
+    const c = document.createElement("div"); c.className = "cache";
+    c.style.left = pct(peak - cache); c.style.width = pct(cache); c.title = `RAM cache of weights: ${fmt(cache)} GiB`;
+    bar.append(c);
+  }
+  wrap.append(bar);
+  return wrap;
+}
+
+// ---- jobs ----------------------------------------------------------------------
+async function generate() {
+  if ($("generate").disabled) return;
+  if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
+  if (settings.newSeed) change({ seed: randomSeed() }, false);
+  try { await api("/api/generate", request()); }
+  catch (error) { toast(error.message); }
+  if (settings.newSeed) change({ seed: randomSeed() }, false);
+}
+
+function randomSeed() { return Math.floor(Math.random() * 2 ** 32); }
+
+let progressTimer = null;
+function onState(state) {
+  const previous = lastState;
+  lastState = state;
+  lastState.received = performance.now();
+  $("warming").textContent = state.ready ? "" : "warming up the planner…";
+  const current = state.current;
+  $("progress").hidden = !current;
+  const queued = state.queue.length;
+  $("queueNote").textContent = current ? `Running image ${current.id}` + (queued ? ` · ${queued} queued` : "") : (queued ? `${queued} queued` : "");
+  $("generate").textContent = current ? "Queue another" : "Generate";
+  if (current) { $("empty").hidden = true; drawProgress(); clearInterval(progressTimer); progressTimer = setInterval(drawProgress, 200); }
+  else clearInterval(progressTimer);
+  // Finished jobs not seen before
+  const seen = new Set((previous ? previous.recent : []).map((j) => `${j.id}:${j.status}`));
+  for (const job of state.recent) {
+    if (seen.has(`${job.id}:${job.status}`) || !previous) continue;
+    if (job.status === "done") { loadHistory(job.result.file); schedulePlan(); }
+    else if (job.status === "failed") toast(`Image ${job.id} failed: ${job.error}`);
+    else if (job.status === "refused") toast(`Image ${job.id} does not fit: ${job.error}`);
+  }
+}
+
+function drawProgress() {
+  const job = lastState && lastState.current;
+  if (!job) return;
+  const elapsed = (job.elapsed || 0) + (performance.now() - lastState.received) / 1000;
+  const p = job.plan;
+  const label = job.phase === "step" ? `Denoising · step ${Math.min(job.step + 1, job.steps)} of ${job.steps}` : (PHASES[job.phase] || "Waiting");
+  $("phase").textContent = label;
+  $("ptime").textContent = p ? `${fmt(elapsed)} s of ≈ ${secs(p.total)}` : `${fmt(elapsed)} s`;
+  let fraction = 0;
+  if (p) {
+    const s = p.seconds, total = p.total || 1;
+    const before = (s.load + s.encode) / total, denoise = (s.transformer_load + s.denoise) / total;
+    const done = job.phase === "decode" ? before + denoise : before + denoise * job.step / job.steps;
+    const next = job.phase === "decode" ? 1 : (job.phase === "step" ? before + denoise * (job.step + 1) / job.steps : (job.phase === "encode" || job.phase === "load" ? before + denoise / job.steps : before));
+    fraction = Math.min(Math.max(elapsed / total, done), next - 0.002, 0.995);
+  }
+  $("pbar").style.width = `${fraction * 100}%`;
+  const steps = $("steps");
+  if (steps.children.length !== job.steps) { steps.innerHTML = ""; for (let i = 0; i < job.steps; i++) steps.append(document.createElement("i")); }
+  [...steps.children].forEach((el, i) => el.classList.toggle("done", i < job.step));
+}
+
+// ---- results -------------------------------------------------------------------
+async function loadHistory(show) {
+  try { history = await api("/api/history"); } catch (error) { return; }
+  const strip = $("history");
+  strip.innerHTML = "";
+  if (!history.length) { strip.innerHTML = `<span class="none">Images you generate appear here.</span>`; return; }
+  for (const item of history) {
+    const img = document.createElement("img");
+    img.src = `/outputs/${encodeURIComponent(item.file)}?thumb=1`;
+    img.loading = "lazy"; img.dataset.file = item.file;
+    img.title = item.metadata ? item.metadata.request.prompt : item.file;
+    img.onclick = () => showImage(item.file);
+    strip.append(img);
+  }
+  if (show) showImage(show);
+  else if (!selected) showImage(history[0].file);
+  else highlight();
+}
+
+function highlight() { for (const img of $("history").children) img.classList && img.classList.toggle("on", img.dataset.file === selected); }
+
+function showImage(file) {
+  const item = history.find((h) => h.file === file);
+  if (!item) return;
+  selected = file; highlight();
+  $("empty").hidden = true;
+  const img = $("image"); img.hidden = false; img.src = `/outputs/${encodeURIComponent(file)}`;
+  const m = item.metadata;
+  $("info").hidden = false;
+  $("infoPrompt").textContent = m ? m.request.prompt : file;
+  const meta = $("infoMeta"); meta.innerHTML = "";
+  if (!m) return;
+  const r = m.request;
+  const add = (html) => { const s = document.createElement("span"); s.innerHTML = html; meta.append(s); return s; };
+  const badge = add(m.exact ? `<span class="badge exact">Bit-exact</span>` : `<span class="badge approx">Approximate</span>`);
+  add(`<b class="num">${r.width}×${r.height}</b>`);
+  add(`seed <b class="num">${r.seed}</b>`);
+  add(`${r.mode}` + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
+  add(`<b class="num">${fmt(m.seconds.total)} s</b> <span class="num">(planned ${Math.round(m.predicted_seconds)} s)</span>`);
+  add(`VRAM ${fmt(r.vram_gib)} · RAM ${fmt(r.ram_gib)} GiB`);
+  const sha = add(`<span class="sha" title="SHA-256 of the RGB pixels: compare it with a run of the original. Click to copy.">pixels ${m.pixels_sha256.slice(0, 16)}</span>`);
+  sha.onclick = () => navigator.clipboard && navigator.clipboard.writeText(m.pixels_sha256).then(() => toast("Pixel SHA-256 copied."));
+  const actions = document.createElement("span"); actions.className = "actions";
+  const reuse = document.createElement("button"); reuse.className = "small-btn"; reuse.textContent = "Use these settings";
+  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib, ram: r.ram_gib, newSeed: false });
+  const open = document.createElement("a"); open.className = "small-btn"; open.textContent = "Open PNG";
+  open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
+  actions.append(reuse, open); meta.append(actions);
+}
+
+// ---- start ---------------------------------------------------------------------
+async function start() {
+  info = await api("/api/info");
+  const d = info.defaults;
+  $("device").textContent = `${info.device}\nprofile: ${info.machine}`;
+  $("device").style.whiteSpace = "pre-line";
+  const vram = $("vram"), ram = $("ram");
+  vram.min = 2.5; vram.max = d.device_total_gib.toFixed(1);
+  ram.min = 3; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
+  if (settings.vram === null || settings.vram > +vram.max) settings.vram = d.vram_gib;
+  if (settings.ram === null || settings.ram > +ram.max) settings.ram = d.ram_gib;
+  for (const size of info.sizes) {
+    const chip = document.createElement("button"); chip.className = "chip"; chip.textContent = size.label;
+    chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;
+    chip.onclick = () => change({ width: size.width, height: size.height });
+    $("sizes").append(chip);
+  }
+  render(); updatePlan(); loadHistory();
+  const events = new EventSource("/api/events");
+  events.onmessage = (e) => onState(JSON.parse(e.data));
+}
+
+$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));
+$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); } });
+for (const id of ["width", "height"]) $(id).addEventListener("change", (e) => {
+  const v = Math.max(256, Math.min(2048, Math.round(+e.target.value / 16) * 16 || 1024));
+  change({ [id]: v });
+});
+$("seed").addEventListener("change", (e) => change({ seed: Math.max(0, Math.floor(+e.target.value || 0)) }, false));
+$("dice").onclick = () => change({ seed: randomSeed() }, false);
+$("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
+for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
+$("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1) }));
+$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));
+$("presetFree").onclick = () => change({ vram: info.defaults.vram_gib, ram: info.defaults.ram_gib });
+$("presetLight").onclick = () => change({ vram: Math.min(4.0, info.defaults.vram_gib), ram: Math.min(6.0, info.defaults.ram_gib) });
+$("presetLeast").onclick = async () => {
+  if (minimum.vram) change({ vram: Math.ceil(minimum.vram * 10) / 10 }, false);
+  await updatePlan();
+  if (minimum.ram) change({ ram: Math.ceil(minimum.ram * 2) / 2 });
+};
+$("generate").onclick = generate;
+$("cancel").onclick = () => lastState && lastState.current && api("/api/cancel", { job: lastState.current.id });
+start().catch((error) => showPlanError(`Cannot reach the server: ${error.message}`));
+</script>
+</body>
+</html>

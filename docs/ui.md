@@ -1,0 +1,75 @@
+# Command line and web UI
+
+Both run images through `zimage_consumer/engine.py`, which does for each request what `tools/capture.py` does for each corpus item, without recording tensors:
+
+1. `budget.plan` chooses the configuration for the VRAM and RAM budgets. In the performance mode it also chooses the profile (FP8 weights, tiled decode).
+2. The runtime is built on the first image. It is built again only when the plan needs other weights (bf16 or FP8). A new VRAM budget is applied without a rebuild (`ConsumerRuntime.set_vram_budget`), and the RAM cache is resized to the plan's (`configure_cache`).
+3. The unmodified diffusers `ZImagePipeline` runs on it with the original's settings: bf16, 8 steps, guidance 0, a CUDA generator seeded per image.
+
+The runtime stays loaded between images, so its RAM cache and prompt cache serve the next ones. The planner knows what they hold: the second image of the same prompt is planned, and runs, faster.
+
+## Command line
+
+```sh
+uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 1024x1024 --seed 42 43 44
+uv run python -m zimage_consumer generate --prompt-file prompt.txt --vram 4 --ram 6 --mode performance
+uv run python -m zimage_consumer generate "..." --size 2048x2048 --plan-only   # the plan, nothing runs
+```
+
+- `--vram` and `--ram` are budgets for the whole process: GiB of VRAM, CUDA context included, and GiB of RAM. Without them the budgets are what the GPU and the RAM have free now, less a margin.
+- `--machine` is the machine profile from `tools/calibrate.py` (default `profile.json`).
+- `--snapshot` is the weights directory (default `models/Z-Image-Turbo`).
+- The PNGs go to `outputs/` (`--out`).
+
+Each PNG carries its request and result in a text chunk named `z-image-consumer`: prompt, size, seed, budgets, mode, the profile that ran, whether it is exact, measured and planned seconds, and the SHA-256 of the RGB pixels. The pixel hash is the `image.rgb8` signature of `tools/capture.py`, so an image can be checked against any recorded run, whatever its PNG metadata.
+
+## Web UI
+
+```sh
+uv run python -m zimage_consumer serve --open
+```
+
+The page is at http://127.0.0.1:7860. It is one HTML file (`zimage_consumer/ui/index.html`) served by the Python standard library: there is no new dependency, and nothing is loaded from the internet.
+
+- **Prompt, size, seed.** The sizes are multiples of 16 from 256 to 2048, with presets for common aspect ratios. The seed can be drawn anew for each image.
+- **Mode.** Exact or performance.
+- **Budget.** Two sliders, VRAM and RAM. The part of each track below the minimum for the chosen size is red.
+  - *All free*: what is free now, less a margin.
+  - *Light*: at most 4 GiB of VRAM and 6 GiB of RAM.
+  - *Least*: the smallest budgets that fit this size.
+- **Plan.** The planner answers while the sliders move. It shows:
+  - the estimated time, split into phases;
+  - whether the image will be bit-exact;
+  - whether the steps are disk-bound or compute-bound;
+  - the VRAM and RAM peaks against the budgets, with the RAM cache share;
+  - in the performance mode, the chosen profile.
+
+  When a request does not fit, the page says why, with a button that sets the budget it needs.
+- **Progress.** The current phase, the denoising steps, and elapsed time against the estimate. An image can be cancelled between two steps. Further requests wait in a queue.
+- **Results.** Each image appears with its measured and planned time, the profile, and the pixel hash (click to copy). *Use these settings* puts its request back in the controls. A strip shows all the PNGs of the output directory.
+
+The server listens on 127.0.0.1 only, unless `--host` says otherwise. It answers only requests that name it as host (against DNS rebinding), and its POSTs must carry JSON, which a form on another site cannot send.
+
+### API
+
+| Request | Answer |
+|---|---|
+| `GET /api/info` | GPU, machine profile, default budgets, sizes |
+| `POST /api/plan` `{prompt, width, height, vram_gib, ram_gib, mode}` | the plan, or the refusal with what it needs; and the minimum VRAM and RAM for the request |
+| `POST /api/generate` (the same, plus `seed`) | `{job}` |
+| `POST /api/cancel` `{job}` | cancels it, running or queued |
+| `GET /api/events` | server-sent events: the whole state at every change |
+| `GET /api/history` | the PNGs of the output directory, newest first, with their metadata |
+| `GET /outputs/NAME[?thumb=1]` | a PNG, or a JPEG thumbnail |
+
+## Checked on the laptop
+
+RTX 3060 Laptop 6 GB, the `hanfu-1024-s42` item of the corpus, whose exact laptop runs all have pixels `1f2f553fe7cf6912…`:
+
+| Through | Sequence in one process | Pixels |
+|---|---|---|
+| `Engine` | exact 5.8/9 GiB, then performance 5.8/4, then exact 5.8/9, then exact 4.5/9 (new VRAM budget, same runtime) | all four `1f2f553f…` |
+| the web UI | an image cancelled at step 3, then the same item | `1f2f553f…` |
+| the command line | a new process | `1f2f553f…` |
+
+In the second image the performance mode kept the bf16 weights it had loaded. A switch to FP8 costs a rebuild and empty caches, and with those priced in the saving was too small for the loss (`LOSS_PRICE`). In a new process the same request chooses FP8 for the transformer and the text encoder, as in [performance.md](performance.md).

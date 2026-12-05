@@ -260,6 +260,22 @@ class StreamedAutoencoderKL(AutoencoderKL):
             return super().decode(*args, **kwargs)
 
 
+def enable_expandable_segments():
+    """PyTorch's allocator option of that name (see ``ConsumerRuntime``)."""
+    import warnings
+    with warnings.catch_warnings():  # the private setter is deprecated for a newer private one
+        warnings.simplefilter("ignore", FutureWarning)
+        torch.cuda.memory._set_allocator_settings("expandable_segments:True")
+
+
+def caption_tokens(tokenizer, prompt):
+    """Caption tokens the transformer will see for ``prompt``, padded as it pads them."""
+    messages = [{"role": "user", "content": prompt}]
+    text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=True)
+    ids = tokenizer(text, max_length=512, truncation=True)["input_ids"]
+    return -(-len(ids) // 32) * 32
+
+
 class ConsumerZImagePipeline(ZImagePipeline):
     @property
     def _execution_device(self):
@@ -312,16 +328,14 @@ class ConsumerRuntime:
         self.block_seconds = {}  # tokens -> measured seconds of one transformer block
         self.prompt_cache_options = (prompt_cache_entries, prompt_cache_dir)
         if expandable_segments:
-            torch.cuda.memory._set_allocator_settings("expandable_segments:True")
+            enable_expandable_segments()
         torch.cuda.init()
         torch.empty(1, device="cuda")
         free, total = torch.cuda.mem_get_info()
         self.device_total = total
         self.context_bytes = total - free - torch.cuda.memory_reserved()
-        self.allocator_cap = int(vram_budget_gib * 2**30) - self.context_bytes - overhead_margin_mib * MiB
-        self.cap_fraction = self.allocator_cap / total if cap_allocator else None
-        if cap_allocator:
-            torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
+        self.cap_allocator = cap_allocator
+        self.set_vram_budget(vram_budget_gib)
         self.planned_decode = None  # built with the VAE, for vae_tiling="exact"
 
         self._build_text_encoder()
@@ -343,6 +357,16 @@ class ConsumerRuntime:
         scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(self.snapshot / "scheduler")
         self.pipeline = ConsumerZImagePipeline(scheduler=scheduler, vae=self.vae, text_encoder=self.text_encoder,
                                                tokenizer=tokenizer, transformer=self.transformer)
+
+    def set_vram_budget(self, vram_budget_gib):
+        """The whole-device budget for the next images (CUDA context included). Call it
+        between images, when the runtime holds no GPU memory."""
+        self.options["vram_budget_gib"] = vram_budget_gib
+        margin = self.options["overhead_margin_mib"] * MiB
+        self.allocator_cap = int(vram_budget_gib * 2**30) - self.context_bytes - margin
+        self.cap_fraction = self.allocator_cap / self.device_total if self.cap_allocator else None
+        if self.cap_allocator:
+            torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
 
     # ---- construction -------------------------------------------------------------
 
@@ -422,12 +446,7 @@ class ConsumerRuntime:
 
     def caption_tokens(self, prompt):
         """Caption tokens the transformer will see for ``prompt``, padded as it pads them."""
-        pipeline = self.pipeline
-        messages = [{"role": "user", "content": prompt}]
-        text = pipeline.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
-                                                      enable_thinking=True)
-        ids = pipeline.tokenizer(text, max_length=512, truncation=True)["input_ids"]
-        return -(-len(ids) // 32) * 32
+        return caption_tokens(self.pipeline.tokenizer, prompt)
 
     def cached_units(self):
         """Names of the units whose bytes are in the RAM cache now."""
@@ -671,6 +690,14 @@ class ConsumerRuntime:
         record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
                        for key, value in combine_reports(reports).items()})
         return result
+
+    def abort(self):
+        """After an image stopped by an exception in the denoising loop (a cancel from
+        ``callback_on_step_end``, out of memory): end the transformer phase, so the
+        runtime is ready for the next image. The text and decode phases end themselves."""
+        if self.dit is not None:
+            self._end_transformer()
+        self.plans = []
 
     def close(self):
         """Free what the runtime holds (RAM cache, staging buffers, GPU memory), so that
