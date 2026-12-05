@@ -1,0 +1,48 @@
+== hanfu-1024-s42: runs/oracle-laptop (original, disk offload) vs runs/oracle-consumer (consumer, 5.8/9 GiB planned, exact)
+{
+ "compared": 109,
+ "equal": 109,
+ "first_difference": null,
+ "differing": [],
+ "only_a": [
+  "text.hidden_states.36"
+ ],
+ "only_b": [],
+ "png_equal": true
+}
+== cat-1024-s42: runs/oracle-laptop (original, disk offload) vs runs/oracle-consumer (consumer, 5.8/9 GiB planned, exact)
+{
+ "compared": 109,
+ "equal": 109,
+ "first_difference": null,
+ "differing": [],
+ "only_a": [
+  "text.hidden_states.36"
+ ],
+ "only_b": [],
+ "png_equal": true
+}
+== neon_sign-wide-s42: runs/oracle-laptop (original, disk offload) vs runs/oracle-consumer (consumer, 5.8/9 GiB planned, exact)
+{
+ "compared": 109,
+ "equal": 109,
+ "first_difference": null,
+ "differing": [],
+ "only_a": [
+  "text.hidden_states.36"
+ ],
+ "only_b": [],
+ "png_equal": true
+}
+== chinese_poster-512-s42: runs/oracle-laptop (original, disk offload) vs runs/oracle-consumer (consumer, 5.8/9 GiB planned, exact)
+{
+ "compared": 109,
+ "equal": 109,
+ "first_difference": null,
+ "differing": [],
+ "only_a": [
+  "text.hidden_states.36"
+ ],
+ "only_b": [],
+ "png_equal": true
+}

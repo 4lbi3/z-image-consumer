@@ -1,0 +1,8 @@
+oracle-laptop.log:hanfu-1024-s42: {'encode': 23.844, 'denoise': 187.281, 'decode': 1.125, 'total': 212.563} png e1cf82ee4cae7514
+oracle-laptop.log:cat-1024-s42: {'encode': 13.5, 'denoise': 170.938, 'decode': 0.828, 'total': 185.328} png 6f2f1dc2973dbb68
+oracle-laptop.log:neon_sign-wide-s42: {'encode': 13.406, 'denoise': 169.047, 'decode': 0.781, 'total': 183.265} png 517c7c657d8a5a11
+oracle-laptop.log:chinese_poster-512-s42: {'encode': 13.015, 'denoise': 155.454, 'decode': 0.328, 'total': 168.812} png 8fe57df6d1f83d11
+oracle-consumer.log:hanfu-1024-s42: {'encode': 5.0, 'denoise': 29.562, 'decode': 1.078, 'total': 37.203} png e1cf82ee4cae7514
+oracle-consumer.log:cat-1024-s42: {'encode': 3.266, 'denoise': 26.672, 'decode': 0.907, 'total': 32.219} png 6f2f1dc2973dbb68
+oracle-consumer.log:neon_sign-wide-s42: {'encode': 3.281, 'denoise': 26.75, 'decode': 0.906, 'total': 32.343} png 517c7c657d8a5a11
+oracle-consumer.log:chinese_poster-512-s42: {'encode': 4.094, 'denoise': 16.64, 'decode': 0.375, 'total': 22.859} png 8fe57df6d1f83d11

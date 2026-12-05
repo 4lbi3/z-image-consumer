@@ -128,7 +128,7 @@ On December 4, 2026, on the target laptop: RTX 3060 Laptop 6 GB, Windows 11, dri
 
 **What works.** The runtime runs on Windows without changes: reader with `FILE_FLAG_NO_BUFFERING`, registered pinned RAM, exact decode with mapped RAM. Mapped `cudaHostAlloc` holds up to 6 GiB, at about 0.2 s per GiB. The only error was in the tools: text reads without an explicit encoding, which on Windows use cp1252 and fail on the Chinese corpus. Now all text files are read and written in UTF-8.
 
-**The same images with and without cache.** On the laptop the PNGs with 6 GiB of cache are identical to those without cache: the cache does not change the bits here either. They differ from the PNGs of the VAST, as expected on a different GPU; equivalence with the original on the laptop will be settled by the local oracle.
+**The same images with and without cache.** On the laptop the PNGs with 6 GiB of cache are identical to those without cache: the cache does not change the bits here either. They differ from the PNGs of the VAST, as expected on a different GPU; on the laptop the images are identical to the original run on the same card ([references.md](references.md#the-original-on-the-laptop)).
 
 **What is different from the VAST.**
 - **Compute runs at the same speed**: 80 ms per block at 1024², as on the VAST.

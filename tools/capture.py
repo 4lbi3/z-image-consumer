@@ -9,6 +9,8 @@ transformer (12.3 GB) does not fit a 12 GB GPU:
 - ``sequential``: ``enable_sequential_cpu_offload`` (accelerate, leaf modules)
 - ``hybrid``: text encoder and VAE wholly on the GPU as in the original,
   transformer with block-level group offload
+- ``disk``: as ``group``, with the groups read from files on disk (``tools/oracle.py``):
+  the reference on a machine whose RAM cannot hold the weights
 - ``consumer``: the same pipeline with ``zimage_consumer.runtime`` streaming the
   weights from the checkpoint files under a VRAM budget
 
@@ -122,7 +124,11 @@ def load_consumer(snapshot, args):
                            text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling)
 
 
-def load_reference(snapshot, runtime):
+def load_reference(snapshot, runtime, offload_dir=None):
+    if runtime == "disk":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import oracle
+        return oracle.load(snapshot, offload_dir or Path(str(snapshot) + "-offload"), log=lambda m: print(m, flush=True))
     from diffusers import ZImagePipeline
     pipe = ZImagePipeline.from_pretrained(str(snapshot), torch_dtype=torch.bfloat16)
     cuda = torch.device("cuda")
@@ -318,7 +324,10 @@ def main():
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--runtime", choices=["group", "sequential", "hybrid", "consumer"], default="group")
+    parser.add_argument("--runtime", choices=["group", "sequential", "hybrid", "disk", "consumer"],
+                        default="group")
+    parser.add_argument("--offload-dir", type=Path,
+                        help="disk: the staged group files (default: SNAPSHOT-offload; staged on first use)")
     parser.add_argument("--vram-budget-gib", type=float, default=5.5, help="consumer: whole-device budget")
     parser.add_argument("--io", choices=["direct", "buffered"], default="direct", help="consumer: file reads")
     parser.add_argument("--ram-cache-gib", type=float, default=0.0, help="consumer: pinned cache of weights")
@@ -378,7 +387,7 @@ def main():
         runtime = load_consumer(args.snapshot, args)
         pipe = runtime.pipeline
     else:
-        pipe = load_reference(args.snapshot, args.runtime)
+        pipe = load_reference(args.snapshot, args.runtime, args.offload_dir)
     load_seconds = time.monotonic() - load_start
     env = environment(args)
     planner = None

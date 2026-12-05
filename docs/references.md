@@ -103,4 +103,61 @@ The measurements come from the `hanfu` 1024² image run as the first one in the 
 - **Laptop limits to emulate on the VAST.**
   - VRAM: a limit on the PyTorch allocator, plus the measured device peak.
   - RAM: a threshold on the RSS, like `--max-rss-gib` in trellis2-clean.
-- **Comparison with the laptop.** It must be redone, because the GPUs are different: 30 SMs vs 28. On the laptop a local reference is obtained with the `sequential` mode, which however requires about 21 GiB of RAM and so cannot run with about 11 GB free. For the cross-device comparison the recorded noise is injected.
+- **Comparison with the laptop.** It must be redone, because the GPUs are different: 30 SMs vs 28. None of the three modes above fits the laptop's free RAM; the original runs there with its weights offloaded to disk, as described next.
+
+## The original on the laptop
+
+On December 5, 2026 the original ran on the laptop itself (RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11), so that the consumer runtime could be compared with it on the same card. The runtime is `disk` in [`tools/capture.py`](../tools/capture.py), set up by [`tools/oracle.py`](../tools/oracle.py):
+
+- `ZImagePipeline` runs unmodified, as in `group`: block-level group offloading, one block per group, a transfer stream.
+- The groups are not kept in RAM. diffusers' `offload_to_disk_path` writes each one to a safetensors file, and reads it back when the forward pass reaches it.
+
+Three details concern only where the weights wait between two forward passes, not what is computed.
+
+1. **One directory per component.** `ZImagePipeline.enable_group_offload(offload_to_disk_path=...)` gives every component the same directory. The file names come from the block names alone, so the text encoder's `layers.0` and the transformer's `layers.0` map to the same file. diffusers writes a file only if it does not exist yet, so one component would silently read the other's weights. Each component gets its own directory.
+2. **Staging.** The first use loads each component with `from_pretrained` in bf16, as `ZImagePipeline.from_pretrained` does. diffusers then writes its groups, and the component is freed before the next one is loaded. This takes about a minute on the laptop and 20 GB of disk:
+
+   | Component | Groups | Size |
+   |---|---:|---:|
+   | text encoder | 37 | 7.49 GiB |
+   | transformer | 37 | 11.46 GiB |
+   | VAE | 10 | 0.16 GiB |
+
+   Later processes build the components on the meta device, with the dtype and shape each tensor had when staged. They check that every parameter and buffer belongs to a group file. `stage.json` records the library versions and the snapshot's files; a directory staged from something else is refused.
+3. **Placeholders that take no memory.** Between two forward passes diffusers leaves `torch.empty_like(tensor, device="cpu")` in each offloaded tensor. Nothing reads it, but on Windows an untouched allocation still counts against the commit limit. With every group offloaded that is 19 GiB, close to what the laptop has free. `tools/oracle.py` puts a one-element CPU tensor, expanded to the same shape, there instead. A meta tensor would not work: PyTorch refuses to swap its data for a CUDA tensor, which is how diffusers onloads.
+
+### Result
+
+Four corpus items, run first with the original and then with the consumer runtime in a new process, exact mode, 5.8 GiB of VRAM and 9 GiB of RAM, planned:
+
+| Item | Original: total | Consumer: total | Equal tensors | PNG |
+|---|---:|---:|---:|---|
+| `hanfu-1024-s42` | 213 s | 37 s | 109/109 | equal |
+| `cat-1024-s42` | 185 s | 32 s | 109/109 | equal |
+| `neon_sign-wide-s42` (1344×768) | 183 s | 32 s | 109/109 | equal |
+| `chinese_poster-512-s42` | 169 s | 23 s | 109/109 | equal |
+
+The 110th tensor of the original is the last hidden state of the text encoder. The pipeline does not use it, and the consumer runtime does not compute it.
+
+So on the laptop the consumer runtime gives the original's bits. The pixels of `hanfu-1024-s42`, `1f2f553fe7cf6912…`, are also those of every earlier exact laptop run of that item: 11 runs at budgets from 3.5 to 5.8 GiB of VRAM, plus the engine, the web UI and the command line ([ui.md](ui.md#checked-on-the-laptop)).
+
+**Cost of the original on the laptop:**
+
+| Measure | Value |
+|---|---|
+| Process peak RSS | 3.7 GiB |
+| Device peak | 4.8 GB, during the decode |
+| Transformer step | 19–22 s, against 3.1 s in the consumer runtime |
+
+The step is slow because diffusers reads each group with `safetensors.torch.load_file`, then copies it into pinned memory, then sends it to the GPU, one group at a time.
+
+**Scope.** The original's VAE decode holds the whole frame on the GPU. At 1024² the device already peaks at 4.8 GB of 6, and a 1536² image has 2.25 times the pixels, so only sizes up to about one megapixel were run. Larger decodes on the laptop were checked against the original's decode of the same latents ([decode.md](decode.md#on-the-laptop)).
+
+Evidence: [evidence/oracle](evidence/oracle/): the eight manifests, the comparisons and the run lines.
+
+```sh
+# Stage once (about 20 GB in models/Z-Image-Turbo-offload), then run the original
+uv run python tools/oracle.py models/Z-Image-Turbo models/Z-Image-Turbo-offload
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/oracle --runtime disk --items hanfu-1024-s42
+uv run python tools/compare.py runs/oracle/hanfu-1024-s42/manifest.json runs/mine/hanfu-1024-s42/manifest.json
+```

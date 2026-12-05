@@ -86,7 +86,7 @@ On the laptop the speed of the SSD will determine how much this limit matters.
 - **Prompt cache.** The embeddings can be reused when the prompt is identical.
 - **Other optimizations:** number of slots, order of the residents, CUDA graphs.
 - **Measurement campaign** with RSS as the threshold.
-- **Test on the laptop.** On the laptop the GPU has 30 SMs instead of 28, so equivalence must be checked again against a local reference.
+- **Test on the laptop.** On the laptop the GPU has 30 SMs instead of 28, so equivalence was checked again against the original run on the laptop itself: identical ([references.md](references.md#the-original-on-the-laptop)).
 
 ## Reproduce
 

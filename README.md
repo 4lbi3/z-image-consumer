@@ -31,8 +31,8 @@ Results on an RTX 3060 12 GB (Linux):
 
 On the target laptop (RTX 3060 Laptop 6 GB, Windows 11):
 
-- The decode is identical to the original's, from the same latents.
-- Whole images are identical to earlier laptop runs.
+- 4 of 4 images are identical to the original, run on the same laptop with diffusers' offload to disk (`tools/oracle.py`), in all 109 recorded tensors.
+- The decode is identical to the original's from the same latents, up to 2048².
 
 Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`.
 
@@ -101,7 +101,7 @@ uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/
 | Page | Topic |
 |---|---|
 | [docs/analysis.md](docs/analysis.md) | Memory analysis of the model and the plan |
-| [docs/references.md](docs/references.md) | Reference runs of the original pipeline |
+| [docs/references.md](docs/references.md) | Reference runs of the original pipeline, on the VAST and on the laptop |
 | [docs/runtime.md](docs/runtime.md) | The exact runtime with streamed weights |
 | [docs/tuning.md](docs/tuning.md) | RAM weight cache and prompt cache |
 | [docs/profiles.md](docs/profiles.md) | Optional non-exact profiles (FP8, high resolution) |
@@ -116,7 +116,7 @@ uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/
 1. Exact mode under every budget: **done**.
 2. VRAM/RAM budget planner with a time estimate: **done**.
 3. Performance mode: **done**.
-4. User interface: **done** (command line and local web UI). Next: a local reference oracle for the laptop, release.
+4. User interface: **done** (command line and local web UI). Local reference on the laptop: **done**. Next: release.
 
 ## License
 
