@@ -2,7 +2,7 @@
 
 Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
 
-> Status: research prototype, December 2026. The exact mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet. The documentation in `docs/` is in Italian and is being translated.
+> Status: research prototype, December 2026. The exact mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet.
 
 ## What it does
 
@@ -76,16 +76,14 @@ Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simple
 
 ## Documentation
 
-These pages are in Italian; English versions are coming.
-
 | Page | Topic |
 |---|---|
-| [docs/analisi.md](docs/analisi.md) | Memory analysis of the model and the plan |
-| [docs/riferimenti.md](docs/riferimenti.md) | Reference runs of the original pipeline |
+| [docs/analysis.md](docs/analysis.md) | Memory analysis of the model and the plan |
+| [docs/references.md](docs/references.md) | Reference runs of the original pipeline |
 | [docs/runtime.md](docs/runtime.md) | The exact runtime with streamed weights |
 | [docs/tuning.md](docs/tuning.md) | RAM weight cache and prompt cache |
-| [docs/profili.md](docs/profili.md) | Optional non-exact profiles (FP8, high resolution) |
-| [docs/esatto.md](docs/esatto.md) | Exact mode under every budget |
+| [docs/profiles.md](docs/profiles.md) | Optional non-exact profiles (FP8, high resolution) |
+| [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
 

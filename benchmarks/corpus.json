@@ -1,5 +1,5 @@
 {
- "description": "Fixed Z-Image-Turbo corpus: 12 prompts (photography, illustration, English and Chinese text rendering, short and long), three resolutions, seed 42, plus three extra seeds. 8 steps (the model card's 9 with diffusers 0.36; see docs/riferimenti.md), guidance 0.",
+ "description": "Fixed Z-Image-Turbo corpus: 12 prompts (photography, illustration, English and Chinese text rendering, short and long), three resolutions, seed 42, plus three extra seeds. 8 steps (the model card's 9 with diffusers 0.36; see docs/references.md), guidance 0.",
  "prompts": {
   "hanfu": "Young Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp (⚡️), bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda (西安大雁塔), blurred colorful distant lights.",
   "cat": "a cat",

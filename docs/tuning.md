@@ -1,150 +1,150 @@
-# Fase 3: cache e taratura
+# Phase 3: caches and tuning
 
-Il 4 dicembre 2026 il runtime della [Fase 2](runtime.md) è stato esteso con due cache esatte e misurato sulla VAST. I limiti del portatile erano emulati:
-- 5,5 GiB di VRAM per l'intero dispositivo;
-- letture dal disco senza la cache dei file del sistema operativo;
-- una soglia sull'RSS.
+On December 4, 2026 the runtime of [Phase 2](runtime.md) was extended with two exact caches and measured on the VAST. The limits of the laptop were emulated:
+- 5.5 GiB of VRAM for the whole device;
+- disk reads without the operating system's file cache;
+- a threshold on the RSS.
 
-Con la configurazione proposta (6 GiB di cache dei pesi in RAM più la cache dei prompt), le **40 immagini del corpus restano identiche bit per bit** al riferimento. Una 512² scende da 21,1 s a 7,5 s, più veloce dell'originale (9,4 s), con un RSS massimo di 8,5 GiB. Le prove sono in [evidence/phase3](evidence/phase3/).
+With the proposed configuration (6 GiB of weight cache in RAM plus the prompt cache), the **40 images of the corpus stay identical bit for bit** to the reference. A 512² drops from 21.1 s to 7.5 s, faster than the original (9.4 s), with a peak RSS of 8.5 GiB. The evidence is in [evidence/phase3](evidence/phase3/).
 
-## Il tetto: tutto in RAM
+## The ceiling: everything in RAM
 
-Prima di progettare la cache ho misurato il caso limite. Sulla VAST, con 62 GB di RAM, ho tenuto in RAM tutti i pesi (`--ram-cache-gib 22`). Si vede così cosa resta quando il disco sparisce, cioè calcolo più copie verso la GPU.
+Before designing the cache I measured the limit case. On the VAST, with 62 GB of RAM, I kept all the weights in RAM (`--ram-cache-gib 22`). This shows what remains when the disk disappears, that is computation plus copies to the GPU.
 
-| | Fase 2, tutto dal disco | Tutto in RAM |
+| | Phase 2, everything from disk | Everything in RAM |
 |---|---:|---:|
-| Totale 512² | 21,1 s | 6,7 s |
-| Passo DiT 512² | 2,17 s | 0,66 s |
-| Totale 1024² | 26,3 s | 23,8 s |
-| Passo DiT 1024² | 2,69 s | 2,67 s |
-| Text encoder | 2,05 s | 0,62 s |
+| Total 512² | 21.1 s | 6.7 s |
+| DiT step 512² | 2.17 s | 0.66 s |
+| Total 1024² | 26.3 s | 23.8 s |
+| DiT step 1024² | 2.69 s | 2.67 s |
+| Text encoder | 2.05 s | 0.62 s |
 
-Le conclusioni:
-- **A 512².** Il disco pesa più di due terzi del tempo.
-- **A 1024².** Il passo è già limitato dal calcolo anche leggendo tutto dal disco. Lì la cache serve solo al text encoder.
+The conclusions:
+- **At 512².** The disk accounts for more than two thirds of the time.
+- **At 1024².** The step is already limited by computation even when reading everything from disk. There the cache only helps the text encoder.
 
-## Memoria pinned della dimensione giusta
+## Pinned memory of the right size
 
-Per le copie asincrone verso la GPU la RAM deve essere "pinned", cioè bloccata in memoria fisica. Il primo tentativo usava `torch.empty(..., pin_memory=True)`. L'allocatore pinned di PyTorch però arrotonda ogni richiesta alla potenza di due successiva: un blocco da 362 MiB occupava 513 MiB di RSS, e la cache da 18 GiB del tetto portava l'RSS a 28,7 GiB.
+For asynchronous copies to the GPU the RAM must be "pinned", that is locked in physical memory. The first attempt used `torch.empty(..., pin_memory=True)`. The PyTorch pinned allocator, however, rounds every request up to the next power of two: a 362 MiB block took 513 MiB of RSS, and the 18 GiB cache of the ceiling brought the RSS to 28.7 GiB.
 
-Ora la memoria si alloca diversamente ([`streaming.py`](../zimage_consumer/streaming.py), `PinnedBuffer`):
-- una mappatura anonima della dimensione esatta (`mmap`), allineata alla pagina come richiedono le letture senza buffer;
-- registrata con `cudaHostRegister`.
+Now the memory is allocated differently ([`streaming.py`](../zimage_consumer/streaming.py), `PinnedBuffer`):
+- an anonymous mapping of the exact size (`mmap`), page-aligned as unbuffered reads require;
+- registered with `cudaHostRegister`.
 
-PyTorch la riconosce come pinned (`is_pinned()`) e la copia va a 13,1 GB/s, come prima. Lo stesso vale per i due buffer di transito, quindi anche senza cache l'RSS scende da 2,9 a 2,45 GiB.
+PyTorch recognizes it as pinned (`is_pinned()`) and the copy runs at 13.1 GB/s, as before. The same holds for the two staging buffers, so even without cache the RSS drops from 2.9 to 2.45 GiB.
 
-Registrare costa circa 0,8 s per GiB. Le pagine grandi del kernel (transparent huge pages) non cambiano nulla: il costo è nel driver. Lo si paga una volta per processo, la prima volta che ogni blocco viene letto. Per questo la prima immagine di un processo con 6 GiB di cache impiega circa 31 s invece di 26.
+Registering costs about 0.8 s per GiB. The kernel's large pages (transparent huge pages) change nothing: the cost is in the driver. It is paid once per process, the first time each block is read. This is why the first image of a process with 6 GiB of cache takes about 31 s instead of 26.
 
-## Cache dei pesi in RAM, con un pianificatore adattivo
+## Weight cache in RAM, with an adaptive planner
 
-La cache tiene in RAM pinned i byte esatti di alcune unità: blocchi del DiT, strati del text encoder, refiner, decoder del VAE. Ogni unità scelta viene letta dal disco direttamente nel suo buffer la prima volta che serve; dopo, la copia verso la GPU parte dalla RAM. I byte sono gli stessi del file, quindi la cache non tocca l'equivalenza.
+The cache keeps in pinned RAM the exact bytes of some units: DiT blocks, text encoder layers, refiners, VAE decoder. Each chosen unit is read from disk directly into its buffer the first time it is needed; after that, the copy to the GPU starts from RAM. The bytes are the same as in the file, so the cache does not affect the equivalence.
 
-Quali unità tenere dipende dalla risoluzione:
-- un blocco del DiT in cache evita 8 letture per immagine, ma fa guadagnare tempo solo se il passo è limitato dal disco, cioè a 512² e non a 1024²;
-- uno strato del text encoder evita una lettura per ogni prompt nuovo, e il text encoder è sempre limitato dal disco.
+Which units to keep depends on the resolution:
+- a cached DiT block avoids 8 reads per image, but saves time only if the step is limited by the disk, that is at 512² and not at 1024²;
+- a text encoder layer avoids one read for every new prompt, and the text encoder is always limited by the disk.
 
-Il pianificatore ([`runtime.py`](../zimage_consumer/runtime.py), `_plan_cache`) funziona così.
-1. **Misure.** Al passo 1 di ogni immagine cronometra un blocco residente in VRAM con eventi CUDA: è calcolo puro, senza trasferimenti. Misura anche la banda reale del disco.
-2. **Blocchi del DiT necessari.** Da queste misure calcola quanti blocchi servono in RAM perché la lettura degli altri stia sotto il calcolo di un passo:
-   - circa 17 blocchi (6 GiB) a 512²;
-   - 1 blocco a 1024².
+The planner ([`runtime.py`](../zimage_consumer/runtime.py), `_plan_cache`) works like this.
+1. **Measurements.** At step 1 of each image it times a block resident in VRAM with CUDA events: this is pure computation, without transfers. It also measures the real disk bandwidth.
+2. **DiT blocks needed.** From these measurements it computes how many blocks are needed in RAM so that reading the others stays below the computation of one step:
+   - about 17 blocks (6 GiB) at 512²;
+   - 1 block at 1024².
 
-   Il numero non scende mai durante il processo, così la cache non oscilla tra risoluzioni.
-3. **Riempimento.** Prima i blocchi necessari, poi le unità lette una volta per immagine, poi gli strati del text encoder, infine gli altri blocchi del DiT.
-4. **Quali blocchi.** I blocchi residenti in VRAM e quelli in cache seguono un ordine fisso a "inversione di bit". I residenti sono i primi dell'ordine, quelli in cache gli ultimi, e i pochi letti dal disco restano distribuiti lungo la rete: le loro letture si sovrappongono al calcolo degli altri.
+   The number never goes down during the process, so the cache does not oscillate between resolutions.
+3. **Filling.** First the needed blocks, then the units read once per image, then the text encoder layers, finally the other DiT blocks.
+4. **Which blocks.** The blocks resident in VRAM and the cached ones follow a fixed "bit-reversal" order. The resident ones are the first in the order, the cached ones the last, and the few read from disk stay spread across the network: their reads overlap with the computation of the others.
 
-La politica fissa "prima il DiT" resta disponibile come `--cache-policy dit-first`.
+The fixed "DiT first" policy remains available as `--cache-policy dit-first`.
 
-## Cache dei prompt
+## Prompt cache
 
-Il text encoder dipende solo dai token del prompt. Il runtime conserva quindi l'uscita dello strato 34 per ogni coppia (id dei token, maschera): sono 2,6 MB per prompt. La conserva in memoria e, se si vuole, su disco in formato safetensors (`prompt_cache_dir`). La chiave è uno SHA-256 dei token e dell'identità dei pesi del text encoder.
+The text encoder depends only on the prompt tokens. The runtime therefore keeps the output of layer 34 for each pair (token ids, mask): 2.6 MB per prompt. It keeps it in memory and, if desired, on disk in safetensors format (`prompt_cache_dir`). The key is a SHA-256 of the tokens and of the identity of the text encoder weights.
 
-Un prompt già visto, con un altro seed o un'altra risoluzione, salta il text encoder: 0,002 s invece di 2 s. Il tensore restituito è quello calcolato, byte per byte. In questo caso il runtime restituisce solo lo stato che la pipeline usa, quindi il confronto ammette l'assenza degli altri stati nascosti (`--allow-missing 'text.hidden_states.*'`).
+A prompt already seen, with another seed or another resolution, skips the text encoder: 0.002 s instead of 2 s. The returned tensor is the computed one, byte for byte. In this case the runtime returns only the state that the pipeline uses, so the comparison allows the other hidden states to be missing (`--allow-missing 'text.hidden_states.*'`).
 
-## Cosa non è stato fatto, e perché
+## What was not done, and why
 
-- **CUDA graphs.** Con tutti i pesi in RAM e una sincronizzazione dopo ogni blocco ([`tools/profile_steps.py`](../tools/profile_steps.py)), un blocco a 1024² impiega 82 ms. In Fase 0 il calcolo puro era 83 ms. Non c'è overhead di Python da togliere, quindi i CUDA graphs non darebbero nulla.
-- **Passo 0 più lento.** Il primo passo di ogni immagine dura circa 0,8 s in più (3,5 s contro 2,68 s a 1024²). Succede anche nell'originale: 3,57 s contro 2,81 s su un'immagine successiva alla prima nel processo. Con una sincronizzazione per blocco il passo 0 è uguale agli altri. Non è un costo del runtime: è con ogni probabilità la GPU che riprende le frequenze dopo la pausa tra le fasi.
-- **`empty_cache` tra le fasi.** Senza (`--keep-gpu-memory`), i tempi sono gli stessi entro l'1%. Resta attivo perché tiene più basso il picco di VRAM tra le fasi.
-- **Sovrapporre il caricamento dei residenti al text encoder.** Le due fasi leggono dallo stesso disco, quindi sovrapporle non accorcia il totale.
+- **CUDA graphs.** With all the weights in RAM and a synchronization after each block ([`tools/profile_steps.py`](../tools/profile_steps.py)), a block at 1024² takes 82 ms. In Phase 0 the pure computation was 83 ms. There is no Python overhead to remove, so CUDA graphs would give nothing.
+- **Slower step 0.** The first step of each image takes about 0.8 s longer (3.5 s vs 2.68 s at 1024²). This also happens in the original: 3.57 s vs 2.81 s on an image after the first in the process. With one synchronization per block step 0 is the same as the others. It is not a cost of the runtime: it is most likely the GPU ramping its clocks back up after the pause between phases.
+- **`empty_cache` between phases.** Without it (`--keep-gpu-memory`), the times are the same within 1%. It stays on because it keeps the VRAM peak between phases lower.
+- **Overlapping the loading of the resident blocks with the text encoder.** The two phases read from the same disk, so overlapping them does not shorten the total.
 
-## Campagna
+## Campaign
 
-Tutte le esecuzioni usano il budget VRAM di 5,5 GiB e letture `O_DIRECT`. Ogni configurazione gira in un processo nuovo.
+All runs use the VRAM budget of 5.5 GiB and `O_DIRECT` reads. Each configuration runs in a new process.
 
-### Corpus completo con il profilo proposto
+### Full corpus with the proposed profile
 
-Configurazione: cache dei pesi 6 GiB (adattiva), cache dei prompt da 16 voci, soglia RSS di 9 GiB.
+Configuration: 6 GiB weight cache (adaptive), prompt cache with 16 entries, RSS threshold of 9 GiB.
 
-**40/40 immagini identiche al riferimento.**
+**40/40 images identical to the reference.**
 
-| Risoluzione | Originale `group` | Fase 2 | **Fase 3** | Passo a regime (Fase 3) |
+| Resolution | Original `group` | Phase 2 | **Phase 3** | Steady-state step (Phase 3) |
 |---|---:|---:|---:|---:|
-| 1024² (16) | 25,1 s | 26,3 s | **25,9 s** | 2,68 s |
-| 1344×768 (12) | 24,6 s | 25,8 s | **23,4 s** | 2,62 s |
-| 512² (12) | 9,4 s | 21,1 s | **7,5 s** | 0,72 s |
-| RSS massimo | 37,7 GiB | 2,9 GiB | **8,5 GiB** | |
-| Picco VRAM del dispositivo | 4463 MiB | 5269 MiB | **5307 MiB** | |
+| 1024² (16) | 25.1 s | 26.3 s | **25.9 s** | 2.68 s |
+| 1344×768 (12) | 24.6 s | 25.8 s | **23.4 s** | 2.62 s |
+| 512² (12) | 9.4 s | 21.1 s | **7.5 s** | 0.72 s |
+| Peak RSS | 37.7 GiB | 2.9 GiB | **8.5 GiB** | |
+| Device VRAM peak | 4463 MiB | 5269 MiB | **5307 MiB** | |
 
-**Attenzione:** nel corpus ogni prompt compare a più risoluzioni e con più seed, quindi la cache dei prompt colpisce spesso. Le mediane di 1344×768 e 512² comprendono il text encoder saltato. Lo sweep qui sotto usa invece solo prompt diversi.
+**Caution:** in the corpus each prompt appears at several resolutions and with several seeds, so the prompt cache hits often. The medians of 1344×768 and 512² include the skipped text encoder. The sweep below instead uses only different prompts.
 
-### Sweep della cache dei pesi: 8 prompt tutti diversi
+### Weight cache sweep: 8 prompts, all different
 
-Il carico misto è composto da 4 immagini a 1024² seguite da 4 a 512². Le mediane escludono la prima immagine del processo.
+The mixed load consists of 4 images at 1024² followed by 4 at 512². The medians exclude the first image of the process.
 
-| Cache | RSS massimo | Totale 8 immagini | 1024²: totale (text encoder) | 512²: totale (passo) |
+| Cache | Peak RSS | Total 8 images | 1024²: total (text encoder) | 512²: total (step) |
 |---|---:|---:|---:|---:|
-| 0 | 2,45 GiB | 189,0 s | 26,1 s (2,05 s) | 21,0 s (2,17 s) |
-| 3 GiB | 5,6 GiB | 167,5 s | 25,7 s (1,50 s) | 14,8 s (1,39 s) |
-| 6 GiB adattiva | 8,5 GiB | 149,8 s | 25,2 s (0,71 s) | 9,6 s (0,72 s) |
-| 6 GiB "prima il DiT" | 8,4 GiB | 146,5 s | 25,9 s (2,05 s) | 9,6 s (0,72 s) |
+| 0 | 2.45 GiB | 189.0 s | 26.1 s (2.05 s) | 21.0 s (2.17 s) |
+| 3 GiB | 5.6 GiB | 167.5 s | 25.7 s (1.50 s) | 14.8 s (1.39 s) |
+| 6 GiB adaptive | 8.5 GiB | 149.8 s | 25.2 s (0.71 s) | 9.6 s (0.72 s) |
+| 6 GiB "DiT first" | 8.4 GiB | 146.5 s | 25.9 s (2.05 s) | 9.6 s (0.72 s) |
 
-Tutte le configurazioni danno 8/8 immagini identiche al riferimento.
+All configurations give 8/8 images identical to the reference.
 
-**Come leggere lo sweep:**
-- **Il valore della cache dipende dalla risoluzione.** A 512² 6 GiB di cache valgono 11 s per immagine. A 1024² valgono 1,3 s, cioè il text encoder.
-- **Adattiva contro "prima il DiT".**
-  - Su un carico solo a 1024² l'adattiva fa risparmiare 1,3 s per prompt nuovo.
-  - Al primo passaggio a 512² paga una volta circa 5 s, perché ricarica e registra i blocchi del DiT al posto degli strati del text encoder.
-  - Da lì in poi le due politiche coincidono.
-  - In questo carico misto "prima il DiT" finisce 3 s prima.
-- **La scelta.** Resta l'adattiva come predefinita, perché 1024² è la risoluzione nativa del modello.
+**How to read the sweep:**
+- **The value of the cache depends on the resolution.** At 512² 6 GiB of cache are worth 11 s per image. At 1024² they are worth 1.3 s, that is the text encoder.
+- **Adaptive vs "DiT first".**
+  - On a 1024²-only load the adaptive one saves 1.3 s per new prompt.
+  - At the first switch to 512² it pays about 5 s once, because it reloads and registers the DiT blocks in place of the text encoder layers.
+  - From then on the two policies coincide.
+  - In this mixed load "DiT first" finishes 3 s earlier.
+- **The choice.** The adaptive one stays the default, because 1024² is the native resolution of the model.
 
-### Lettore portabile
+### Portable reader
 
-La lettura dei file è stata spostata in [`fileio.py`](../zimage_consumer/fileio.py), con due implementazioni:
-- Linux: `pread` con `O_DIRECT`;
-- Windows: `ReadFile` con `FILE_FLAG_NO_BUFFERING`.
+File reading was moved to [`fileio.py`](../zimage_consumer/fileio.py), with two implementations:
+- Linux: `pread` with `O_DIRECT`;
+- Windows: `ReadFile` with `FILE_FLAG_NO_BUFFERING`.
 
-Entrambe sono provate su un file di prova, sia sulla VAST sia sul portatile. Sulla VAST il runtime con il nuovo lettore dà gli stessi bit e gli stessi tempi su tre immagini.
+Both are tested on a test file, both on the VAST and on the laptop. On the VAST the runtime with the new reader gives the same bits and the same times on three images.
 
-L'harness di misura registra ora il picco del working set su Windows.
+The measurement harness now records the peak working set on Windows.
 
-## Cosa significa per il portatile
+## What it means for the laptop
 
-| Risorsa | Portatile | Profilo proposto |
+| Resource | Laptop | Proposed profile |
 |---|---|---|
-| VRAM | 6 GB | picco 5,3 GB (budget 5,5 GiB) |
-| RAM | circa 10,7 GiB liberi | RSS 8,5 GiB con 6 GiB di cache; 5,6 GiB con 3 GiB; 2,45 GiB senza cache |
+| VRAM | 6 GB | peak 5.3 GB (budget 5.5 GiB) |
+| RAM | about 10.7 GiB free | RSS 8.5 GiB with 6 GiB of cache; 5.6 GiB with 3 GiB; 2.45 GiB without cache |
 
-Se la RAM libera è meno di circa 10,5 GiB, conviene una cache più piccola.
+If the free RAM is less than about 10.5 GiB, a smaller cache is better.
 
-Sul portatile i rapporti cambiano, secondo le stime della Fase 0:
-- il calcolo è circa la metà;
-- il PCIe è Gen4 x4, circa 6,5 GB/s.
+On the laptop the ratios change, according to the estimates of Phase 0:
+- the computation is about half;
+- the PCIe is Gen4 x4, about 6.5 GB/s.
 
-A 1024² il passo sarà ancora più limitato dal calcolo. A 512² la cache sposta il limite dal disco al PCIe. Il pianificatore misura calcolo e disco sul posto, quindi si adatta da solo.
+At 1024² the step will be even more limited by computation. At 512² the cache moves the limit from the disk to the PCIe. The planner measures computation and disk on the spot, so it adapts by itself.
 
-## Riprodurre
+## Reproduce
 
 ```bash
-tools/phase3_campaign.sh   # corpus completo + sweep, circa 35 minuti sulla VAST
+tools/phase3_campaign.sh   # full corpus + sweep, about 35 minutes on the VAST
 ```
 
-Le nuove opzioni di `tools/capture.py` per il runtime consumer:
+The new options of `tools/capture.py` for the consumer runtime:
 - `--ram-cache-gib`;
 - `--cache-policy adaptive|dit-first`;
 - `--prompt-cache-entries`;
 - `--prompt-cache-dir`;
 - `--keep-gpu-memory`;
-- `--max-rss-gib`, che fa fallire l'esecuzione se l'RSS supera la soglia.
+- `--max-rss-gib`, which makes the run fail if the RSS exceeds the threshold.

@@ -1,94 +1,94 @@
-# Fase 2: runtime esatto con pesi in streaming
+# Phase 2: exact runtime with streamed weights
 
-Il 4 dicembre 2026, sulla VAST (RTX 3060 da 12 GB), il runtime consumer ha riprodotto bit per bit tutte le 40 immagini del corpus di riferimento della [Fase 1](riferimenti.md). Il limite di VRAM era quello del portatile: 5,5 GiB per l'intero dispositivo. Manifest, riepilogo e confronto sono in [evidence/phase2](evidence/phase2/).
+On December 4, 2026, on the VAST (RTX 3060 with 12 GB), the consumer runtime reproduced bit for bit all 40 images of the reference corpus of [Phase 1](references.md). The VRAM limit was the laptop's: 5.5 GiB for the whole device. Manifests, summary and comparison are in [evidence/phase2](evidence/phase2/).
 
-## Come funziona
+## How it works
 
-Il codice di calcolo è quello di diffusers e transformers, senza modifiche: `ZImagePipeline`, `ZImageTransformer2DModel`, `Qwen3Model`, `AutoencoderKL`. Cambia solo **dove stanno i pesi**. Il runtime è in [`zimage_consumer/`](../zimage_consumer/).
+The compute code is that of diffusers and transformers, unmodified: `ZImagePipeline`, `ZImageTransformer2DModel`, `Qwen3Model`, `AutoencoderKL`. Only **where the weights live** changes. The runtime is in [`zimage_consumer/`](../zimage_consumer/).
 
-- **Moduli vuoti.** I modelli vengono costruiti con i parametri su `meta`, quindi senza occupare RAM. I pesi non vengono mai caricati interi.
-- **Unità.** Un'unità è un blocco del DiT, uno strato di Qwen3 o il decoder del VAE. Per ogni unità il runtime conosce la posizione dei suoi byte nei file safetensors ([`weights.py`](../zimage_consumer/weights.py)).
-- **Percorso dei byte** ([`streaming.py`](../zimage_consumer/streaming.py)): file → lettura `O_DIRECT` in un buffer pinned → copia su uno stream CUDA dedicato → slot in VRAM.
-  - I byte del checkpoint sono copiati tali e quali, senza conversioni.
-  - Un thread legge le unità nell'ordine in cui verranno eseguite. Gli eventi CUDA impediscono di sovrascrivere uno slot ancora in uso o un buffer pinned non ancora copiato.
-  - Ogni tensore parte da un indirizzo allineato a 256 byte. Così le euristiche di cuBLAS vedono lo stesso allineamento dell'originale.
-- **Hook.** Un pre-hook lega i parametri del modulo come viste sullo slot; il post-hook li slega e restituisce lo slot.
-- **Fasi sequenziali.** In VRAM c'è una fase alla volta: text encoder, poi DiT, poi decoder VAE. Alla fine di ogni fase la memoria viene restituita.
+- **Empty modules.** The models are built with their parameters on `meta`, so without taking up RAM. The weights are never loaded whole.
+- **Units.** A unit is a DiT block, a Qwen3 layer or the VAE decoder. For each unit the runtime knows where its bytes are in the safetensors files ([`weights.py`](../zimage_consumer/weights.py)).
+- **Path of the bytes** ([`streaming.py`](../zimage_consumer/streaming.py)): file → `O_DIRECT` read into a pinned buffer → copy on a dedicated CUDA stream → slot in VRAM.
+  - The checkpoint bytes are copied as they are, without conversions.
+  - A thread reads the units in the order in which they will run. CUDA events prevent overwriting a slot still in use or a pinned buffer not yet copied.
+  - Every tensor starts at a 256-byte aligned address. This way the cuBLAS heuristics see the same alignment as in the original.
+- **Hooks.** A pre-hook binds the module's parameters as views on the slot; the post-hook unbinds them and returns the slot.
+- **Sequential phases.** There is one phase at a time in VRAM: text encoder, then DiT, then VAE decoder. At the end of each phase the memory is released.
 - **DiT.**
-  - In VRAM restano sempre i pesi non a blocchi (embedder, adaLN, strato finale; circa 0,1 GB).
-  - Restano residenti tanti blocchi quanti ne entrano nel budget, cioè 9 a 1024² e 10 a 512². Il budget tiene conto di 3 slot di streaming e di una riserva per le attivazioni proporzionale ai token.
-  - I blocchi residenti sono distribuiti lungo la rete, così le letture degli altri si sovrappongono al loro calcolo.
-  - Gli altri blocchi passano negli slot a ogni passo.
+  - The non-block weights always stay in VRAM (embedder, adaLN, final layer; about 0.1 GB).
+  - As many blocks stay resident as fit in the budget, that is 9 at 1024² and 10 at 512². The budget accounts for 3 streaming slots and a reserve for the activations proportional to the tokens.
+  - The resident blocks are spread along the network, so the reads of the others overlap with their compute.
+  - The other blocks pass through the slots at every step.
 
-### Risparmi esatti
+### Exact savings
 
-Queste ottimizzazioni non cambiano nessun bit dell'uscita:
+These optimizations do not change any bit of the output:
 
-| Ottimizzazione | Perché è esatta |
+| Optimization | Why it is exact |
 |---|---|
-| Lo strato 35 di Qwen3 e la norma finale non vengono calcolati | La pipeline usa `hidden_states[-2]`, cioè l'uscita dello strato 34. Il runtime restituisce gli stessi stati, con l'ultimo assente. |
-| L'embedding dei token (778 MB) non viene caricato | Si leggono dal file solo le righe dei token del prompt. |
-| Il context refiner gira solo al primo passo | La sua uscita dipende solo dalla caption. Dal secondo passo viene riutilizzata, ma solo se gli ingressi sono uguali bit per bit a quelli salvati (14 riutilizzi per immagine). |
-| L'encoder del VAE non viene caricato | La generazione da testo usa solo il decoder. |
+| Qwen3 layer 35 and the final norm are not computed | The pipeline uses `hidden_states[-2]`, that is, the output of layer 34. The runtime returns the same states, with the last one missing. |
+| The token embedding (778 MB) is not loaded | Only the rows of the prompt's tokens are read from the file. |
+| The context refiner runs only at the first step | Its output depends only on the caption. From the second step on it is reused, but only if the inputs are bitwise equal to the saved ones (14 reuses per image). |
+| The VAE encoder is not loaded | Text-to-image generation uses only the decoder. |
 
-## Equivalenza
+## Equivalence
 
-[`tools/compare_runs.py`](../tools/compare_runs.py) confronta ogni immagine con il riferimento: 110 tensori, SHA-256 e PNG.
+[`tools/compare_runs.py`](../tools/compare_runs.py) compares every image with the reference: 110 tensors, SHA-256 and PNG.
 
-**Risultato: 40/40 immagini identiche.** Per ogni immagine sono uguali 109 tensori su 109, e il PNG è identico. Le immagini coprono tutto il corpus:
-- 12 prompt;
-- 3 risoluzioni (1024², 1344×768, 512²);
-- 4 seed aggiuntivi.
+**Result: 40/40 identical images.** For each image 109 tensors out of 109 are equal, and the PNG is identical. The images cover the whole corpus:
+- 12 prompts;
+- 3 resolutions (1024², 1344×768, 512²);
+- 4 additional seeds.
 
-L'unico tensore assente è `text.hidden_states.36`, cioè lo strato che non viene calcolato. Le 40 immagini sono state generate in un solo processo, quindi l'equivalenza vale anche per le immagini successive alla prima.
+The only missing tensor is `text.hidden_states.36`, that is, the layer that is not computed. The 40 images were generated in a single process, so the equivalence also holds for the images after the first.
 
-## Consumi, a confronto con l'originale
+## Resource use, compared with the original
 
-Le misure sono prese sulla VAST, con un budget VRAM di 5,5 GiB e letture `O_DIRECT`, quindi senza la cache dei file del sistema operativo. Si riportano le mediane del corpus e, per la memoria, il massimo.
+The measurements are taken on the VAST, with a VRAM budget of 5.5 GiB and `O_DIRECT` reads, so without the operating system's file cache. The table reports the corpus medians and, for memory, the maximum.
 
-| | Originale `group` | Originale `sequential` | **Consumer** |
+| | Original `group` | Original `sequential` | **Consumer** |
 |---|---:|---:|---:|
-| RSS di picco del processo | 37,7 GiB | 20,8 GiB | **2,9 GiB** |
-| Picco di VRAM del dispositivo (nvidia-smi) | 4463 MiB | 1953 MiB | **5269 MiB** |
-| Picco di VRAM, fase text encoder | 1385 MiB | 893 MiB | 965 MiB |
-| VRAM riservata da PyTorch | 4,14 GiB | 2,51 GiB | 4,98 GiB |
-| Totale a 1024² | 25,1 s | 43,4 s | **26,3 s** |
-| Passo DiT a regime, 1024² | 2,80 s | – | **2,69 s** |
-| Totale a 1344×768 | 24,6 s | – | 25,8 s |
-| Totale a 512² | 9,4 s | – | 21,1 s |
-| Text encoder | 1,28 s | – | 2,05 s |
-| Decode VAE, 1024² | 0,64 s | – | 0,85 s |
+| Peak RSS of the process | 37.7 GiB | 20.8 GiB | **2.9 GiB** |
+| Peak VRAM of the device (nvidia-smi) | 4463 MiB | 1953 MiB | **5269 MiB** |
+| Peak VRAM, text encoder phase | 1385 MiB | 893 MiB | 965 MiB |
+| VRAM reserved by PyTorch | 4.14 GiB | 2.51 GiB | 4.98 GiB |
+| Total at 1024² | 25.1 s | 43.4 s | **26.3 s** |
+| Steady-state DiT step, 1024² | 2.80 s | – | **2.69 s** |
+| Total at 1344×768 | 24.6 s | – | 25.8 s |
+| Total at 512² | 9.4 s | – | 21.1 s |
+| Text encoder | 1.28 s | – | 2.05 s |
+| VAE decode, 1024² | 0.64 s | – | 0.85 s |
 
-Per `group` e `sequential` i valori di memoria e il totale di `sequential` vengono dall'immagine `hanfu`; i tempi di `group` sono le mediane del corpus di riferimento.
+For `group` and `sequential` the memory values and the `sequential` total come from the `hanfu` image; the `group` times are the medians of the reference corpus.
 
-**Limiti del portatile.**
-- **VRAM:** il picco di 5269 MiB sta sotto i 6 GB. L'allocatore di PyTorch è limitato a 5135 MiB e il contesto CUDA occupa 112 MiB.
-- **RAM:** 2,9 GiB contro circa 11 GB liberi. Restano quindi 8 GB per una cache dei pesi in RAM.
+**Limits of the laptop.**
+- **VRAM:** the 5269 MiB peak is below the 6 GB. The PyTorch allocator is limited to 5135 MiB and the CUDA context takes 112 MiB.
+- **RAM:** 2.9 GiB against about 11 GB free. This leaves 8 GB for a weight cache in RAM.
 
-## Dove va il tempo
+## Where the time goes
 
-Per ogni immagine il runtime legge dal disco circa 78 GB:
-- i 23 blocchi non residenti del DiT, per 8 passi;
-- il text encoder;
-- il decoder del VAE.
+For each image the runtime reads about 78 GB from disk:
+- the 23 non-resident DiT blocks, for 8 steps;
+- the text encoder;
+- the VAE decoder.
 
-Alla velocità misurata in Fase 0 (3,47 GB/s), il calcolo aspetta i pesi per circa 15,5 s dei 22,5 s di denoise.
+At the speed measured in Phase 0 (3.47 GB/s), the compute waits for the weights for about 15.5 s of the 22.5 s of denoise.
 
-- **A 1024².** Leggere un passo richiede circa 2,4 s, poco meno del calcolo (2,66 s). Lo streaming quasi non costa nulla: il passo è più veloce dell'originale con offload.
-- **A 512².** Il calcolo è 4 volte più breve (0,66 s), quindi il passo è limitato dal disco: 2,17 s contro 0,98 s dell'originale. L'originale teneva tutti i pesi in RAM, con 37,7 GiB di RSS.
-- **Text encoder.** Vale lo stesso: 7 GB letti a ogni prompt.
+- **At 1024².** Reading one step takes about 2.4 s, a little less than the compute (2.66 s). Streaming costs almost nothing: the step is faster than the original with offload.
+- **At 512².** The compute is 4 times shorter (0.66 s), so the step is limited by the disk: 2.17 s against 0.98 s for the original. The original kept all the weights in RAM, with 37.7 GiB of RSS.
+- **Text encoder.** The same holds: 7 GB read for every prompt.
 
-Sul portatile la velocità dell'SSD determinerà quanto conta questo limite.
+On the laptop the speed of the SSD will determine how much this limit matters.
 
-## Cosa resta per la Fase 3
+## What is left for Phase 3
 
-- **Cache dei pesi in RAM.** L'opzione `--ram-cache-gib` esiste già, ma non è ancora misurata. Una cache di circa 6–8 GB toglierebbe dal disco gran parte dei blocchi a ogni passo, a costo zero sull'equivalenza.
-- **Cache dei prompt.** Gli embedding si possono riusare quando il prompt è identico.
-- **Altre ottimizzazioni:** numero di slot, ordine dei residenti, CUDA graphs.
-- **Campagna di misure** con l'RSS come soglia.
-- **Prova sul portatile.** Sul portatile la GPU ha 30 SM invece di 28, quindi l'equivalenza va ricontrollata contro un riferimento locale.
+- **Weight cache in RAM.** The `--ram-cache-gib` option already exists, but it is not measured yet. A cache of about 6–8 GB would take most of the blocks off the disk at every step, at zero cost to equivalence.
+- **Prompt cache.** The embeddings can be reused when the prompt is identical.
+- **Other optimizations:** number of slots, order of the residents, CUDA graphs.
+- **Measurement campaign** with RSS as the threshold.
+- **Test on the laptop.** On the laptop the GPU has 30 SMs instead of 28, so equivalence must be checked again against a local reference.
 
-## Riprodurre
+## Reproduce
 
 ```bash
 .venv/bin/python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/consumer-corpus --runtime consumer
@@ -96,8 +96,8 @@ Sul portatile la velocità dell'SSD determinerà quanto conta questo limite.
 .venv/bin/python tools/summarize.py runs/consumer-corpus
 ```
 
-Le opzioni del runtime sono:
-- `--vram-budget-gib` (predefinito 5,5);
+The runtime options are:
+- `--vram-budget-gib` (default 5.5);
 - `--io direct|buffered`;
 - `--ram-cache-gib`;
 - `--slots`;
