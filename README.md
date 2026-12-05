@@ -1,0 +1,103 @@
+# z-image-consumer
+
+Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
+
+> Status: research prototype, December 2026. The exact mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet. The documentation in `docs/` is in Italian and is being translated.
+
+## What it does
+
+The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf16, 8 steps, guidance 0). Its bf16 transformer alone is 12.3 GB, so it does not fit a 6 GB card, or even a 12 GB one. z-image-consumer runs the same pipeline with its own runtime underneath:
+
+- **Weights streamed from the checkpoint files.** A loader thread reads each transformer block from disk into pinned RAM, then copies it to the GPU on a separate CUDA stream while the previous block computes.
+- **Exact caches.** An optional pinned RAM cache keeps chosen blocks to skip the disk. A prompt cache keeps text encoder outputs.
+- **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors so that cuDNN's workspace always stays in VRAM. This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
+- **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
+
+Two modes are planned:
+
+- **Exact** (done): bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
+- **Performance** (next): every optimization that reduces memory and time, without bit-identity (FP8 weights, tiled VAE, and so on).
+
+## How "exact" is verified
+
+Every intermediate tensor of a run is recorded with its shape, dtype and SHA-256 (`tools/capture.py`). It is compared with a reference run of the original pipeline on the same GPU (`tools/compare_runs.py`).
+
+Results on an RTX 3060 12 GB (Linux):
+
+- 40 of 40 reference images are identical under a 5.5 GiB VRAM budget.
+- 97 of 97 planned VAE decodes are identical, from 512² to 2048², with 0.3–6 GiB of VRAM for the decode.
+- 27 of 27 images are identical with the planner in charge, across six VRAM/RAM budgets.
+
+On the target laptop (RTX 3060 Laptop 6 GB, Windows 11):
+
+- The decode is identical to the original's, from the same latents.
+- Whole images are identical to earlier laptop runs.
+
+Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`.
+
+## Measured times
+
+RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe at about 2 GB/s, exact mode, one image per process:
+
+| Image | VRAM / RAM budget | Total | Process RAM |
+|---|---|---:|---:|
+| 1024² | 5.8 / 9 GiB | 32–36 s | 8.6 GiB |
+| 1536² | 5.8 / 9 GiB | 75 s | 8.7 GiB |
+| 2048² | 5.8 / 9 GiB | 149 s | 8.7 GiB |
+
+The laptop mostly waits for the disk: each step reads the transformer weights that are not in the RAM cache. More RAM for the cache, or a faster SSD, is what makes it faster.
+
+## Requirements
+
+- An NVIDIA GPU with at least 6 GB of VRAM. Tested on an RTX 3060 12 GB (Linux) and an RTX 3060 Laptop 6 GB (Windows 11).
+- Python 3.12 and [uv](https://docs.astral.sh/uv/). The environment is pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
+- About 20 GB of disk for the weights, on an SSD.
+- 8–12 GB of free RAM, depending on resolution and budget.
+
+## Quick start
+
+```sh
+uv sync
+# Download Z-Image-Turbo at a pinned revision, check the Hub's SHA-256 of every
+# file and store the transformer in bf16 (the same cast the pipeline does on load)
+uv run python tools/fetch_weights.py models/Z-Image-Turbo
+# Measure this machine: disk, PCIe, compute, decode transfers (a few minutes)
+uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
+# What a budget gives, before running anything
+uv run python -m zimage_consumer.budget --machine profile.json --size 1024x1024 --vram 5.5 --ram 9
+uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 --table
+# Generate corpus items under that budget, recording every tensor's SHA-256
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo \
+    --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json \
+    --vae-tiling exact --items hanfu-1024-s42
+```
+
+Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simpler command-line and a UI are planned.
+
+## Documentation
+
+These pages are in Italian; English versions are coming.
+
+| Page | Topic |
+|---|---|
+| [docs/analisi.md](docs/analisi.md) | Memory analysis of the model and the plan |
+| [docs/riferimenti.md](docs/riferimenti.md) | Reference runs of the original pipeline |
+| [docs/runtime.md](docs/runtime.md) | The exact runtime with streamed weights |
+| [docs/tuning.md](docs/tuning.md) | RAM weight cache and prompt cache |
+| [docs/profili.md](docs/profili.md) | Optional non-exact profiles (FP8, high resolution) |
+| [docs/esatto.md](docs/esatto.md) | Exact mode under every budget |
+| [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
+| [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
+
+## Roadmap
+
+1. Exact mode under every budget: **done**.
+2. VRAM/RAM budget planner with a time estimate: **done**.
+3. Performance mode.
+4. User interface, a local reference oracle for the laptop, release.
+
+## License
+
+The code in this repository is released under the [MIT License](LICENSE).
+
+The model weights are not included. Z-Image-Turbo by Tongyi-MAI is released under the Apache License 2.0, and [diffusers](https://github.com/huggingface/diffusers), which this project runs on, is also Apache-2.0. Their licenses apply to them. The planned decode (`zimage_consumer/decode.py`) reruns the operations of diffusers' `Decoder.forward` in the same order.
