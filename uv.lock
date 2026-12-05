@@ -1015,7 +1015,7 @@ wheels = [
 
 [[package]]
 name = "z-image-consumer"
-version = "0.0.1"
+version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "accelerate" },

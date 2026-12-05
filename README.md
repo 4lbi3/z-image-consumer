@@ -2,7 +2,7 @@
 
 Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
 
-> Status: research prototype, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified. A command line and a local web UI drive them.
+> Version 0.1.0, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified, on the target laptop against the original run on the same card. A command line and a local web UI drive them.
 
 ## What it does
 
@@ -18,6 +18,98 @@ Two modes:
 
 - **Exact**: bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
 - **Performance**: before each image the planner may choose FP8 weights for the transformer and the text encoder, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact.
+
+## Requirements
+
+- **GPU:** an NVIDIA card with at least 6 GB of VRAM. Tested on an RTX 3060 Laptop 6 GB (Windows 11) and an RTX 3060 12 GB (Linux).
+- **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
+- **RAM:** 8–12 GB free, depending on the size and the budget.
+- **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). The download needs about 10 GB more for a while. The optional FP8 weights take 10 GB more.
+- **Software:** [git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
+
+## Installation
+
+The commands are the same on Windows (PowerShell) and Linux. Run them in a terminal.
+
+**1. Install uv**, if you do not have it, then open a new terminal:
+
+```powershell
+# Windows
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+```sh
+# Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+**2. Get the code and its environment.** `uv sync` installs about 5.5 GB of packages, most of them PyTorch and its CUDA libraries.
+
+```sh
+git clone https://github.com/4lbi3/z-image-consumer.git
+cd z-image-consumer
+uv sync
+```
+
+**3. Download the weights** into `models/Z-Image-Turbo`. This is about 32.5 GB from Hugging Face. The tool:
+- pins the model at a fixed revision and checks every file against the SHA-256 published by the Hub;
+- converts the transformer from float32 to bf16, with the same cast the pipeline does when it loads.
+
+If it stops, run it again: files already done are skipped.
+
+```sh
+uv run python tools/fetch_weights.py models/Z-Image-Turbo
+```
+
+**4. Measure this computer.** This writes `profile.json` and takes about two minutes. The planner uses it to know your disk, PCIe and GPU speeds. Run it again if the hardware changes.
+
+```sh
+uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
+```
+
+**5. Optional: FP8 weights for the performance mode.** These take 10 GB more. Without them the performance mode can only choose the tiled decode.
+
+```sh
+uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
+uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
+```
+
+## Starting
+
+Run these from the `z-image-consumer` folder.
+
+### Web UI
+
+```sh
+uv run python -m zimage_consumer serve --open
+```
+
+The page opens at http://127.0.0.1:7860, and only this computer can reach it. In the page:
+- write a prompt and choose the size;
+- set the VRAM and RAM budgets: the time estimate follows the sliders;
+- press **Generate**.
+
+The first image also loads the runtime, so it takes a few seconds more. Stop the server with Ctrl+C in the terminal.
+
+### Command line
+
+```sh
+uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn"
+uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 1344x768 --seed 1 2 3 --vram 4 --ram 8
+uv run python -m zimage_consumer generate --prompt-file prompt.txt --mode performance
+uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 2048x2048 --plan-only
+```
+
+| Option | Meaning |
+|---|---|
+| `--size WxH` | Multiples of 16, from 256 to 2048 (default 1024x1024) |
+| `--seed N ...` | One image per seed (default 42) |
+| `--vram`, `--ram` | Budgets in GiB for the whole process. Without them: what is free now, less a margin |
+| `--mode` | `exact` (default) or `performance` |
+| `--plan-only` | Print the plan (configuration, memory, time) and stop |
+| `--prompt-file` | Read the prompt from a UTF-8 file. Use it for prompts in non-Latin scripts on Windows |
+
+The PNGs go to `outputs/`. Each PNG records its request, the profile that ran and the SHA-256 of its pixels. If a request does not fit the budgets, the program says what it needs. More in [docs/ui.md](docs/ui.md).
 
 ## How "exact" is verified
 
@@ -59,33 +151,7 @@ Performance mode on the same laptop, against exact mode with the same budget:
 
 The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
 
-## Requirements
-
-- An NVIDIA GPU with at least 6 GB of VRAM. Tested on an RTX 3060 12 GB (Linux) and an RTX 3060 Laptop 6 GB (Windows 11).
-- Python 3.12 and [uv](https://docs.astral.sh/uv/). The environment is pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
-- About 20 GB of disk for the weights, on an SSD.
-- 8–12 GB of free RAM, depending on resolution and budget.
-
-## Quick start
-
-```sh
-uv sync
-# Download Z-Image-Turbo at a pinned revision, check the Hub's SHA-256 of every
-# file and store the transformer in bf16 (the same cast the pipeline does on load)
-uv run python tools/fetch_weights.py models/Z-Image-Turbo
-# Measure this machine: disk, PCIe, compute, decode transfers (a few minutes)
-uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
-# The web UI, at http://127.0.0.1:7860
-uv run python -m zimage_consumer serve --open
-# Or the command line; the PNGs go to outputs/
-uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 1024x1024 --vram 5.5 --ram 9
-# Optional, for the performance mode: FP8 weights (about 10 GB more on disk)
-uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
-uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
-uv run python -m zimage_consumer generate "..." --mode performance --vram 5.5 --ram 4
-```
-
-Without `--vram` and `--ram` the budgets are what is free now, less a margin. Each PNG records its request, the profile that ran and the SHA-256 of its pixels. Details in [docs/ui.md](docs/ui.md).
+## Research tools
 
 The research tools work on corpus files of prompts, sizes and seeds (`benchmarks/*.json`):
 
@@ -93,7 +159,11 @@ The research tools work on corpus files of prompts, sizes and seeds (`benchmarks
 # What a budget gives, before running anything
 uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 --table
 # Run corpus items under a budget, recording every tensor's SHA-256
-uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo     --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json     --vae-tiling exact --items hanfu-1024-s42
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json --vae-tiling exact --items hanfu-1024-s42
+# The original pipeline on a small machine, its weights offloaded to disk (stages 20 GB on first use)
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/oracle --runtime disk --items hanfu-1024-s42
+# Compare two runs tensor by tensor
+uv run python tools/compare.py runs/oracle/hanfu-1024-s42/manifest.json runs/demo/hanfu-1024-s42/manifest.json
 ```
 
 ## Documentation
@@ -116,7 +186,7 @@ uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/
 1. Exact mode under every budget: **done**.
 2. VRAM/RAM budget planner with a time estimate: **done**.
 3. Performance mode: **done**.
-4. User interface: **done** (command line and local web UI). Local reference on the laptop: **done**. Next: release.
+4. User interface, local reference on the laptop, release 0.1.0: **done**.
 
 ## License
 

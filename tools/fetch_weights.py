@@ -67,7 +67,7 @@ def main():
     }
 
     def save_manifest():
-        manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8", newline="\n")
 
     # Transformer first: its float32 shards are the largest transient files.
     order = sorted(siblings, key=lambda name: (not name.startswith(TRANSFORMER_PREFIX), name))
@@ -125,7 +125,8 @@ def main():
     index = json.loads(index_path.read_text(encoding="utf-8"))
     index.setdefault("metadata", {})["total_size"] = sum(
         2 * torch.Size(t["shape"]).numel() for t in manifest["transformer_tensors"].values())
-    index_path.write_text(json.dumps(index, indent=2), encoding="utf-8")
+    # LF on every system, so that the converted snapshot is the same bytes everywhere
+    index_path.write_text(json.dumps(index, indent=2), encoding="utf-8", newline="\n")
     manifest["converted_index_sha256"] = file_sha256(index_path)
     save_manifest()
     shutil.rmtree(staging, ignore_errors=True)

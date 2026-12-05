@@ -279,6 +279,7 @@ def fit_with_constant(points):
 
 def run_image(snapshot, workdir, vram_gib):
     """One 512x512 image through tools/capture.py, no caches: overheads and RAM."""
+    workdir.mkdir(parents=True, exist_ok=True)  # runs/ is not in a fresh clone
     corpus = workdir / "calibration-corpus.json"
     corpus.write_text(json.dumps({"prompts": {"calibration": "a red bicycle leaning on a white wall"},
                                   "resolutions": {"512": [512, 512]}, "seeds": [1]}), encoding="utf-8")
