@@ -21,7 +21,12 @@ Two modes:
 
 ## Requirements
 
-- **GPU:** an NVIDIA card with at least 6 GB of VRAM. Tested on an RTX 3060 Laptop 6 GB (Windows 11) and an RTX 3060 12 GB (Linux).
+- **GPU:** an NVIDIA card with at least 6 GB of VRAM, Turing (RTX 20) or newer. The pinned PyTorch is built for CUDA 13.2, which dropped Maxwell, Pascal and Volta (GTX 900, GTX 10, Titan V): those cards cannot run it. The model computes in bf16, native from Ampere (RTX 30) on; on Turing it is emulated, slower and untested.
+- **Validated on two GPUs**, both RTX 3060 (Ampere, sm_86):
+  - an RTX 3060 Laptop 6 GB on Windows 11, the target: the exact checks against the original run on the same laptop, and every time below;
+  - an RTX 3060 12 GB desktop card on Linux (a rented VAST machine): the large exact corpus, the budget matrices and the decoder matrix.
+
+  Bits match the original only on the same GPU model (see [How "exact" is verified](#how-exact-is-verified)); other GPUs should work, but nobody has checked them. `python -m zimage_consumer check` (installation step 3) tells before the download.
 - **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
 - **RAM:** 8–12 GB free, depending on the size and the budget.
 - **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). The download needs about 10 GB more for a while. The optional FP8 weights take 10 GB more.
@@ -51,23 +56,30 @@ cd z-image-consumer
 uv sync
 ```
 
-**3. Download the weights** into `models/Z-Image-Turbo`. This is about 32.5 GB from Hugging Face. The tool:
-- pins the model at a fixed revision and checks every file against the SHA-256 published by the Hub;
+**3. Check this computer** before downloading 32.5 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room. Exit status 1 when it cannot run.
+
+```sh
+uv run python -m zimage_consumer check
+```
+
+**4. Download the weights** into `models/Z-Image-Turbo`. This is about 32.5 GB from Hugging Face. The tool:
+- runs the check above first, and stops if this computer cannot run the model;
+- pins the model at a fixed revision and checks every file against the Hub: the SHA-256 for the files stored in Git LFS (the weights), the git blob id for the ordinary files (configs, tokenizer);
 - converts the transformer from float32 to bf16, with the same cast the pipeline does when it loads.
 
-If it stops, run it again: files already done are skipped.
+If it stops, run it again: a file is skipped only if it is there with the recorded size and SHA-256; anything else is fetched again.
 
 ```sh
 uv run python tools/fetch_weights.py models/Z-Image-Turbo
 ```
 
-**4. Measure this computer.** This writes `profile.json` and takes about two minutes. The planner uses it to know your disk, PCIe and GPU speeds. Run it again if the hardware changes.
+**5. Measure this computer.** This writes `profile.json` and takes about two minutes. The planner uses it to know your disk, PCIe and GPU speeds. Run it again if the hardware changes.
 
 ```sh
 uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
 ```
 
-**5. Optional: FP8 weights for the performance mode.** These take 10 GB more. Without them the performance mode can only choose the tiled decode.
+**6. Optional: FP8 weights for the performance mode.** These take 10 GB more. Without them the performance mode can only choose the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
 
 ```sh
 uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
@@ -113,34 +125,45 @@ The PNGs go to `outputs/`. Each PNG records its request, the profile that ran an
 
 ## How "exact" is verified
 
-Every intermediate tensor of a run is recorded with its shape, dtype and SHA-256 (`tools/capture.py`). It is compared with a reference run of the original pipeline on the same GPU (`tools/compare_runs.py`).
+`tools/capture.py` records, with shape, dtype and SHA-256, 109 tensors at fixed points of each run, for a 1024² image:
 
-Results on an RTX 3060 12 GB (Linux):
+- the prompt tokens and the 36 hidden states of the text encoder, and the prompt embeddings;
+- the initial latents;
+- at every one of the 8 steps: the timestep, the transformer's input and output, and the latents after the scheduler;
+- at the first step, the output of every transformer block (2 noise refiners, 2 context refiners, 30 layers);
+- the VAE decode's input and output, and the 8-bit RGB image.
+
+Tensors inside a block, and the blocks of steps 2 to 8, are not recorded: a difference there shows up in the step's output. `tools/compare_runs.py` compares a run with a reference run of the original pipeline on the same GPU. It passes only if every expected image is there with every recorded tensor equal (the last text encoder state, which the pipeline does not use, is the one the consumer runtime does not compute), the same RGB pixels and the same PNG file, every expected refusal is a refusal, and nothing else is in the run.
+
+Results on the RTX 3060 12 GB (Linux):
 
 - 40 of 40 reference images are identical under a 5.5 GiB VRAM budget.
-- 97 of 97 planned VAE decodes are identical, from 512² to 2048², with 0.3–6 GiB of VRAM for the decode.
 - 27 of 27 images are identical with the planner in charge, across six VRAM/RAM budgets.
+- The decoder alone, from latents saved from the original: 84 of 84 planned decodes are identical, from 512² to 2048² with 0.3–6 GiB of VRAM for the decode, and so are the 13 control decodes, the original's decoder run on the same latents. When a cuDNN workspace does not fit the budget, the planned decode puts it in mapped host RAM (`cudaHostAlloc`): still exact, slower ([docs/decode.md](docs/decode.md)).
 
 On the target laptop (RTX 3060 Laptop 6 GB, Windows 11):
 
-- 4 of 4 images are identical to the original, run on the same laptop with diffusers' offload to disk (`tools/oracle.py`), in all 109 recorded tensors.
-- The decode is identical to the original's from the same latents, up to 2048².
+- 4 of 4 images are identical to the original, run on the same laptop with diffusers' offload to disk (`tools/oracle.py`), in all 109 recorded tensors, the pixels and the PNG.
+- At 2048², a decoder check: from fixed latents, the planned decode gives the original decoder's output bit for bit. The whole 2048² pipeline was not compared with the original on the laptop.
 
 Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`.
 
 ## Measured times
 
-RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe at about 2 GB/s, exact mode, one image per process:
+RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe at about 2 GB/s, exact mode, VRAM / RAM budget 5.8 / 9 GiB. *Load* is building the runtime (weights indexed, buffers pinned, CUDA ready), once per process. *Generation* is one image from its prompt to its pixels, the load excluded; it depends on the image's position in the process, because the RAM cache fills during the first image:
 
-| Image | VRAM / RAM budget | Total | Process RAM |
-|---|---|---:|---:|
-| 1024² | 5.8 / 9 GiB | 32–36 s | 8.6 GiB |
-| 1536² | 5.8 / 9 GiB | 75 s | 8.7 GiB |
-| 2048² | 5.8 / 9 GiB | 149 s | 8.7 GiB |
+| Image | Position in the process | Load | Generation | Process RAM |
+|---|---|---:|---:|---:|
+| 1024² (hanfu) | first | 12.8 s | 36.1 s | 8.6 GiB |
+| 1024² (cat) | second | — | 32.2 s | 8.6 GiB |
+| 1536² | first | 13.8 s | 74.8 s | 8.7 GiB |
+| 2048² | first | 13.5 s | 148.9 s | 8.7 GiB |
+
+The time from the command to the first PNG also includes starting Python and importing PyTorch.
 
 The laptop mostly waits for the disk: each step reads the transformer weights that are not in the RAM cache. More RAM for the cache, or a faster SSD, is what makes it faster.
 
-Performance mode on the same laptop, against exact mode with the same budget:
+Performance mode on the same laptop, against exact mode with the same budget (generation times, the load excluded):
 
 | Image | VRAM / RAM budget | Exact | Performance | Chosen | Quality vs exact |
 |---|---|---:|---:|---|---|
@@ -162,8 +185,13 @@ uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 
 uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json --vae-tiling exact --items hanfu-1024-s42
 # The original pipeline on a small machine, its weights offloaded to disk (stages 20 GB on first use)
 uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/oracle --runtime disk --items hanfu-1024-s42
-# Compare two runs tensor by tensor
+# Compare two runs tensor by tensor: exit status 0 only if bitwise equal
 uv run python tools/compare.py runs/oracle/hanfu-1024-s42/manifest.json runs/demo/hanfu-1024-s42/manifest.json
+# Gate a whole run: every expected item there and equal, nothing else
+uv run python tools/compare_runs.py runs/oracle runs/demo --expect hanfu-1024-s42
+# The CPU tests, and the check that each fails when the regression it guards comes back
+uv run python -m unittest discover -s tests
+uv run python tools/negative_controls.py
 ```
 
 ## Documentation

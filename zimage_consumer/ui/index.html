@@ -178,7 +178,7 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
     <div class="section">
       <div class="label">Seed</div>
       <div class="row">
-        <input type="number" id="seed" class="wide" min="0" step="1" aria-label="Seed">
+        <input type="text" id="seed" class="wide" inputmode="numeric" pattern="[0-9]{1,19}" spellcheck="false" aria-label="Seed">
         <button class="icon-btn" id="dice" title="Random seed">🎲</button>
       </div>
       <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
@@ -254,8 +254,17 @@ const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encod
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
 let selected = null, history = [], minimum = {};
-const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: 42, newSeed: false, mode: "exact", vram: null, ram: null },
+const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact", vram: null, ram: null },
                                JSON.parse(localStorage.getItem("zic.settings") || "{}"));
+// The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
+// pipeline takes up to 2^63 - 1.
+const SEED_MAX = 2n ** 63n - 1n;
+function seedText(value) {
+  const text = String(value ?? "").trim();
+  if (!/^[0-9]{1,19}$/.test(text) || BigInt(text) > SEED_MAX) return null;
+  return BigInt(text).toString();
+}
+settings.seed = seedText(settings.seed) ?? "42";
 
 function save() { localStorage.setItem("zic.settings", JSON.stringify(settings)); }
 function toast(text) {
@@ -437,7 +446,7 @@ async function generate() {
   if (settings.newSeed) change({ seed: randomSeed() }, false);
 }
 
-function randomSeed() { return Math.floor(Math.random() * 2 ** 32); }
+function randomSeed() { return String(Math.floor(Math.random() * 2 ** 32)); }
 
 let progressTimer = null;
 function onState(state) {
@@ -514,17 +523,27 @@ function showImage(file) {
   const m = item.metadata;
   $("info").hidden = false;
   $("infoPrompt").textContent = m ? m.request.prompt : file;
-  const meta = $("infoMeta"); meta.innerHTML = "";
+  const meta = $("infoMeta"); meta.replaceChildren();
   if (!m) return;
   const r = m.request;
-  const add = (html) => { const s = document.createElement("span"); s.innerHTML = html; meta.append(s); return s; };
-  const badge = add(m.exact ? `<span class="badge exact">Bit-exact</span>` : `<span class="badge approx">Approximate</span>`);
-  add(`<b class="num">${r.width}×${r.height}</b>`);
-  add(`seed <b class="num">${r.seed}</b>`);
-  add(`${r.mode}` + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
-  add(`<b class="num">${fmt(m.seconds.total)} s</b> <span class="num">(planned ${Math.round(m.predicted_seconds)} s)</span>`);
+  // Every value comes from a PNG's text chunk (checked by the server's schema): text
+  // nodes only, never markup.
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const add = (...children) => { const s = el("span"); s.append(...children); meta.append(s); return s; };
+  add(m.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
+  add(el("b", "num", `${r.width}×${r.height}`));
+  add("seed ", el("b", "num", r.seed));
+  add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
+  add(el("b", "num", `${fmt(m.seconds.total)} s`), " ", el("span", "num", `(planned ${Math.round(m.predicted_seconds)} s)`));
   add(`VRAM ${fmt(r.vram_gib)} · RAM ${fmt(r.ram_gib)} GiB`);
-  const sha = add(`<span class="sha" title="SHA-256 of the RGB pixels: compare it with a run of the original. Click to copy.">pixels ${m.pixels_sha256.slice(0, 16)}</span>`);
+  const shaText = el("span", "sha", `pixels ${m.pixels_sha256.slice(0, 16)}`);
+  shaText.title = "SHA-256 of the RGB pixels: compare it with a run of the original. Click to copy.";
+  const sha = add(shaText);
   sha.onclick = () => navigator.clipboard && navigator.clipboard.writeText(m.pixels_sha256).then(() => toast("Pixel SHA-256 copied."));
   const actions = document.createElement("span"); actions.className = "actions";
   const reuse = document.createElement("button"); reuse.className = "small-btn"; reuse.textContent = "Use these settings";
@@ -542,7 +561,7 @@ async function start() {
   $("device").style.whiteSpace = "pre-line";
   const vram = $("vram"), ram = $("ram");
   vram.min = 2.5; vram.max = d.device_total_gib.toFixed(1);
-  ram.min = 3; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
+  ram.min = 0.5; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
   if (settings.vram === null || settings.vram > +vram.max) settings.vram = d.vram_gib;
   if (settings.ram === null || settings.ram > +ram.max) settings.ram = d.ram_gib;
   for (const size of info.sizes) {
@@ -562,13 +581,20 @@ for (const id of ["width", "height"]) $(id).addEventListener("change", (e) => {
   const v = Math.max(256, Math.min(2048, Math.round(+e.target.value / 16) * 16 || 1024));
   change({ [id]: v });
 });
-$("seed").addEventListener("change", (e) => change({ seed: Math.max(0, Math.floor(+e.target.value || 0)) }, false));
+$("seed").addEventListener("change", (e) => {
+  const seed = seedText(e.target.value);
+  if (seed === null) { toast("The seed is a whole number from 0 to 9223372036854775807."); e.target.value = settings.seed; return; }
+  change({ seed }, false);
+});
 $("dice").onclick = () => change({ seed: randomSeed() }, false);
 $("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
 $("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1) }));
 $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));
-$("presetFree").onclick = () => change({ vram: info.defaults.vram_gib, ram: info.defaults.ram_gib });
+$("presetFree").onclick = async () => {
+  try { info.defaults = await api("/api/defaults"); } catch (error) { toast(`Cannot read the free memory: ${error.message}`); return; }
+  change({ vram: info.defaults.vram_gib, ram: info.defaults.ram_gib });
+};
 $("presetLight").onclick = () => change({ vram: Math.min(4.0, info.defaults.vram_gib), ram: Math.min(6.0, info.defaults.ram_gib) });
 $("presetLeast").onclick = async () => {
   if (minimum.vram) change({ vram: Math.ceil(minimum.vram * 10) / 10 }, false);

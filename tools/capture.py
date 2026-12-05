@@ -72,12 +72,16 @@ class Recorder:
 
 
 class DeviceSampler:
-    """Whole-device memory from nvidia-smi, sampled every 100 ms."""
+    """Whole-device memory of the GPU CUDA runs on, from nvidia-smi, sampled every 100 ms.
 
-    def __init__(self):
+    The GPU is named by its UUID: with several GPUs, another card's memory must not count,
+    and CUDA_VISIBLE_DEVICES numbers the devices differently from nvidia-smi."""
+
+    def __init__(self, uuid=None):
         self.samples = []
+        select = ["--id", uuid] if uuid else []
         self.process = subprocess.Popen(
-            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-lms", "100"],
+            ["nvidia-smi", *select, "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-lms", "100"],
             stdout=subprocess.PIPE, text=True)
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
@@ -110,6 +114,14 @@ def peak_rss_gib():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
 
 
+def machine_context(args):
+    """The calibrated CUDA context of the machine profile, which the planner uses too; None without one."""
+    if args.machine is None:
+        return None
+    from zimage_consumer import budget
+    return budget.Machine.load(args.machine).context_bytes
+
+
 def load_consumer(snapshot, args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from zimage_consumer.runtime import ConsumerRuntime
@@ -121,7 +133,8 @@ def load_consumer(snapshot, args):
                            release_memory=not args.keep_gpu_memory,
                            prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
                            cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
-                           text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling)
+                           text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling,
+                           context_bytes=machine_context(args))
 
 
 def load_reference(snapshot, runtime, offload_dir=None):
@@ -278,14 +291,18 @@ def run_item(pipe, item, out, args, sampler):
 def environment(args):
     import diffusers
     import transformers
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from zimage_consumer import provenance
     properties = torch.cuda.get_device_properties(0)
     conversion = args.snapshot / "CONVERSION.json"
     return {
         "runtime": args.runtime,
         "device": properties.name, "sm_count": properties.multi_processor_count,
-        "device_memory_MiB": properties.total_memory >> 20,
-        "driver": subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+        "device_memory_MiB": properties.total_memory >> 20, "gpu_uuid": provenance.gpu_uuid(),
+        "driver": subprocess.run(["nvidia-smi", "--id", provenance.gpu_uuid() or "0",
+                                  "--query-gpu=driver_version", "--format=csv,noheader"],
                                  capture_output=True, text=True).stdout.strip(),
+        "code": provenance.code(), "model": provenance.snapshot(args.snapshot),
         "platform": platform.platform(), "python": sys.version.split()[0],
         "torch": torch.__version__, "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version(),
         "diffusers": diffusers.__version__, "transformers": transformers.__version__,
@@ -380,7 +397,9 @@ def main():
             parser.error(f"unknown items: {missing}")
         corpus = [by_id[name] for name in args.items]  # in the order given
     args.output.mkdir(parents=True, exist_ok=True)
-    sampler = DeviceSampler()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from zimage_consumer.provenance import gpu_uuid
+    sampler = DeviceSampler(gpu_uuid())
     load_start = time.monotonic()
     runtime = None
     if args.runtime == "consumer":
@@ -409,9 +428,15 @@ def main():
                 try:
                     plan = budget.plan(*planner, item["width"], item["height"], args.vram_budget_gib, args.ram_gib,
                                        caption_tokens=caption, cached_now=runtime.cached_units(), mode=args.mode,
-                                       fp8=fp8, loaded=loaded)
+                                       fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries)
                 except budget.Infeasible as error:
-                    print(f"{item['id']}: skipped, does not fit: {error.reason}", flush=True)
+                    # Recorded, so that a gate can tell an expected refusal from a missing run.
+                    out.mkdir(parents=True, exist_ok=False)
+                    (out / "refused.json").write_text(json.dumps(
+                        {"item": item, "reason": error.reason, "needs": error.needs,
+                         "vram_gib": args.vram_budget_gib, "ram_gib": args.ram_gib, "mode": args.mode}, indent=1),
+                        encoding="utf-8")
+                    print(f"{item['id']}: refused, does not fit: {error.reason}", flush=True)
                     continue
                 if args.mode == "performance":
                     profile = plan["profile"]

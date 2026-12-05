@@ -31,12 +31,18 @@ computed:
 
 ``stage.json`` records the library versions, the snapshot files and the group files. A
 directory staged by another snapshot or other versions is refused: stage it again.
+
+The directory is this tool's own. Staging refuses a directory that overlaps the snapshot,
+or that holds anything but a previous stage. It writes into ``DIRECTORY.staging`` and
+replaces the previous stage only once the new one has been checked, so an interrupted run
+leaves the previous stage and everything else as they were.
 """
 
 import argparse
 import gc
 import importlib
 import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -45,6 +51,7 @@ import torch
 
 COMPONENTS = ("text_encoder", "transformer", "vae")
 STAGE_FILE = "stage.json"
+MARKER = ".z-image-consumer-oracle"
 CUDA = torch.device("cuda")
 CPU = torch.device("cpu")
 META = torch.device("meta")
@@ -113,25 +120,76 @@ def tensor_layout(model):
     return layout
 
 
+def inside(path, directory):
+    return path == directory or directory in path.parents
+
+
+def foreign_entries(directory):
+    """What, in a directory, a stage of this tool would not hold."""
+    allowed = {MARKER, STAGE_FILE, *COMPONENTS}
+    foreign = [entry.name for entry in directory.iterdir() if entry.name not in allowed]
+    for name in COMPONENTS:
+        component = directory / name
+        if component.is_file():
+            foreign.append(name)
+        elif component.is_dir():
+            foreign += [f"{name}/{entry.name}" for entry in component.iterdir()
+                        if not (entry.is_file() and entry.name.startswith("group_") and entry.suffix == ".safetensors")]
+    return foreign
+
+
+def check_target(snapshot, directory):
+    """Refuse, before anything is written or deleted, a directory that is not ours to replace."""
+    snapshot, directory = snapshot.resolve(), directory.resolve()
+    if inside(directory, snapshot) or inside(snapshot, directory):
+        raise SystemExit(f"{directory} overlaps the snapshot {snapshot}: choose another directory")
+    if not directory.exists():
+        return
+    if not directory.is_dir():
+        raise SystemExit(f"{directory} is a file")
+    if not any(directory.iterdir()):
+        return
+    owned = (directory / MARKER).exists() or (directory / STAGE_FILE).exists()
+    foreign = foreign_entries(directory)
+    if not owned or foreign:
+        raise SystemExit(f"{directory} holds files that are not a stage of this tool "
+                         f"({(foreign or ['no stage record'])[:5]}): choose another directory")
+
+
 def stage(snapshot, directory, log=print):
     """Write every component's groups to disk with diffusers' own offloading, one component at a time."""
-    if directory.exists():
-        shutil.rmtree(directory)
-    directory.mkdir(parents=True)
+    check_target(snapshot, directory)
+    work = directory.with_name(directory.name + ".staging")
+    old = directory.with_name(directory.name + ".old")
+    for path in (work, old):  # leftovers of an interrupted run, ours by the same checks
+        check_target(snapshot, path)
+        if path.exists():
+            shutil.rmtree(path)
+    work.mkdir(parents=True)
+    (work / MARKER).touch()
     record = {"snapshot": str(snapshot.resolve()), "versions": versions(), "components": {}}
     for name in COMPONENTS:
         start = time.monotonic()
         model = component_class(snapshot, name).from_pretrained(snapshot / name, torch_dtype=torch.bfloat16)
         loaded = time.monotonic() - start
         layout = tensor_layout(model)
-        offload(model, directory / name)  # writes the group files
+        offload(model, work / name)  # writes the group files
         del model
         gc.collect()
-        groups = {path.name: path.stat().st_size for path in sorted((directory / name).glob("*.safetensors"))}
+        groups = {path.name: path.stat().st_size for path in sorted((work / name).glob("*.safetensors"))}
         record["components"][name] = {"files": snapshot_files(snapshot, name), "tensors": layout, "groups": groups}
         log(f"staged {name}: {len(groups)} groups, {sum(groups.values()) / 2**30:.2f} GiB "
             f"(load {loaded:.1f} s, total {time.monotonic() - start:.1f} s)")
-    (directory / STAGE_FILE).write_text(json.dumps(record, indent=1), encoding="utf-8")
+    (work / STAGE_FILE).write_text(json.dumps(record, indent=1), encoding="utf-8")
+    checked, reason = check_stage(snapshot, work)
+    if checked is None:
+        raise RuntimeError(f"the new stage in {work} does not check: {reason}")
+    if directory.exists():
+        os.replace(directory, old)
+        os.replace(work, directory)
+        shutil.rmtree(old)
+    else:
+        os.replace(work, directory)
     return record
 
 
@@ -208,6 +266,7 @@ def load(snapshot, directory, log=print):
     from diffusers import ZImagePipeline
     record, reason = check_stage(snapshot, directory)
     if record is None:
+        check_target(snapshot, directory)
         log(f"staging {directory} ({reason})")
         record = stage(snapshot, directory, log)
     components = {}

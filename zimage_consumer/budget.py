@@ -54,7 +54,9 @@ SLOTS = 3
 STAGING = 2
 STEPS = 8
 CAPTION_TOKENS = 128  # when the prompt is not known: a typical prompt, padded to 32
-PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output)
+PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output, 512 tokens at most)
+PROMPT_CACHE_ENTRIES = 16  # the runtime's default; every entry is counted in the RAM peak
+SEQ_MULTI_OF = 32  # diffusers pads the image and the caption tokens to a multiple of this
 RAM_MARGIN = 256 * MiB  # transient host memory: image post-processing, PNG, Python
 # Performance mode: how much each deviation from the original changes the image
 # (docs/performance.md). The tiled decode changes only the borders between tiles
@@ -77,6 +79,24 @@ def _round_up(value, multiple):
 def activation_reserve(tokens, per_token_mib=RESERVE_MIB_PER_TOKEN, base_mib=RESERVE_BASE_MIB):
     """Device bytes kept free for the transformer's activations."""
     return int((per_token_mib * tokens + base_mib) * MiB)
+
+
+TEXT_RESERVE = 192 * MiB  # text encoder activations and its 36 kept hidden states, prompts up to 512 tokens
+
+
+def allocator_cap(vram_gib, context_bytes):
+    """What PyTorch's allocator may hold under a whole-process VRAM budget.
+
+    The planner and ``ConsumerRuntime`` both use this, with the same ``context_bytes``: the
+    process's own CUDA context as calibrated (``Machine.context_bytes``). VRAM that other
+    programs use is not part of this process's budget; whether the budget is free at all
+    is checked separately (``Engine.plan``)."""
+    return int(vram_gib * GiB) - context_bytes - OVERHEAD_MARGIN_MIB * MiB
+
+
+def text_slots(cap, unit_bytes, work_bytes, slots=SLOTS):
+    """Streaming slots of the text encoder under an allocator cap (0: not even one fits)."""
+    return int(max(0, min(slots, (cap - work_bytes - TEXT_RESERVE) // unit_bytes)))
 
 
 def transformer_layout(cap, tokens, base_bytes, unit_bytes, work_bytes, count, slots=SLOTS, resident=None,
@@ -122,8 +142,9 @@ def fill_cache(priority, budget, size=lambda unit: unit.host_bytes):
 
 
 def dit_tokens(width, height, caption_tokens=CAPTION_TOKENS):
-    """Sequence length of the transformer: 2x2 latent patches plus the caption."""
-    return (height // 16) * (width // 16) + _round_up(caption_tokens, 32)
+    """Sequence length of the transformer: 2x2 latent patches plus the caption, each
+    padded to a multiple of 32 as diffusers pads them (272x272: 289 patches, 320 tokens)."""
+    return _round_up((height // 16) * (width // 16), SEQ_MULTI_OF) + _round_up(caption_tokens, SEQ_MULTI_OF)
 
 
 # ---- inventory -----------------------------------------------------------------------
@@ -408,17 +429,18 @@ def decode_seconds(plan, machine):
 
 def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_cache_blocks, prompt_cached=False,
              caption_tokens=CAPTION_TOKENS, first_image=False, slots=SLOTS, resident=None, vae_tiling="exact",
-             cached_now=None):
+             cached_now=None, prompt_cache_entries=PROMPT_CACHE_ENTRIES):
     """Memory and time of one image with a given runtime configuration.
 
     The configuration is what ``ConsumerRuntime`` is given: the VRAM budget, the
     RAM cache size and the number of transformer blocks the cache takes first.
     ``cached_now``: names of the units already in the cache (the runtime's
     ``cached_units()``); the others of the plan are read from disk during this
-    image. None: all of them are there; ``first_image`` is the same as an empty set."""
+    image. None: all of them are there; ``first_image`` is the same as an empty set.
+    ``prompt_cache_entries``: the runtime's prompt cache, counted full in the RAM peak."""
     if first_image:
         cached_now = set()
-    cap = int(vram_gib * GiB) - machine.context_bytes - OVERHEAD_MARGIN_MIB * MiB
+    cap = allocator_cap(vram_gib, machine.context_bytes)
     tokens = dit_tokens(width, height, caption_tokens)
     blocks = inventory.dit + inventory.refiners
     unit_bytes = max(u.device_bytes for u in blocks)
@@ -444,12 +466,15 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
         "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
                     "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling},
         "layout": {"allocator_cap_MiB": cap // MiB, "tokens": tokens, "slots": layout["slots"],
+                   "text_slots": text_slots(cap, max(u.device_bytes for u in inventory.text),
+                                            _text_work(inventory)),
                    "resident_blocks": layout["resident"], "available_MiB": layout["available"] // MiB,
                    "cached_dit_blocks": sum(u in cached for u in inventory.dit),
                    "cached_text_layers": sum(u in cached for u in inventory.text),
                    "ram_cache_MiB": cache_bytes // MiB},
         "memory": {"vram_peak_MiB": (machine.context_bytes + cap) // MiB,
-                   "ram_peak_MiB": (machine.base_rss + cache_bytes + decode_host) // MiB,
+                   "ram_peak_MiB": (machine.base_rss + cache_bytes + decode_host
+                                    + max(0, prompt_cache_entries) * PROMPT_CACHE_BYTES) // MiB,
                    "decode_host_MiB": decode_host // MiB,
                    # VRAM in use when a workspace sits in host RAM: PyTorch counts host
                    # segments against the device, so this must stay under its total.
@@ -465,14 +490,20 @@ def _latent_bytes(width, height):
     return 16 * (width // 8) * (height // 8) * 2
 
 
+def _text_work(inventory):
+    return max(u.work_bytes for u in inventory.text) + max(u.dequant_bytes for u in inventory.text)
+
+
 def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_TOKENS):
-    """Smallest whole-device budget at which the transformer runs (one slot, nothing resident)."""
+    """Smallest whole-device budget at which every phase runs: the transformer with one
+    slot and nothing resident, the text encoder with one slot."""
     blocks = inventory.dit + inventory.refiners
     unit_bytes = max(u.device_bytes for u in blocks)
     work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
     tokens = dit_tokens(width, height, caption_tokens)
-    need = (inventory.base.device_bytes + unit_bytes + work + machine.activation_bytes(tokens)
-            + machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB)
+    transformer = inventory.base.device_bytes + unit_bytes + work + machine.activation_bytes(tokens)
+    text = max(u.device_bytes for u in inventory.text) + _text_work(inventory) + TEXT_RESERVE
+    need = max(transformer, text) + machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB
     return need / GiB
 
 
@@ -494,7 +525,8 @@ def score(result):
 
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
-         caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None):
+         caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
+         prompt_cache_entries=PROMPT_CACHE_ENTRIES):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``vram_gib`` is the whole-device budget (CUDA context included); ``ram_gib`` the
@@ -503,29 +535,32 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
 
     ``mode="performance"`` also chooses the profile (``result["profile"]``): the
     transformer and the text encoder from ``inventory`` (bf16) or ``fp8`` (an
-    inventory of the FP8 weights; None: bf16 only), the decode exact or in tiles.
+    inventory of the FP8 weights, see ``fp8_inventory``; None: bf16 only), the decode
+    exact or in tiles. A component whose FP8 conversion is not complete stays bf16.
     The lowest ``score`` wins: a profile that loses more must be faster by ``LOSS_PRICE``.
     ``loaded``: the profile whose weights the runtime holds now (its RAM cache and
     prompt cache); another one costs a rebuild and starts with empty caches."""
     if mode == "exact":
         result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
-                               caption_tokens, first_image, cached_now)
+                               caption_tokens, first_image, cached_now, prompt_cache_entries)
         result["request"]["mode"] = mode
         return result
     if mode != "performance":
         raise ValueError(mode)
     weights = {"bf16": inventory, "fp8": fp8} if fp8 is not None else {"bf16": inventory}
+    dits = ["bf16"] + (["fp8"] if fp8 is not None and fp8.dit_fp8 else [])
+    texts = ["bf16"] + (["fp8"] if fp8 is not None and fp8.text_fp8 else [])
     single_tile = len(_tile_shapes(inventory, width, height)) == 1
     candidates, refusals = [], []
-    for dit in weights:
-        for text in weights:
+    for dit in dits:
+        for text in texts:
             mixed = inventory.mixed(weights[dit], weights[text])
             switch = loaded is not None and (loaded["dit"], loaded["text"]) != (dit, text)
             for decode in ("exact",) if single_tile else ("exact", "tiles"):
                 try:
                     result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
                                            prompt_cached and not switch, caption_tokens, first_image or switch,
-                                           None if switch else cached_now)
+                                           None if switch else cached_now, prompt_cache_entries)
                 except Infeasible as error:
                     refusals.append(error)
                     continue
@@ -551,13 +586,16 @@ def _tile_shapes(inventory, width, height):
 
 
 def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tiling, prompt_cached,
-                  caption_tokens, first_image, cached_now):
+                  caption_tokens, first_image, cached_now, prompt_cache_entries=PROMPT_CACHE_ENTRIES):
+    if vram_gib * GiB > machine.device_total:
+        raise Infeasible(f"VRAM: {vram_gib:g} GiB asked, the GPU has {machine.device_total / GiB:.1f} GiB",
+                         {"vram_GiB": round(machine.device_total / GiB, 2)})
     least = minimum_vram_gib(inventory, machine, width, height, caption_tokens)
     if vram_gib < least:
         raise Infeasible(f"VRAM: {width}x{height} needs at least {math.ceil(least * 10) / 10:.1f} GiB "
                          f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
     probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
-                     vae_tiling=vae_tiling)
+                     vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries)
     need = probe["memory"]["decode_device_need_MiB"] * MiB
     if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
@@ -577,7 +615,8 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
     best = None
     for need in range(len(inventory.dit) - probe["layout"]["resident_blocks"] + 1):
         result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
-                          caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now)
+                          caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now,
+                          prompt_cache_entries=prompt_cache_entries)
         if result["layout"]["cached_dit_blocks"] < need:
             break
         if best is None or result["seconds"]["total"] < best["seconds"]["total"] - 0.01:
@@ -671,13 +710,42 @@ def ceil_gib(value, step=0.5):
     return math.ceil(value / step) * step
 
 
+def fp8_component(snapshot, fp8_dir, component):
+    """The directory of a complete FP8 conversion of ``component``, or None.
+
+    Complete: ``tools/convert_fp8.py`` wrote ``CONVERSION_FP8.json`` (its last step) and
+    every shard of the index is there with a valid header. A conversion that was
+    interrupted, or is still running, is not offered; it never stops the bf16 weights."""
+    directory = Path(fp8_dir) / component
+    if not (directory / "CONVERSION_FP8.json").is_file():
+        return None
+    try:
+        refs = index_directory(directory)
+        json.loads((directory / "config.json").read_text(encoding="utf-8"))
+        for index in directory.glob("*.index.json"):
+            weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+            if any(name not in refs or Path(refs[name].path).name != shard for name, shard in weight_map.items()):
+                return None
+    except (OSError, ValueError, KeyError):
+        return None
+    return directory if refs else None
+
+
 def fp8_inventory(snapshot, fp8_dir=None):
     """The inventory of the FP8 weights of ``tools/convert_fp8.py`` (default: the
-    snapshot's directory with ``-fp8``), or None when they are not there."""
+    snapshot's directory with ``-fp8``), or None when no component is complete.
+
+    A component without a complete conversion keeps the bf16 weights here, and
+    ``dit_fp8`` / ``text_fp8`` say which ones are FP8: ``plan`` offers only those."""
     fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(snapshot) + "-fp8")
-    if not (fp8_dir / "transformer").is_dir() or not (fp8_dir / "text_encoder").is_dir():
+    transformer = fp8_component(snapshot, fp8_dir, "transformer")
+    text_encoder = fp8_component(snapshot, fp8_dir, "text_encoder")
+    if transformer is None and text_encoder is None:
         return None
-    return Inventory.from_snapshot(snapshot, fp8_dir / "transformer", fp8_dir / "text_encoder")
+    try:
+        return Inventory.from_snapshot(snapshot, transformer, text_encoder)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def profile_code(profile):

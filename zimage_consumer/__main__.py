@@ -1,5 +1,6 @@
-"""Command line: ``python -m zimage_consumer generate|serve``.
+"""Command line: ``python -m zimage_consumer check|generate|serve``.
 
+    check             can this computer run it (GPU architecture, bf16, disk)? Before the download.
     generate PROMPT   plan and run images, save them as PNG
     serve             the local web UI (http://127.0.0.1:7860)
 
@@ -93,6 +94,13 @@ def generate(args):
               f"{'exact' if result.exact else 'not exact'}  pixels {result.pixels_sha256[:16]}", flush=True)
 
 
+def check(args):
+    from . import check as checks
+    found = checks.run(args.snapshot)
+    print(checks.report(found))
+    sys.exit(0 if found.ok else 1)
+
+
 def serve(args):
     from .server import serve as run
     run(_engine(args), args.host, args.port, args.out, open_browser=args.open)
@@ -102,6 +110,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m zimage_consumer", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    c = commands.add_parser("check", help="can this computer run it? (before downloading the weights)")
+    c.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"),
+                   help="where the weights go (its disk is checked)")
+    c.set_defaults(run=check)
 
     g = commands.add_parser("generate", help="plan and run images")
     g.add_argument("prompt", nargs="?", help="the prompt (or --prompt-file)")

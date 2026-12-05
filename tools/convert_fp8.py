@@ -8,7 +8,10 @@ dequantizes with ``q.to(bfloat16) * scale``.
 
 The source is the bf16 snapshot. Shards keep their names; configs are copied and
 the index is rewritten. ``CONVERSION_FP8.json`` records the SHA-256 of every
-written tensor and the relative error of each quantized one.
+written tensor and the relative error of each quantized one. It is removed first and
+written last, so its presence means a complete conversion: the runtime offers a
+component's FP8 weights only then (``budget.fp8_component``). Each shard is written
+under another name and renamed when whole.
 
 Usage: convert_fp8.py SNAPSHOT OUTPUT --component transformer|text_encoder
 """
@@ -51,6 +54,8 @@ def main():
     source = args.snapshot / args.component
     target = args.output / args.component
     target.mkdir(parents=True, exist_ok=True)
+    marker = target / "CONVERSION_FP8.json"
+    marker.unlink(missing_ok=True)  # incomplete from here until the end
     for path in source.iterdir():
         if path.suffix != ".safetensors" and not path.name.endswith(".index.json"):
             shutil.copy2(path, target / path.name)
@@ -73,7 +78,9 @@ def main():
             record["tensors"].setdefault(name, {})["sha256"] = sha256(tensor)
             weight_map[name] = shard.name
             total += tensor.numel() * tensor.element_size()
-        save_file(out, str(target / shard.name), metadata={"format": "pt"})
+        partial = target / (shard.name + ".part")
+        save_file(out, str(partial), metadata={"format": "pt"})
+        partial.replace(target / shard.name)
         print(f"{shard.name}: {len(out)} tensors", flush=True)
     index_name = next((p.name for p in source.glob("*.index.json")), None)
     if index_name:
@@ -82,7 +89,9 @@ def main():
     errors = [v["relative_error"] for v in record["tensors"].values() if "relative_error" in v]
     record["summary"] = {"quantized": len(errors), "total_bytes": total,
                          "relative_error_max": max(errors), "relative_error_mean": sum(errors) / len(errors)}
-    (target / "CONVERSION_FP8.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    partial = marker.with_suffix(".json.part")
+    partial.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    partial.replace(marker)
     print(json.dumps(record["summary"]))
 
 

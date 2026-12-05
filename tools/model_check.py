@@ -35,7 +35,10 @@ def load(path, patterns):
 
 
 def caption_tokens(row):
-    return row["transformer"]["tokens"] - (row["height"] // 16) * (row["width"] // 16)
+    image = (row["height"] // 16) * (row["width"] // 16)
+    tokens = row["transformer"]["tokens"]
+    # Records before the padding was counted hold the unpadded image tokens.
+    return tokens - (-(-image // 32) * 32 if (tokens - image) % 32 else image)
 
 
 def fit_quadratic(points):

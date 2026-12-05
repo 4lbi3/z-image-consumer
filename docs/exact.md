@@ -113,7 +113,7 @@ tools/exact_matrix.sh
 # A single image in exact mode
 .venv/bin/python tools/capture.py models/Z-Image-Turbo benchmarks/corpus-highres.json runs/ex \
     --runtime consumer --vram-budget-gib 4.5 --vae-tiling exact --items hanfu-2048-s42
-.venv/bin/python tools/compare_runs.py runs/reference-highres runs/ex
+.venv/bin/python tools/compare_runs.py runs/reference-highres runs/ex --expect hanfu-2048-s42
 ```
 
 ## First test on the laptop

@@ -121,6 +121,44 @@ class RowEmbedding(torch.nn.Module):
         return rows.to(input_ids.device)
 
 
+def file_identity(path, snapshot):
+    """What tells a weights file from another with the same layout: its SHA-256 when
+    ``CONVERSION.json`` of the snapshot recorded it, its size and modification time
+    otherwise (a file rewritten in place gets a new time)."""
+    path = Path(path)
+    conversion = Path(snapshot) / "CONVERSION.json"
+    if conversion.exists():
+        try:
+            files = json.loads(conversion.read_text(encoding="utf-8")).get("files", {})
+            entry = files.get(path.resolve().relative_to(Path(snapshot).resolve()).as_posix())
+        except (OSError, ValueError):
+            entry = None
+        if entry and (entry.get("converted_sha256") or entry.get("sha256")):
+            return {"sha256": entry.get("converted_sha256") or entry.get("sha256")}
+    stat = path.stat()
+    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def numeric_environment():
+    """What can change the text encoder's bits for the same weights and prompt."""
+    properties = torch.cuda.get_device_properties(torch.cuda.current_device())
+    return {"torch": torch.__version__, "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version(),
+            "device": properties.name, "capability": [properties.major, properties.minor],
+            "tf32": [torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32],
+            "matmul_precision": torch.get_float32_matmul_precision()}
+
+
+def prompt_cache_identity(refs, snapshot):
+    """The prompt cache key's prefix: the text encoder's tensors (layout and file
+    contents) and the numeric environment. A persistent cache written by other weights,
+    another PyTorch or CUDA, or another GPU is never read back."""
+    layout = sorted((r.name, Path(r.path).name, r.offset, r.nbytes, str(r.dtype), list(r.shape))
+                    for r in refs.values())
+    files = {Path(p).name: file_identity(p, snapshot) for p in sorted({r.path for r in refs.values()})}
+    return hashlib.sha256(json.dumps({"layout": layout, "files": files, "environment": numeric_environment()},
+                                     sort_keys=True, default=str).encode()).hexdigest()
+
+
 class PromptCache:
     """Layer-34 output of the text encoder per (input_ids, attention_mask), exact bytes."""
 
@@ -285,10 +323,15 @@ class ConsumerZImagePipeline(ZImagePipeline):
 class ConsumerRuntime:
     def __init__(self, snapshot, vram_budget_gib=5.5, io="direct", ram_cache_gib=0.0,
                  slots=3, staging=2, resident=None, cap_allocator=True, reserve_mib_per_token=0.14,
-                 reserve_base_mib=160, overhead_margin_mib=384, release_memory=True,
+                 reserve_base_mib=160, overhead_margin_mib=budget.OVERHEAD_MARGIN_MIB, release_memory=True,
                  prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive",
-                 transformer_dir=None, text_encoder_dir=None, vae_tiling="auto", expandable_segments=True):
-        """``transformer_dir`` and ``text_encoder_dir`` select other weights for those
+                 transformer_dir=None, text_encoder_dir=None, vae_tiling="auto", expandable_segments=True,
+                 context_bytes=None):
+        """``context_bytes``: this process's CUDA context, as the machine profile has it
+        (``budget.Machine.context_bytes``). None: what the device has outside PyTorch's
+        allocator when the runtime starts, which also counts other programs' memory.
+
+        ``transformer_dir`` and ``text_encoder_dir`` select other weights for those
         components, such as the FP8 copies of ``tools/convert_fp8.py`` (not exact).
 
         ``vae_tiling``: ``auto`` decodes in tiles (diffusers' tiled decode, not exact)
@@ -333,7 +376,11 @@ class ConsumerRuntime:
         torch.empty(1, device="cuda")
         free, total = torch.cuda.mem_get_info()
         self.device_total = total
-        self.context_bytes = total - free - torch.cuda.memory_reserved()
+        # The device memory outside PyTorch's allocator now: this process's context, but also
+        # whatever other programs hold. The budget counts only this process's own context, so
+        # with a machine profile the calibrated one is given (the planner uses the same).
+        self.outside_bytes = total - free - torch.cuda.memory_reserved()
+        self.context_bytes = self.outside_bytes if context_bytes is None else int(context_bytes)
         self.cap_allocator = cap_allocator
         self.set_vram_budget(vram_budget_gib)
         self.planned_decode = None  # built with the VAE, for vae_tiling="exact"
@@ -362,8 +409,13 @@ class ConsumerRuntime:
         """The whole-device budget for the next images (CUDA context included). Call it
         between images, when the runtime holds no GPU memory."""
         self.options["vram_budget_gib"] = vram_budget_gib
-        margin = self.options["overhead_margin_mib"] * MiB
-        self.allocator_cap = int(vram_budget_gib * 2**30) - self.context_bytes - margin
+        if vram_budget_gib * 2**30 > self.device_total:
+            raise ValueError(f"a VRAM budget of {vram_budget_gib:g} GiB, the GPU has {self.device_total / 2**30:.2f}")
+        # budget.allocator_cap, with this runtime's margin (the planner's unless an experiment changes it)
+        margin_change = (self.options["overhead_margin_mib"] - budget.OVERHEAD_MARGIN_MIB) * MiB
+        self.allocator_cap = budget.allocator_cap(vram_budget_gib, self.context_bytes) - margin_change
+        if self.allocator_cap <= 0:
+            raise ValueError(f"a VRAM budget of {vram_budget_gib:g} GiB leaves nothing beside the CUDA context")
         self.cap_fraction = self.allocator_cap / self.device_total if self.cap_allocator else None
         if self.cap_allocator:
             torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
@@ -385,8 +437,7 @@ class ConsumerRuntime:
             unit = Unit(f"text.layers.{index}", layer, names, scales=_scales(refs, f"model.layers.{index}.", names))
             self._hook(unit, lambda: self.text)
             self.text_units.append(unit)
-        identity = hashlib.sha256(json.dumps(
-            sorted((r.name, Path(r.path).name, r.offset, r.nbytes) for r in refs.values())).encode()).hexdigest()
+        identity = prompt_cache_identity(refs, self.snapshot)
         entries, directory = self.prompt_cache_options
         cache = PromptCache(identity, entries, directory) if entries > 0 or directory else None
         self.text_encoder = StreamedTextEncoder(self, model, cache)
@@ -526,11 +577,19 @@ class ConsumerRuntime:
     @contextmanager
     def text_phase(self):
         started = time.monotonic()
-        stream = StreamPhase(self.engine, self.text_units, self.slots)
-        stream.work = _work_buffer(self.text_units)
+        unit_bytes = max(u.device_bytes for u in self.text_units)
+        work_bytes = max(u.work_bytes for u in self.text_units) + max(u.dequant_temp_bytes for u in self.text_units)
+        slots = budget.text_slots(self.allocator_cap - torch.cuda.memory_allocated(), unit_bytes, work_bytes,
+                                  self.slots)
+        if slots == 0:
+            raise RuntimeError(f"the VRAM budget leaves {self.allocator_cap // MiB} MiB, too little for one "
+                               f"text encoder layer ({unit_bytes // MiB} MiB)")
+        work = _work_buffer(self.text_units)  # before the loader thread starts: it may run out of memory
+        stream = StreamPhase(self.engine, self.text_units, slots)
+        stream.work = work
         self.text = {"stream": stream, "resident": set()}
-        stream.extend(self.text_units)
         try:
+            stream.extend(self.text_units)
             yield
         finally:
             stream.close()
@@ -560,7 +619,8 @@ class ConsumerRuntime:
 
     def _begin_transformer(self, x, captions):
         started = time.monotonic()
-        image_tokens = sum(int(xi.shape[-1] * xi.shape[-2]) // 4 for xi in x)
+        # Padded as diffusers pads them (budget.dit_tokens): 272x272 is 289 patches, 320 tokens.
+        image_tokens = sum(-(-(int(xi.shape[-1] * xi.shape[-2]) // 4) // 32) * 32 for xi in x)
         caption_tokens = sum(-(-len(c) // 32) * 32 for c in captions)
         tokens = image_tokens + caption_tokens
         units = self.dit_step_units + self.refiner_units
@@ -585,8 +645,9 @@ class ConsumerRuntime:
         resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized)
                             for unit in self.dit_step_units if unit in resident}
         streamed = [u for u in self.dit_step_units if u not in resident]
+        work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
         stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-        stream.work = _work_buffer(units)
+        stream.work = work
         # First step: noise refiners, then the context refiners, then the layers.
         order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
         # One resident block is timed at step 1: pure compute, no weight transfer.
@@ -699,10 +760,28 @@ class ConsumerRuntime:
             self._end_transformer()
         self.plans = []
 
+    def stop_loaders(self):
+        """Stop and wait for the weight loader threads of the phases that are open."""
+        for phase in (self.text, self.dit):
+            if phase is not None:
+                phase["stream"].stop()
+
     def close(self):
         """Free what the runtime holds (RAM cache, staging buffers, GPU memory), so that
-        another runtime, with other weights, can be built in the same process."""
-        torch.cuda.synchronize()
+        another runtime, with other weights, can be built in the same process. Also after a
+        failure in the middle of a phase: its loader thread is stopped before anything it
+        uses is freed."""
+        self.stop_loaders()
+        try:
+            if self.dit is not None:
+                self._end_transformer()
+        except Exception:
+            pass  # the state of a failed phase; what follows frees it anyway
+        self.dit = self.text = None
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
         self.engine.set_cache_plan([])
         for buffer in self.engine.host.buffers:
             buffer.close()

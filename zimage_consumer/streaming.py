@@ -99,6 +99,7 @@ class Unit:
         for ref in raw:
             by_file.setdefault(ref.path, []).append((ref.offset, ref.offset + ref.nbytes))
         self.spans, host = [], 0  # (path, aligned file offset, aligned length, host offset)
+        self.span_needed = []  # per span, the bytes that hold tensor data (the rest is alignment)
         for path, ranges in by_file.items():
             merged = []
             for low, high in sorted(ranges):
@@ -110,6 +111,7 @@ class Unit:
                 start = low // FILE_ALIGN * FILE_ALIGN
                 length = _round_up(high, FILE_ALIGN) - start
                 self.spans.append((path, start, length, host))
+                self.span_needed.append(high - start)
                 host += length
         self.host_bytes = host
         self.raw = []  # (ref, host offset, device offset)
@@ -207,19 +209,26 @@ class Reader:
             return self.files[path]
 
     def read(self, unit, host, stats):
-        """Fill ``host`` (pinned uint8 tensor, page aligned) with the unit's spans."""
+        """Fill ``host`` (pinned uint8 tensor, page aligned) with the unit's spans.
+
+        The end of the file may only cut the alignment padding after the last tensor of a span:
+        a file shorter than its tensors is an error, never bytes left over in a reused buffer.
+        """
         array = host.numpy()
         started = time.perf_counter()
-        for path, start, length, host_offset in unit.spans:
+        needed_by_span = getattr(unit, "span_needed", None)
+        for number, (path, start, length, host_offset) in enumerate(unit.spans):
             file = self._file(path)
+            needed = needed_by_span[number] if needed_by_span is not None else min(length, file.size - start)
             view = memoryview(array[host_offset:host_offset + length])
             done = 0
             while done < length:
                 count = file.readinto(view[done:], start + done)
                 if count <= 0:
-                    if start + done >= file.size:
-                        break  # aligned span past the end of the file
-                    raise OSError(f"short read from {path} at {start + done}")
+                    if done >= needed:
+                        break  # only alignment padding is past the end of the file
+                    raise OSError(f"{path} ends at byte {start + done}, before the tensor data that ends at "
+                                  f"{start + needed}: the file is truncated")
                 done += count
             stats.disk_bytes += done
             self.total_bytes += done
@@ -450,11 +459,15 @@ class StreamPhase:
                 self.free.append(holder)
                 self.condition.notify_all()
 
-    def close(self):
+    def stop(self):
+        """Stop the loader thread and wait for it; touches no GPU state. Idempotent."""
         with self.condition:
             self.stopping = True
             self.condition.notify_all()
         self.thread.join()
+
+    def close(self):
+        self.stop()
         torch.cuda.synchronize()
         for unit in list(self.active):
             self.release(unit)

@@ -1,0 +1,187 @@
+"""Negative controls for the CPU tests: each test must fail when the regression it guards
+comes back.
+
+The tree is copied to a temporary directory (the weights linked, not copied). In the copy,
+one regression at a time is put back (the code before the fix, or its essence), the test
+modules that guard it run and must fail; then the file is restored. At the end the whole
+suite must pass again in the copy. Exit status 1 when a regression goes unnoticed.
+
+usage: python tools/negative_controls.py
+"""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = sys.executable
+
+MUTATIONS = [
+    # P1-1: what the downloader and the oracle may delete
+    ("P1-1 staging overlap", "tools/fetch_weights.py",
+     "    if inside(staging, output) or inside(output, staging):",
+     "    if False:", "tests.test_fetch_weights"),
+    ("P1-1 staging removed without marker", "tools/fetch_weights.py",
+     "    if staging.name == STAGING_NAME and (staging / STAGING_MARKER).exists():",
+     "    if staging.exists():", "tests.test_fetch_weights"),
+    ("P1-1 oracle overlap", "tools/oracle.py",
+     "    if inside(directory, snapshot) or inside(snapshot, directory):",
+     "    if False:", "tests.test_oracle"),
+    # P1-2: truncated shards, resume
+    ("P1-2 header vs file size", "zimage_consumer/weights.py",
+     "    if base + position != size:", "    if False:", "tests.test_weights"),
+    ("P1-2 short read accepted", "zimage_consumer/streaming.py",
+     "                    if done >= needed:", "                    if True:", "tests.test_weights"),
+    ("P1-2 resume trusts done", "tools/fetch_weights.py",
+     '    if not record.get("done") or not path.is_file():\n        return False',
+     '    if record.get("done"):\n        return True', "tests.test_fetch_weights"),
+    # P1-3: one VRAM cap
+    ("P1-3 runtime cap from the measured outside", "zimage_consumer/runtime.py",
+     "self.allocator_cap = budget.allocator_cap(vram_budget_gib, self.context_bytes) - margin_change",
+     "self.allocator_cap = budget.allocator_cap(vram_budget_gib, self.outside_bytes) - margin_change",
+     "tests.test_vram_contract"),
+    ("P1-3 budget above the device", "zimage_consumer/runtime.py",
+     "        if vram_budget_gib * 2**30 > self.device_total:", "        if False:", "tests.test_vram_contract"),
+    # P1-4: recovery
+    ("P1-4 close leaves the loader", "zimage_consumer/runtime.py",
+     "        self.stop_loaders()\n        try:\n            if self.dit is not None:",
+     "        try:\n            if self.dit is not None:", "tests.test_recovery"),
+    ("P1-4 worker dies on a save error", "zimage_consumer/server.py",
+     "            except BaseException as error:  # the worker outlives any job",
+     "            except ZeroDivisionError as error:", "tests.test_recovery"),
+    ("P1-4 save outside the job's recovery", "zimage_consumer/server.py",
+     ["            path = result.save(self.out)\n        except budget.Infeasible",
+      '        job.status = "done"\n        job.result = {'],
+     ["        except budget.Infeasible",
+      '        path = result.save(self.out)\n        job.status = "done"\n        job.result = {'],
+     "tests.test_recovery"),
+    ("P1-4 PNG written in place", "zimage_consumer/engine.py",
+     '            self.image.save(partial, format="PNG", pnginfo=info)',
+     '            partial = path\n            self.image.save(partial, format="PNG", pnginfo=info)', "tests.test_recovery"),
+    # P1-5: gates
+    ("P1-5 zero common tensors", "tools/compare.py",
+     '    if result["compared"] == 0:', '    if False:', "tests.test_gate"),
+    ("P1-5 PNG not required", "tools/compare.py",
+     '    if not result["png_equal"]:', '    if False:', "tests.test_gate"),
+    ("P1-5 missing expected item", "tools/compare_runs.py",
+     '            reason = "refused by the planner" if item in refusals else "no manifest"\n            row.update(ok=False, problems=[reason])',
+     '            row.update(ok=True, problems=[])', "tests.test_gate"),
+    ("P1-5 unexpected items accepted", "tools/compare_runs.py",
+     '        rows.append({"id": item, "expected": None, "ok": False,',
+     '        rows.append({"id": item, "expected": None, "ok": True,', "tests.test_gate"),
+    ("P1-5 exact profile not checked", "tools/quality.py",
+     '            elif exact_profile(manifest) and not measured[item]["identical"]:',
+     '            elif False:', "tests.test_gate"),
+    ("P1-5 matrix ignores failures", "tools/budget_matrix.sh",
+     "set -euo pipefail", "set -u", "tests.test_gate"),
+    ("P1-5 exact matrix ignores failures", "tools/exact_matrix.sh",
+     "set -euo pipefail", "set -u", "tests.test_gate"),
+    ("P1-5 perf matrix ignores failures", "tools/perf_matrix.sh",
+     "set -euo pipefail", "set -u", "tests.test_gate"),
+    # P2
+    ("P2 metadata unchecked", "zimage_consumer/server.py",
+     "                metadata = public_metadata(read_metadata(path))",
+     "                metadata = read_metadata(path)", "tests.test_recovery tests.test_p2"),
+    ("P2 metadata into markup", "zimage_consumer/ui/index.html",
+     '  add("seed ", el("b", "num", r.seed));',
+     '  meta.innerHTML += `seed <b class="num">${r.seed}</b>`;', "tests.test_p2"),
+    ("P2 mode not validated", "zimage_consumer/server.py",
+     '        if clean_profile["dit"] not in ("bf16", "fp8")',
+     '        if False and clean_profile["dit"] not in ("bf16", "fp8")', "tests.test_p2"),
+    ("P2 seed as a number", "zimage_consumer/server.py",
+     '    return {**vars(request), "seed": str(request.seed)}',
+     '    return {**vars(request)}', "tests.test_p2"),
+    ("P2 fractional seed truncated", "zimage_consumer/engine.py",
+     '                if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():',
+     '                if False:', "tests.test_p2"),
+    ("P2 partial FP8 offered", "zimage_consumer/budget.py",
+     '    if not (directory / "CONVERSION_FP8.json").is_file():\n        return None',
+     '    if not directory.is_dir():\n        return None', "tests.test_p2"),
+    ("P2 RAM default floor", "zimage_consumer/engine.py",
+     "        ram = max(0.5, math.floor((ram_available - 1.0) * 2) / 2)",
+     "        ram = max(4.0, math.floor((ram_available - 1.0) * 2) / 2)", "tests.test_p2"),
+    ("P2 prompt cache not budgeted", "zimage_consumer/budget.py",
+     "                                    + max(0, prompt_cache_entries) * PROMPT_CACHE_BYTES) // MiB,",
+     "                                    ) // MiB,", "tests.test_p2"),
+    ("P2 tokens unpadded (planner)", "zimage_consumer/budget.py",
+     "    return _round_up((height // 16) * (width // 16), SEQ_MULTI_OF) + _round_up(caption_tokens, SEQ_MULTI_OF)",
+     "    return (height // 16) * (width // 16) + _round_up(caption_tokens, SEQ_MULTI_OF)", "tests.test_p2"),
+    ("P2 tokens unpadded (runtime)", "zimage_consumer/runtime.py",
+     "        image_tokens = sum(-(-(int(xi.shape[-1] * xi.shape[-2]) // 4) // 32) * 32 for xi in x)",
+     "        image_tokens = sum(int(xi.shape[-1] * xi.shape[-2]) // 4 for xi in x)", "tests.test_p2"),
+    ("P2 prompt cache key without environment", "zimage_consumer/runtime.py",
+     '"environment": numeric_environment()}', '"environment": None}', "tests.test_p2"),
+    ("P2 prompt cache key without file contents", "zimage_consumer/runtime.py",
+     '"files": files, "environment"', '"files": None, "environment"', "tests.test_p2"),
+    # check before the download
+    ("check: Pascal accepted", "zimage_consumer/check.py",
+     "        if not runs:", "        if False:", "tests.test_check"),
+    ("fetch: no check before the download", "tools/fetch_weights.py",
+     "        if not found.ok:", "        if False:", "tests.test_fetch_weights tests.test_check"),
+]
+
+
+def run(copy, tests):
+    done = subprocess.run([PY, "-m", "unittest", *tests.split()], cwd=copy, capture_output=True, text=True)
+    return done.returncode, (done.stderr.strip().splitlines() or ["?"])[-1]
+
+
+def link(target, link_path):
+    if os.name == "nt":  # a junction needs no privilege
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link_path), str(target)], check=True, capture_output=True)
+    else:
+        link_path.symlink_to(target, target_is_directory=True)
+
+
+def unlink(link_path):
+    if os.name == "nt":
+        os.rmdir(link_path)  # removes the junction, not what it points to
+    else:
+        link_path.unlink()
+
+
+def main():
+    copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
+    try:
+        for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
+            shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
+        (copy / "logs").mkdir()
+        for name in ("laptop-calibrated3.json",):
+            if (ROOT / "logs" / name).exists():
+                shutil.copy(ROOT / "logs" / name, copy / "logs" / name)
+        if (ROOT / "models").is_dir():
+            link(ROOT / "models", copy / "models")
+        missed = 0
+        for name, file, old, new, tests in MUTATIONS:
+            path = copy / file
+            original = path.read_text(encoding="utf-8")
+            olds, news = ([old], [new]) if isinstance(old, str) else (old, new)
+            if any(original.count(o) != 1 for o in olds):
+                print(f"SNIPPET NOT FOUND: {name} in {file}")
+                missed += 1
+                continue
+            mutated = original
+            for o, n in zip(olds, news):
+                mutated = mutated.replace(o, n)
+            path.write_text(mutated, encoding="utf-8", newline="")
+            try:
+                status, last = run(copy, tests)
+            finally:
+                path.write_text(original, encoding="utf-8", newline="")
+            missed += status == 0
+            print(f"{'caught' if status else 'NOT CAUGHT'}: {name} -> {tests}: {last}", flush=True)
+        status, last = run(copy, "discover -s tests")
+        print(f"restored, whole suite: {last}")
+        print(f"{len(MUTATIONS) - missed}/{len(MUTATIONS)} regressions caught")
+        return 1 if missed or status else 0
+    finally:
+        if (copy / "models").exists():
+            unlink(copy / "models")
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -25,6 +25,7 @@ import gc
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import threading
 import time
@@ -75,10 +76,17 @@ class Request:
 
     @classmethod
     def from_dict(cls, data):
+        """From JSON. The seed may be a decimal string: a JSON number above 2^53 is not
+        exact in JavaScript, so the page sends it as text. Fractions are refused."""
         known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
         for name in ("width", "height", "seed"):
             if name in known:
-                known[name] = int(known[name])
+                value = known[name]
+                if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+                    raise ValueError(f"{name} must be a whole number, not {value!r}")
+                if isinstance(value, str) and not value.strip().isdigit():
+                    raise ValueError(f"{name} must be a whole number, not {value!r}")
+                known[name] = int(value.strip() if isinstance(value, str) else value)
         for name in ("vram_gib", "ram_gib"):
             if name in known:
                 known[name] = float(known[name])
@@ -116,7 +124,13 @@ class Result:
         info = PngInfo()
         info.add_text(PNG_KEY, json.dumps(self.metadata()))
         info.add_text("parameters", self.request.prompt)
-        self.image.save(path, pnginfo=info)
+        # Written whole under another name, then renamed: a full disk leaves no partial PNG.
+        partial = path.with_name(f".{path.name}.part")
+        try:
+            self.image.save(partial, format="PNG", pnginfo=info)
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
         return path
 
 
@@ -173,6 +187,10 @@ class Engine:
         """The plan for ``request`` from the runtime's state now (weights, caches).
         Raises ``budget.Infeasible`` when it does not fit."""
         request.check()
+        free_now = self.vram_free_gib()
+        if request.vram_gib > free_now:
+            raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
+                                    f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
         performance = request.mode == "performance"
         # A new runtime: none yet, or the exact mode after FP8 weights. (In the
         # performance mode the planner prices a switch of weights itself.)
@@ -182,23 +200,35 @@ class Engine:
                              request.ram_gib, mode=request.mode, prompt_cached=prompt_cached,
                              caption_tokens=self.caption_tokens(request.prompt), first_image=fresh,
                              cached_now=set(self.cached_now), fp8=self.fp8 if performance else None,
-                             loaded=None if fresh else self.loaded)
+                             loaded=None if fresh else self.loaded, prompt_cache_entries=self.prompt_cache[0])
         if fresh:  # building the runtime costs what a rebuild does
             result["seconds"]["rebuild"] = self.machine.rebuild_s
             result["seconds"]["total"] = round(result["seconds"]["total"] + self.machine.rebuild_s, 2)
         return result
 
+    def vram_others_bytes(self):
+        """Device memory that other programs hold now: all that is used, less this process's
+        allocator and its own context (the calibrated one)."""
+        free, total = torch.cuda.mem_get_info()  # creates this process's CUDA context, if not there yet
+        return max(0, total - free - torch.cuda.memory_reserved() - self.machine.context_bytes), total
+
+    def vram_free_gib(self):
+        """The largest whole-process VRAM budget the GPU can give now."""
+        others, total = self.vram_others_bytes()
+        return math.floor((total - others) / 2**30 * 100) / 100
+
     def defaults(self):
         """Budgets that leave room for what else runs now: VRAM not used by other
         processes, RAM available, each with a margin."""
         import psutil
-        free, total = torch.cuda.mem_get_info()  # creates this process's CUDA context, if not there yet
-        others = max(0, total - free - torch.cuda.memory_reserved() - self.machine.context_bytes)
+        others, total = self.vram_others_bytes()
         vram = math.floor((total - others) / 2**30 * 10 - 2) / 10
         ram_available = psutil.virtual_memory().available / 2**30
         if self.runtime is not None:  # what the runtime holds is ours to give
             ram_available += psutil.Process().memory_info().rss / 2**30
-        ram = max(4.0, math.floor((ram_available - 1.0) * 2) / 2)
+        # What is there now, less a margin; not raised to a floor: a budget the machine
+        # cannot give is the planner's to refuse, with the minimum it needs.
+        ram = max(0.5, math.floor((ram_available - 1.0) * 2) / 2)
         return {"vram_gib": vram, "ram_gib": ram, "device_total_gib": round(total / 2**30, 2),
                 "ram_total_gib": round(psutil.virtual_memory().total / 2**30, 1),
                 "ram_available_gib": round(ram_available, 1)}
@@ -224,7 +254,7 @@ class Engine:
                 cache_policy="planned", prompt_cache_entries=entries, prompt_cache_dir=directory,
                 transformer_dir=self.fp8_dir / "transformer" if profile["dit"] == "fp8" else None,
                 text_encoder_dir=self.fp8_dir / "text_encoder" if profile["text"] == "fp8" else None,
-                vae_tiling=profile["decode"])
+                vae_tiling=profile["decode"], context_bytes=self.machine.context_bytes)
             self.runtime.pipeline.set_progress_bar_config(disable=True)
             self.loaded = weights
         else:

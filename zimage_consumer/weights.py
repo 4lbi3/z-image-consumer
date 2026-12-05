@@ -20,16 +20,49 @@ class TensorRef:
     shape: tuple
 
 
+class CorruptCheckpoint(ValueError):
+    pass
+
+
 def read_header(path):
+    """Tensor locations of a safetensors file, refused unless the file holds every byte they need.
+
+    As the format requires, the tensors' byte ranges must follow one another from the start of
+    the data and end exactly at the end of the file, each as long as its shape and dtype say.
+    """
+    size = Path(path).stat().st_size
     with open(path, "rb") as handle:
-        length = struct.unpack("<Q", handle.read(8))[0]
-        header = json.loads(handle.read(length))
+        prefix = handle.read(8)
+        if len(prefix) < 8:
+            raise CorruptCheckpoint(f"{path}: {size} bytes, not a safetensors file")
+        length = struct.unpack("<Q", prefix)[0]
+        if length > size - 8:
+            raise CorruptCheckpoint(f"{path}: header of {length} bytes in a file of {size}: truncated")
+        try:
+            header = json.loads(handle.read(length))
+        except ValueError as error:
+            raise CorruptCheckpoint(f"{path}: unreadable header ({error})") from None
     header.pop("__metadata__", None)
     base = 8 + length
-    refs = {}
+    refs, ranges = {}, []
     for name, entry in header.items():
         start, end = entry["data_offsets"]
-        refs[name] = TensorRef(name, str(path), base + start, end - start, DTYPES[entry["dtype"]], tuple(entry["shape"]))
+        dtype = DTYPES.get(entry["dtype"])
+        if dtype is None:
+            raise CorruptCheckpoint(f"{path}: {name} has dtype {entry['dtype']}")
+        expected = torch.Size(entry["shape"]).numel() * torch.empty((), dtype=dtype).element_size()
+        if not 0 <= start <= end or end - start != expected:
+            raise CorruptCheckpoint(f"{path}: {name} spans {start}..{end}, its shape and dtype need {expected} bytes")
+        ranges.append((start, end, name))
+        refs[name] = TensorRef(name, str(path), base + start, end - start, dtype, tuple(entry["shape"]))
+    position = 0
+    for start, end, name in sorted(ranges):
+        if start != position:
+            raise CorruptCheckpoint(f"{path}: {name} starts at {start}, the previous tensor ends at {position}")
+        position = end
+    if base + position != size:
+        raise CorruptCheckpoint(f"{path}: the tensors end at byte {base + position}, the file has {size}"
+                                + (": truncated" if base + position > size else ""))
     return refs
 
 

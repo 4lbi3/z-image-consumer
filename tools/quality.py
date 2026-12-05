@@ -9,6 +9,11 @@ For every ``<id>/image.png`` present in both directories:
 Writes ``quality.json`` in the candidate directory and prints medians per size.
 With ``--grid``, writes a comparison sheet: reference, candidate and the
 absolute difference amplified 4x, one row per item.
+
+With ``--expect`` it is also the gate of performance mode: exit status 1 unless every
+expected id has an image and a reference image, every ``--expect-refused`` id was refused
+by the planner (``refused.json``), nothing else is in the run, and every image the plan
+made with the exact profile (bf16 weights, exact decode) has the reference's pixels.
 """
 
 import argparse
@@ -16,6 +21,7 @@ import json
 import math
 from pathlib import Path
 import statistics
+import sys
 
 import numpy as np
 from PIL import Image
@@ -78,12 +84,50 @@ def grid(rows, path, height=384):
     sheet.save(path)
 
 
+def exact_profile(manifest):
+    """True when the plan chose the exact profile: such an image must equal the reference."""
+    plan = (manifest or {}).get("plan") or {}
+    chosen = plan.get("profile") or {}
+    return (not chosen or chosen.get("dit") == chosen.get("text") == "bf16"
+            and chosen.get("decode", "exact") == "exact")
+
+
+def gate(reference, candidate, rows, expect, expect_refused=()):
+    """The problems of a performance run: missing, unexpected, refused, or exact but different."""
+    problems = []
+    measured = {row["id"]: row for row in rows}
+    produced = {p.parent.name for p in candidate.glob("*/image.png")}
+    refusals = {p.parent.name for p in candidate.glob("*/refused.json")}
+    expect, expect_refused = list(dict.fromkeys(expect)), list(dict.fromkeys(expect_refused))
+    for item in expect:
+        if item not in produced:
+            problems.append(f"{item}: " + ("refused by the planner" if item in refusals else "no image"))
+        elif item not in measured:
+            problems.append(f"{item}: no reference image")
+        else:
+            path = candidate / item / "manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            if manifest is None:
+                problems.append(f"{item}: no manifest")
+            elif exact_profile(manifest) and not measured[item]["identical"]:
+                problems.append(f"{item}: exact profile but not the reference's pixels")
+    for item in expect_refused:
+        if item not in refusals or item in produced:
+            problems.append(f"{item}: " + ("produced an image" if item in produced else "no refusal recorded"))
+    for item in sorted((produced | refusals) - set(expect) - set(expect_refused)):
+        problems.append(f"{item}: not expected in this run")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--grid", type=Path, help="Write a comparison sheet (PNG)")
     parser.add_argument("--grid-items", nargs="*", help="Items for the sheet (default: first 6)")
+    parser.add_argument("--expect", nargs="*", metavar="ID", help="gate: ids the run must have produced")
+    parser.add_argument("--expect-refused", nargs="*", default=[], metavar="ID",
+                        help="gate: ids the planner must have refused")
     args = parser.parse_args()
     rows = []
     for path in sorted(args.candidate.glob("*/image.png")):
@@ -91,7 +135,8 @@ def main():
         if not reference.exists():
             continue
         a, b = load(reference), load(path)
-        record = {"id": path.parent.name, "size": f"{a.shape[1]}x{a.shape[0]}", **measure(a, b)}
+        record = {"id": path.parent.name, "size": f"{a.shape[1]}x{a.shape[0]}",
+                  "identical": a.shape == b.shape and bool((a == b).all()), **measure(a, b)}
         rows.append(record)
     (args.candidate / "quality.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
     by_size = {}
@@ -110,6 +155,12 @@ def main():
         names = args.grid_items or [r["id"] for r in rows[:6]]
         grid([(load(args.reference / n / "image.png"), load(args.candidate / n / "image.png")) for n in names],
              args.grid)
+    if args.expect is not None or args.expect_refused:
+        problems = gate(args.reference, args.candidate, rows, args.expect or [], args.expect_refused)
+        for problem in problems:
+            print(f"FAILED {problem}")
+        print(f"gate: {'ok' if not problems else f'{len(problems)} problems'} in {args.candidate}")
+        sys.exit(1 if problems else 0)
 
 
 if __name__ == "__main__":

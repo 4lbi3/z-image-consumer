@@ -11,6 +11,7 @@ other web pages cannot start images.
 
     GET  /                  the page
     GET  /api/info          machine, defaults, sizes
+    GET  /api/defaults      the budgets free now (VRAM others do not use, RAM available)
     POST /api/plan          {prompt, width, height, vram_gib, ram_gib, mode} -> plan or refusal
     POST /api/generate      same body plus seed -> {job}
     POST /api/cancel        {job} -> cancels it, running or queued
@@ -64,6 +65,39 @@ def summarize(plan):
     }
 
 
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def request_view(request):
+    """A request as the page gets it: the seed as a decimal string (exact past 2^53)."""
+    return {**vars(request), "seed": str(request.seed)}
+
+
+def public_metadata(raw):
+    """The metadata of a PNG as the page may show it, or None.
+
+    A PNG in the output directory may come from anywhere, so its text chunk is read
+    against a fixed schema: known keys, checked types and values, numbers as numbers,
+    the seed as a decimal string. Nothing else reaches the page."""
+    try:
+        r, profile, seconds = raw["request"], raw["profile"], raw["seconds"]
+        request = Request.from_dict({k: r[k] for k in ("prompt", "width", "height", "seed", "vram_gib", "ram_gib",
+                                                       "mode")})
+        clean_profile = {"dit": profile["dit"], "text": profile["text"], "decode": profile["decode"]}
+        if clean_profile["dit"] not in ("bf16", "fp8") or clean_profile["text"] not in ("bf16", "fp8")                 or clean_profile["decode"] not in ("exact", "tiles"):
+            return None
+        sha = raw["pixels_sha256"]
+        if not isinstance(sha, str) or not HEX64.match(sha) or not isinstance(raw["exact"], bool):
+            return None
+        total, predicted = float(seconds["total"]), float(raw["predicted_seconds"])
+        created = raw.get("created", "")
+        return {"request": request_view(request), "profile": clean_profile, "exact": raw["exact"],
+                "pixels_sha256": sha, "seconds": {"total": total}, "predicted_seconds": predicted,
+                "created": created if isinstance(created, str) else ""}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def refusal(error):
     return {"ok": False, "reason": error.reason, "needs": error.needs}
 
@@ -85,7 +119,7 @@ class Job:
 
     def state(self):
         return {"id": self.id, "status": self.status, "phase": self.phase, "step": self.step, "steps": STEPS,
-                "request": vars(self.request), "plan": self.plan, "result": self.result, "error": self.error,
+                "request": request_view(self.request), "plan": self.plan, "result": self.result, "error": self.error,
                 "elapsed": round((self.finished or time.monotonic()) - self.started, 2) if self.started else None}
 
 
@@ -120,6 +154,7 @@ class App:
     def info(self):
         import torch
         engine = self.engine
+        self.defaults = engine.defaults()  # what is free now, not at start
         return {"device": torch.cuda.get_device_name(0), "machine": engine.machine.name,
                 "defaults": self.defaults, "fp8_available": engine.fp8 is not None,
                 "sizes": [{"label": label, "width": w, "height": h} for label, w, h in SIZES],
@@ -157,7 +192,8 @@ class App:
                 try:
                     budget.plan(engine.inventory, engine.machine, trial.width, trial.height, trial.vram_gib,
                                 trial.ram_gib, mode=trial.mode, caption_tokens=engine.caption_tokens(trial.prompt),
-                                fp8=engine.fp8 if trial.mode == "performance" else None)
+                                fp8=engine.fp8 if trial.mode == "performance" else None,
+                                prompt_cache_entries=engine.prompt_cache[0])
                 except budget.Infeasible as error:
                     if f"{key}_GiB" in error.needs:
                         least[key] = error.needs[f"{key}_GiB"]
@@ -200,7 +236,11 @@ class App:
                 job = self.current = self.queue.popleft()
             job.status, job.started = "running", time.monotonic()
             self.notify()
-            self._run(job)
+            try:
+                self._run(job)
+            except BaseException as error:  # the worker outlives any job
+                traceback.print_exc()
+                job.status, job.error = "failed", f"{type(error).__name__}: {error}"
             job.finished = time.monotonic()
             with self.changed:
                 self.current = None
@@ -218,6 +258,7 @@ class App:
 
         try:
             result = self.engine.generate(job.request, progress, cancel=lambda: job.cancel)
+            path = result.save(self.out)
         except budget.Infeasible as error:
             job.status, job.error = "refused", error.reason
             return
@@ -228,15 +269,14 @@ class App:
             traceback.print_exc()
             job.status, job.error = "failed", f"{type(error).__name__}: {error}"
             return
-        path = result.save(self.out)
         job.status = "done"
-        job.result = {"file": path.name, "metadata": result.metadata()}
+        job.result = {"file": path.name, "metadata": public_metadata(result.metadata())}
 
     def history(self, limit=200):
         items = []
         for path in sorted(self.out.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
             try:
-                metadata = read_metadata(path)
+                metadata = public_metadata(read_metadata(path))
             except Exception:
                 metadata = None
             items.append({"file": path.name, "metadata": metadata})
@@ -295,6 +335,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/info":
             self._send(HTTPStatus.OK, app.info())
+        elif url.path == "/api/defaults":
+            app.defaults = app.engine.defaults()
+            self._send(HTTPStatus.OK, app.defaults)
         elif url.path == "/api/history":
             self._send(HTTPStatus.OK, app.history())
         elif url.path == "/api/events":

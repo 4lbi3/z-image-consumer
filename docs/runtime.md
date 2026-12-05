@@ -92,7 +92,7 @@ On the laptop the speed of the SSD will determine how much this limit matters.
 
 ```bash
 .venv/bin/python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/consumer-corpus --runtime consumer
-.venv/bin/python tools/compare_runs.py runs/reference-group runs/consumer-corpus
+.venv/bin/python tools/compare_runs.py runs/reference-group runs/consumer-corpus --expect $(.venv/bin/python -c \n    "import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \n    print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json')))))")
 .venv/bin/python tools/summarize.py runs/consumer-corpus
 ```
 

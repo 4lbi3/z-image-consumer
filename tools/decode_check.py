@@ -88,10 +88,14 @@ def main():
         vae.enable_tiling()
     if planned:
         planned.profile = args.profile
-    failures = 0
+    failures = decodes = 0
+    seen = set()
     for name, path, expected in items(args.latents, args.reference):
         if args.items and name not in args.items:
             continue
+        if name in seen:
+            continue  # the same latents in two runs: decoded once
+        seen.add(name)
         latents = torch.load(path)["vae.decode_input"].to("cuda")
         if args.method == "tiles":  # the expected bits: diffusers' tiled decode as it is
             with torch.inference_mode():
@@ -136,6 +140,7 @@ def main():
                 peak = (torch.cuda.max_memory_allocated() - base) / 2**30
                 digest = sha(output)
                 same = digest == expected["sha256"]
+                decodes += 1
                 failures += not same
                 line = {"item": name, "pixels": latents.shape[-1] * latents.shape[-2] * 64,
                         "method": args.method, "limit_gib": limit_gib, "seconds": round(seconds, 2),
@@ -147,8 +152,10 @@ def main():
                     with open(args.json, "a") as f:
                         f.write(json.dumps(line) + "\n")
                 del output
-    print(f"{failures} decodes differ from the reference")
-    sys.exit(1 if failures else 0)
+    missing = sorted(set(args.items or ()) - seen)
+    print(f"{decodes} decodes, {failures} differ from the reference"
+          + (f"; no latents or no reference for {missing}" if missing else ""))
+    sys.exit(1 if failures or missing or decodes == 0 else 0)
 
 
 if __name__ == "__main__":
