@@ -19,6 +19,7 @@ timings and memory peaks (process RSS, PyTorch allocator and whole device).
 
 import argparse
 import faulthandler
+import fnmatch
 import signal
 import hashlib
 import json
@@ -47,9 +48,10 @@ def signature(tensor):
 
 
 class Recorder:
-    def __init__(self, directory, save_tensors):
+    def __init__(self, directory, save_tensors, save_only=None):
         self.directory = directory
         self.save_tensors = save_tensors
+        self.save_only = save_only  # fnmatch patterns of the names to save; None: all
         self.tensors = {}
         self.saved = {}
 
@@ -57,7 +59,8 @@ class Recorder:
         if name in self.tensors:
             raise RuntimeError(f"{name} recorded twice")
         self.tensors[name], cpu = signature(tensor)
-        if self.save_tensors:
+        if self.save_tensors and (self.save_only is None
+                                  or any(fnmatch.fnmatch(name, p) for p in self.save_only)):
             self.saved[name] = cpu
 
     def flush(self):
@@ -217,7 +220,7 @@ def instrument(pipe, record, trace_steps):
 
 def run_item(pipe, item, out, args, sampler):
     out.mkdir(parents=True, exist_ok=False)
-    record = Recorder(out, args.save_tensors)
+    record = Recorder(out, args.save_tensors or bool(args.save_only), args.save_only)
     state = instrument(pipe, record, set(args.trace_steps))
 
     def on_step_end(pipeline, step, timestep, tensors):
@@ -343,6 +346,8 @@ def main():
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
     parser.add_argument("--save-tensors", action="store_true")
+    parser.add_argument("--save-only", nargs="+", metavar="PATTERN",
+                        help="save only these tensors (fnmatch patterns), e.g. vae.decode_input")
     args = parser.parse_args()
     if args.sdpa == "no-flash":
         torch.backends.cuda.enable_flash_sdp(False)

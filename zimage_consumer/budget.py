@@ -28,9 +28,12 @@ staging buffer not yet copied, the disk) are the runtime's.
 """
 
 from dataclasses import asdict, dataclass, field
+import functools
 import json
 import math
 from pathlib import Path
+
+import torch
 
 from .streaming import DEVICE_ALIGN, FILE_ALIGN, MERGE_GAP, spread_order
 from .weights import index_directory
@@ -154,6 +157,7 @@ class Inventory:
     refiners: list  # context refiners: first step only
     base: Item
     vae: Item
+    vae_config: str = "{}"  # the VAE's config.json, for the dry runs of the exact decode
 
     @classmethod
     def from_snapshot(cls, snapshot, transformer_dir=None, text_encoder_dir=None):
@@ -177,7 +181,9 @@ class Inventory:
         base = _item("dit.base", [r for n, r in refs.items() if not n.startswith(blocks)])
         refs = index_directory(snapshot / "vae")
         vae = _item("vae.decoder", [r for n, r in refs.items() if n.startswith("decoder.")])
-        return cls(text, dit, refiners, base, vae)
+        vae_config = json.dumps(json.loads((snapshot / "vae" / "config.json").read_text(encoding="utf-8")),
+                                sort_keys=True)
+        return cls(text, dit, refiners, base, vae, vae_config)
 
     @property
     def units(self):
@@ -216,23 +222,18 @@ class Machine:
     decode_extra_s: float = 0.15  # decode phase around the decoder: weights, allocator, synchronization
     vae_a: float = 0.55
     vae_b: float = 0.06
-    # Exact decode (overflow pool). Device and host memory together, per output
-    # pixel; when it does not fit, at least the largest convolution workspace (input
-    # plus output of a 256-channel full-resolution convolution) ends up in host RAM.
-    # Measured on the VAST over 1024², 1536², 2048² and VRAM limits of 0.8-5 GiB.
-    decode_fit_bytes_per_pixel: float = 2920  # below this much VRAM per pixel the decode overflows
-    decode_bytes_per_pixel: float = 3200
-    decode_min_host_per_pixel: float = 1040
     base_rss: int = int(2.35 * GiB)  # process RAM without the weight cache and the decode (staging included)
     pin_s_per_GiB: float = 0.2  # registering new cache memory with the driver
     other_s: float = 0.4  # pipeline outside the three phases: latents, image, PNG
-    # Exact decode, seconds per GiB of decode memory in mapped host RAM. Which tensors
-    # land there changes from one budget to the next (cuDNN workspaces are written
-    # many times, host writes cross PCIe slowly), so the time is a range:
-    # typical, then low and high factors.
-    overflow_s_per_GiB: float = 8.0
-    overflow_low: float = 0.5
-    overflow_high: float = 1.7
+    # Exact decode planned operation by operation (decode.py): what it costs beyond
+    # the decode in VRAM. Copies between VRAM and mapped host RAM, kernels reading
+    # and writing host RAM directly, pinning the host buffers (pin_s_per_GiB), and
+    # convolutions whose cuDNN workspace alone does not fit in VRAM (slow: the
+    # kernels write it across PCIe many times), per GiB of workspace.
+    decode_move_Bps: float = 4.5e9
+    decode_read_Bps: float = 13e9
+    decode_write_Bps: float = 2.7e9
+    decode_scratch_s_per_GiB: float = 3.5
     measured: dict = field(default_factory=dict)  # raw calibration results
 
     def block_seconds(self, tokens):
@@ -317,13 +318,38 @@ class Infeasible(ValueError):
         self.needs = needs  # e.g. {"ram_GiB": 9.7} or {"vram_GiB": 3.2}
 
 
-def decode_host_bytes(width, height, vae_limit, machine):
-    """Exact decode: bytes of mapped host RAM, when the decode does not fit ``vae_limit``."""
-    pixels = width * height
-    if machine.decode_fit_bytes_per_pixel * pixels <= vae_limit:
-        return 0
-    need = int(machine.decode_bytes_per_pixel * pixels)
-    return max(need - vae_limit, int(machine.decode_min_host_per_pixel * pixels))
+def decode_plan(inventory, width, height, vae_limit):
+    """The exact decode's decisions under ``vae_limit`` bytes of VRAM (a dry run of
+    ``decode.PlannedDecode``, which makes the same decisions when it runs)."""
+    return _decode_plan(inventory.vae_config, width // 8, height // 8, vae_limit // MiB)
+
+
+@functools.lru_cache(maxsize=256)
+def _decode_plan(config, latent_w, latent_h, limit_mib):
+    from .decode import PlannedDecode
+    with torch.inference_mode():
+        return PlannedDecode.plan(_meta_decoder(config), (1, 16, latent_h, latent_w), limit_mib * MiB)
+
+
+@functools.lru_cache(maxsize=4)
+def _meta_decoder(config):
+    from diffusers import AutoencoderKL
+    with torch.device("meta"):
+        return AutoencoderKL.from_config(json.loads(config)).decoder.eval()
+
+
+def decode_host_bytes(plan):
+    """Host RAM of an exact decode: its planned tensors plus a workspace that did not fit."""
+    return plan["host_peak_bytes"] + plan["scratch_peak_bytes"]
+
+
+def decode_seconds(plan, machine):
+    """Seconds the exact decode adds to the decode in VRAM."""
+    return (machine.pin_s_per_GiB * plan["pinned_bytes"] / GiB
+            + plan["moved_bytes"] / machine.decode_move_Bps
+            + plan["host_read_bytes"] / machine.decode_read_Bps
+            + plan["host_write_bytes"] / machine.decode_write_Bps
+            + machine.decode_scratch_s_per_GiB * plan["scratch_bytes"] / GiB)
 
 
 def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_cache_blocks, prompt_cached=False,
@@ -348,10 +374,11 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
     cache_bytes = sum(u.host_bytes for u in cached)
-    vae_limit = max(0, cap - inventory.vae.device_bytes)
-    decode_host = decode_host_bytes(width, height, vae_limit, machine) if vae_tiling == "exact" else 0
+    vae_limit = max(0, cap - inventory.vae.device_bytes - _latent_bytes(width, height))
+    decode = decode_plan(inventory, width, height, vae_limit) if vae_tiling == "exact" else None
+    decode_host = decode_host_bytes(decode) if decode else 0
     estimate = _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached,
-                         decode_host, prompt_cached, cached_now)
+                         decode, prompt_cached, cached_now)
     return {
         "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
                     "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling},
@@ -362,9 +389,18 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                    "ram_cache_MiB": cache_bytes // MiB},
         "memory": {"vram_peak_MiB": (machine.context_bytes + cap) // MiB,
                    "ram_peak_MiB": (machine.base_rss + cache_bytes + decode_host) // MiB,
-                   "decode_host_MiB": decode_host // MiB},
+                   "decode_host_MiB": decode_host // MiB,
+                   # VRAM in use when a workspace sits in host RAM: PyTorch counts host
+                   # segments against the device, so this must stay under its total.
+                   "decode_device_need_MiB": ((decode or {}).get("scratch_device_need_bytes", 0)
+                                              + inventory.vae.device_bytes) // MiB},
+        "decode_plan": {k: v // MiB if k.endswith("_bytes") else v for k, v in (decode or {}).items()},
         **estimate,
     }
+
+
+def _latent_bytes(width, height):
+    return 16 * (width // 8) * (height // 8) * 2
 
 
 def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_TOKENS):
@@ -392,6 +428,14 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         raise Infeasible(f"VRAM: {width}x{height} needs at least {least:.1f} GiB "
                          f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
     probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens)
+    need = probe["memory"]["decode_device_need_MiB"] * MiB
+    if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
+        # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
+        # counts it against the device: more VRAM keeps it in VRAM instead.
+        least = (machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB + inventory.vae.device_bytes
+                 + _latent_bytes(width, height) + probe["decode_plan"]["scratch_peak_bytes"] * MiB + 128 * MiB)
+        raise Infeasible(f"VRAM: the exact decode of {width}x{height} needs at least {least / GiB:.1f} GiB "
+                         f"(its largest cuDNN workspace)", {"vram_GiB": round(least / GiB, 2)})
     fixed = probe["memory"]["ram_peak_MiB"] * MiB + RAM_MARGIN
     if ram_gib * GiB < fixed:
         decode = probe["memory"]["decode_host_MiB"] / 1024
@@ -412,7 +456,7 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     return best
 
 
-def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decode_host,
+def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decode_plan,
               prompt_cached, cached_now):
     warm = {u.name for u in cached}
     # Units entering the cache (all of them in the first image of a process) are read
@@ -452,14 +496,16 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     step = steady[-1] - steady[-2] + machine.step_extra_s
     denoise = first + (STEPS - 1) * step  # the resident loads come before the first step
 
-    # VAE decode: full frame; exact mode pays for the part in mapped host RAM.
+    # VAE decode: full frame; the exact mode pays for what its plan puts in host RAM.
+    # A workspace in host RAM is the least predictable part: the range is on it.
     pixels = width * height
-    overflow = machine.overflow_s_per_GiB * decode_host / GiB
-    decode = machine.vae_seconds(pixels) + machine.decode_extra_s + overflow
+    extra = decode_seconds(decode_plan, machine) if decode_plan else 0.0
+    scratch = machine.decode_scratch_s_per_GiB * decode_plan["scratch_bytes"] / GiB if decode_plan else 0.0
+    decode = machine.vae_seconds(pixels) + machine.decode_extra_s + extra
     pin = machine.pin_s_per_GiB * sum(u.host_bytes for u in cached if u.name not in present) / GiB
     total = text + load + denoise + decode + machine.other_s + pin
-    low = total - overflow * (1 - machine.overflow_low)
-    high = total + overflow * (machine.overflow_high - 1)
+    low = total - 0.15 * extra - 0.25 * scratch
+    high = total + 0.15 * extra + 0.5 * scratch
     return {"seconds": {"encode": round(text, 2), "load": round(load, 2), "denoise": round(denoise, 2),
                         "total_range": [round(low, 1), round(high, 1)],
                         "step": round(step, 3),

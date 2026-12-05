@@ -9,7 +9,7 @@ Fino alla Fase 4 restava un buco: la decode VAE. Con un budget di VRAM stretto n
 Prove ed esecuzioni sono del 4 dicembre 2026, sulla VAST (RTX 3060 12 GB, budget emulato con il limite dell'allocatore). Manifest, log dei confronti e tabella per immagine sono in [evidence/esatto](evidence/esatto/).
 
 **In sintesi:**
-- Con `--vae-tiling exact` la decode è a pieno formato, identica all'originale con qualsiasi budget di VRAM.
+- Con `--vae-tiling exact` la decode è a pieno formato, identica all'originale con qualsiasi budget di VRAM. Le misure di questa pagina sono del pool; la decode pianificata che lo ha sostituito è in [decode.md](decode.md).
 - Quello che non entra in VRAM va in RAM *pinned* mappata nello spazio della GPU. Il prezzo è il tempo di decode: 15–48 s a 1536² invece di 2,3 s, 32–88 s a 2048² invece di 4,3 s.
 - Il corpus completo (40 immagini) e tutta la matrice di budget sono identici bit per bit all'originale.
 
@@ -103,7 +103,7 @@ Più VRAM non vuol dire sempre una decode più veloce. A 1536² la decode è pi�
 
 Una scelta più accorta di cosa mettere in RAM potrebbe ridurre il tempo. Va studiata insieme al modello dei tempi.
 
-**Aggiornamento.** La causa è spiegata in [budget.md](budget.md#la-decode-esatta-ad-alta-risoluzione): gli spazi di lavoro di cuDNN finiti in RAM mappata, che i kernel scrivono a 2,7 GB/s. Il pianificatore dà per questa decode un intervallo di tempo.
+**Aggiornamento.** La causa è spiegata in [budget.md](budget.md#la-decode-esatta-ad-alta-risoluzione): gli spazi di lavoro di cuDNN finiti in RAM mappata, che i kernel scrivono a 2,7 GB/s. Dal 5 dicembre `--vae-tiling exact` usa la decode pianificata ([decode.md](decode.md)): stessi bit, tempi regolari e molto più brevi, e niente più pool tranne quando uno spazio di lavoro da solo non entra in VRAM.
 
 ## Riprodurre
 

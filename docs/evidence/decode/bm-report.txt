@@ -1,0 +1,28 @@
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout
+bm-v5.5-r4         cat-512-s42            |     20.5               21 |    3.52   3.6    4.0 |       1.1 | 10r 3s 3dit 0txt
+bm-v5.5-r4         hanfu-1024-s42         |     26.6               27 |    3.58   3.6    4.0 |       1.1 | 9r 3s 3dit 0txt
+bm-v5.5-r4         neon_sign-wide-s42     |     26.0               26 |    3.65   3.6    4.0 |       1.1 | 9r 3s 3dit 0txt
+bm-v5.5-r4-hr      hanfu-1536-s42         |     63.8               62 |    3.62   3.6    4.0 |       1.1 | 7r 3s 1dit 0txt
+bm-v5.5-r8         cat-512-s42            |     15.3               16 |    7.63   7.6    8.0 |       5.2 | 10r 3s 15dit 0txt
+bm-v5.5-r8         hanfu-1024-s42         |     26.7               27 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt
+bm-v5.5-r8         neon_sign-wide-s42     |     26.1               26 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt
+bm-v5.5-r8-hr      hanfu-1536-s42         |     66.7               65 |    7.63   7.6    8.0 |       5.1 | 7r 3s 4dit 16txt
+bm-v5.5-r8-hr      hanfu-2048-s42         |    134.3    132 (131-134) |    7.67   7.6    8.0 |       1.1 | 4r 3s 0dit 2txt
+bm-v5.5-r12        cat-512-s42            |     18.3               19 |   11.60  11.6   12.0 |       9.1 | 10r 3s 17dit 14txt
+bm-v5.5-r12        hanfu-1024-s42         |     25.4               26 |   11.67  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt
+bm-v5.5-r12        neon_sign-wide-s42     |     24.8               26 |   11.70  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt
+bm-v5.5-r12-hr     hanfu-1536-s42         |     69.3               68 |   11.54  11.5   12.0 |       9.0 | 7r 3s 5dit 35txt
+bm-v5.5-r12-hr     hanfu-2048-s42         |    133.0    131 (130-132) |   11.81  11.7   12.0 |       5.3 | 4r 3s 0dit 24txt
+bm-v4.0-r6         cat-512-s42            |     20.5               22 |    5.61   5.6    6.0 |       3.1 | 6r 3s 9dit 0txt
+bm-v4.0-r6         hanfu-1024-s42         |     26.3               27 |    5.69   5.6    6.0 |       3.1 | 5r 3s 9dit 0txt
+bm-v4.0-r6         neon_sign-wide-s42     |     25.7               26 |    5.69   5.6    6.0 |       3.1 | 5r 3s 9dit 0txt
+bm-v4.0-r6-hr      hanfu-1536-s42         |     67.5       66 (66-67) |    5.59   5.7    6.0 |       1.0 | 3r 3s 0dit 1txt
+bm-v3.5-r10        cat-512-s42            |     17.6               18 |    9.65   9.6   10.0 |       7.2 | 4r 3s 21dit 0txt
+bm-v3.5-r10        hanfu-1024-s42         |     25.6               27 |    9.72   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt
+bm-v3.5-r10        neon_sign-wide-s42     |     25.0               26 |    9.73   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt
+bm-v3.5-r10-hr     hanfu-1536-s42         |     70.0       69 (68-70) |    9.54   9.6   10.0 |       4.9 | 1r 3s 1dit 20txt
+bm-v3.0-r12        cat-512-s42            |     18.9               20 |   11.58  11.6   12.0 |       9.1 | 3r 3s 22dit 5txt
+bm-v3.0-r12        hanfu-1024-s42         |     25.3               26 |   11.66  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt
+bm-v3.0-r12        neon_sign-wide-s42     |     24.7               25 |   11.67  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt
+bm-v3.0-r12-hr     hanfu-1536-s42         |     73.2       72 (72-74) |   11.53  11.6   12.0 |       6.9 | 0r 3s 3dit 27txt
+bm-v3.0-r12-hr     hanfu-2048-s42         |    186.1    178 (164-197) |   11.53  11.6   12.0 |       0.1 | 0r 1s 0dit 0txt

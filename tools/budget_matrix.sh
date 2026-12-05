@@ -10,10 +10,10 @@ MACHINE=$1
 PY=${PY:-.venv/bin/python}
 CAPTURE="$PY tools/capture.py models/Z-Image-Turbo"
 NORMAL="cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42"
-HIGHRES="hanfu-1536-s42"
+HIGHRES="hanfu-1536-s42 hanfu-2048-s42"
 ALLOW="--allow-missing text.hidden_states.*"
 
-for config in ${CONFIGS:-5.5:4 5.5:8 5.5:12 4.0:6 3.5:10}; do
+for config in ${CONFIGS:-5.5:4 5.5:8 5.5:12 4.0:6 3.5:10 3.0:12}; do
     vram=${config%%:*}; ram=${config##*:}
     run=runs/bm-v$vram-r$ram
     rm -rf $run $run-hr

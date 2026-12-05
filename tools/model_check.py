@@ -64,6 +64,12 @@ def least_squares(rows, columns):
     return [float(c) for c in coefficients[:columns]]
 
 
+def decode_host_MiB(vae):
+    """Host RAM of an exact decode: the overflow pool's (earlier runs) or the planned
+    decode's (decode.py)."""
+    return (vae.get("overflow_peak_host_MiB", 0) or 0) + vae.get("host_peak_MiB", 0) + vae.get("scratch_peak_MiB", 0)
+
+
 def fit(args, rows):
     machine = budget.Machine(name=args.name)
     machine.context_bytes = int(statistics.median(r["context_MiB"] for r in rows) * MiB)
@@ -82,7 +88,7 @@ def fit(args, rows):
     decodes = {}
     for r in rows:
         vae = r["vae"]
-        if vae is None or vae.get("tiled") or vae.get("retried_tiled") or vae.get("overflow_peak_host_MiB", 0):
+        if vae is None or vae.get("tiled") or vae.get("retried_tiled") or decode_host_MiB(vae):
             continue
         decodes.setdefault(r["width"] * r["height"] / 1e6, []).append(r["seconds"]["decode"])
     machine.decode_extra_s = 0.0  # the fit below includes it in vae_c
@@ -94,7 +100,7 @@ def fit(args, rows):
         machine.vae_a, machine.vae_b = fit_quadratic([(p, statistics.median(v)) for p, v in decodes.items()])
     # Process RAM besides the weight cache and the exact decode's host memory.
     rest = [r["memory"]["process_peak_rss_GiB"] * GiB - (r["ram_cache_MiB"] or 0) * MiB
-            - (r["vae"] or {}).get("overflow_peak_host_MiB", 0) * MiB for r in rows]
+            - decode_host_MiB(r["vae"] or {}) * MiB for r in rows]
     machine.base_rss = int(statistics.median(rest))
     fills = [r["io"]["pin_seconds"] / (r["io"]["cache_fill_bytes"] / GiB) for r in rows
              if r["io"].get("cache_fill_bytes", 0) > GiB]

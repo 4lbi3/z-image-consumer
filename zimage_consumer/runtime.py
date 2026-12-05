@@ -23,7 +23,6 @@ tokenized prompt, in memory and optionally on disk.
 
 import collections
 from contextlib import contextmanager
-import functools
 import hashlib
 import json
 from pathlib import Path
@@ -32,13 +31,14 @@ import time
 import torch
 from accelerate import init_empty_weights
 from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, ZImagePipeline, ZImageTransformer2DModel
+from diffusers.models.autoencoders.vae import DecoderOutput
 from transformers import Qwen2Tokenizer, Qwen3Config, Qwen3Model
 from transformers.modeling_outputs import BaseModelOutputWithPast
 
 from safetensors.torch import load_file, save_file
 
 from . import budget
-from .overflow import OverflowPool
+from .decode import PlannedDecode
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
@@ -242,7 +242,10 @@ class StreamedAutoencoderKL(AutoencoderKL):
         latents = args[0] if args else kwargs["z"]
         with self.runtime.decode_phase(latents) as phase:
             if phase["exact"]:
-                return self.runtime.decode_exact(functools.partial(super().decode, *args, **kwargs), phase)
+                return_dict = kwargs.get("return_dict", args[1] if len(args) > 1 else True)
+                assert self.post_quant_conv is None and latents.shape[0] == 1
+                sample = self.runtime.decode_exact(latents, phase)
+                return DecoderOutput(sample=sample) if return_dict else (sample,)
             try:
                 return super().decode(*args, **kwargs)
             except torch.OutOfMemoryError:
@@ -275,8 +278,9 @@ class ConsumerRuntime:
         once when the estimate is well above the budget, otherwise it tries the full
         frame and retries in tiles on out-of-memory. ``off`` never, ``on`` always.
         ``exact`` decodes the full frame with the first-choice cuDNN algorithms at
-        any budget: what does not fit in VRAM goes to mapped host RAM (slower), so
-        no allocation fails and cuDNN never falls back (see ``overflow.py``).
+        any budget, operation by operation: what does not fit in VRAM goes to mapped
+        host RAM (slower), and cuDNN's workspace stays in VRAM, so no allocation fails
+        and cuDNN never falls back (see ``decode.py``).
 
         ``expandable_segments`` sets the PyTorch allocator option of that name. Under
         the VRAM cap, large token counts (2048x2048) otherwise fail on fragmentation
@@ -313,7 +317,7 @@ class ConsumerRuntime:
         self.cap_fraction = self.allocator_cap / total if cap_allocator else None
         if cap_allocator:
             torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
-        self.overflow = OverflowPool() if vae_tiling == "exact" else None
+        self.planned_decode = None  # built with the VAE, for vae_tiling="exact"
 
         self._build_text_encoder()
         self._build_transformer()
@@ -621,18 +625,17 @@ class ConsumerRuntime:
             record["seconds"] = round(time.monotonic() - started, 3)
             self.plans.append(record)
 
-    def decode_exact(self, decode, record):
-        """Run ``decode`` in the overflow pool, with the VRAM the budget leaves."""
-        limit = max(0, self.allocator_cap - torch.cuda.memory_reserved())
-        if self.cap_fraction is not None:  # the pool keeps to the budget itself
-            torch.cuda.set_per_process_memory_fraction(1.0)
-        try:
-            result = self.overflow.run(limit, decode)
-        finally:
-            if self.cap_fraction is not None:
-                torch.cuda.set_per_process_memory_fraction(self.cap_fraction)
+    def decode_exact(self, latents, record):
+        """The full-frame decode planned operation by operation (``decode.py``), with
+        the VRAM the budget leaves: the original's bits under any budget."""
+        limit = max(0, self.allocator_cap - torch.cuda.memory_allocated())
+        if self.planned_decode is None:
+            self.planned_decode = PlannedDecode(self.vae.decoder)
+        self.planned_decode.cap_fraction = self.cap_fraction
+        result = self.planned_decode(latents, limit)
         record["device_limit_MiB"] = limit // MiB
-        record.update(self.overflow.report())
+        record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
+                       for key, value in self.planned_decode.report().items()})
         return result
 
     def take_report(self):

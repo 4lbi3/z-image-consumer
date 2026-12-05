@@ -74,7 +74,7 @@ L'errore è quasi tutto nelle situazioni di passaggio: la prima immagine di un p
 
 ## La decode esatta ad alta risoluzione
 
-In modalità esatta la decode a pieno formato che non entra in VRAM usa RAM mappata (vedi [esatto.md](esatto.md)). Restava un'anomalia: a volte più VRAM rendeva la decode più lenta. Ora è spiegata, ma non si elimina con una regola semplice.
+In modalità esatta la decode a pieno formato che non entra in VRAM usa RAM mappata (vedi [esatto.md](esatto.md)). Restava un'anomalia: a volte più VRAM rendeva la decode più lenta. La spiegazione è sotto; non si eliminava con una regola semplice, e la soluzione è stata pianificare la decode ([decode.md](decode.md)).
 
 **La causa.** Una convoluzione bf16 NCHW chiede a cuDNN uno spazio di lavoro grande quanto il suo ingresso più la sua uscita: cuDNN calcola in NHWC e traspone entrambi. A 1536² la convoluzione dell'upsampler a 256 canali chiede 2,3 GiB, quelle a 128 canali 1,1–1,7 GiB. I kernel scrivono e rileggono quello spazio molte volte. Se finisce in RAM mappata, una convoluzione passa da 40 ms a 1,5–6,6 s. Le attivazioni invece vengono scritte e lette circa una volta per operazione.
 
@@ -89,30 +89,19 @@ Due misure sulla VAST (RTX 3060, PCIe 3.0 x16):
 
 La RAM *write-combined* (`cudaHostAllocWriteCombined`) dà esattamente gli stessi numeri.
 
-**Che cosa finisce in RAM dipende da dettagli.** L'allocatore di PyTorch riusa i blocchi liberati, quindi lo stesso tensore cade in VRAM o in RAM a seconda della storia delle allocazioni precedenti. Una mappa di 45 decode (1024², 1536², 2048²; limite di VRAM da 0,8 a 5 GiB) lo mostra. Tutte le decode sono identiche bit per bit, ma a 1536² il tempo va da 6 a 48 s e a 2048² da 32 a 100 s, senza un andamento regolare con la VRAM.
+**Con il pool, che cosa finisce in RAM dipende da dettagli.** L'allocatore di PyTorch riusa i blocchi liberati, quindi lo stesso tensore cade in VRAM o in RAM a seconda della storia delle allocazioni precedenti. Una mappa di 45 decode (1024², 1536², 2048²; limite di VRAM da 0,8 a 5 GiB) lo mostra. Tutte le decode sono identiche bit per bit, ma a 1536² il tempo va da 6 a 48 s e a 2048² da 32 a 100 s, senza un andamento regolare con la VRAM.
 
 **Una regola provata e scartata.** Riservare la VRAM agli spazi di lavoro, riconoscendoli dalla dimensione durante ogni convoluzione, manda più attivazioni in RAM. Le scritture lente le rendono care, e la frammentazione aumenta la memoria totale. Il risultato è più lento in 16 casi su 26 e non più regolare. Il codice non è stato tenuto.
 
-**Il modello.** La RAM della decode è prevista per eccesso e il tempo come intervallo:
+**La soluzione: la decode pianificata** ([decode.md](decode.md)). Il decoder viene eseguito operazione per operazione con gli stessi kernel, e ogni operazione decide prima dove stanno i suoi tensori: lo spazio di lavoro di cuDNN resta in VRAM, le attivazioni che non entrano vanno in RAM con una copia o vengono scritte lì una volta sola. Tutte le 97 decode di prova sono identiche all'originale; a 2048² con 5 GiB di VRAM la decode passa da 32 a 9,8 s e il tempo diventa regolare.
 
-- **RAM:** se la decode non entra, va in RAM `3200 byte × pixel − VRAM disponibile`, ma almeno `1040 byte × pixel`, lo spazio di lavoro più grande. Sulla mappa la previsione non è mai sotto la misura e la supera al massimo di 2,1 GiB (a 2048²).
-- **Tempo:** decode in VRAM, più 8,2 s per GiB in RAM (valore calibrato sulla VAST), con un intervallo da 0,5× a 1,7× su quella parte. Il valore viene da una decode di prova della calibrazione: 1024² con 0,8 GiB di VRAM, che sulla VAST costa per GiB quanto il caso tipico a 1536² e 2048².
-
-Il pianificatore lo dice esplicitamente:
-
-```
-1536x1536  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
-  transformer: 7 resident blocks, 3 slots, 9344 tokens
-  RAM cache: 2.9 GiB (3 transformer blocks, 6 text layers)
-  peaks: VRAM 5.1 GiB, RAM 7.6 GiB (decode 2.2 GiB in RAM)
-  time: 82 s = encode 2.0 + denoise 55.9 (step 6.89, compute) + decode 21.2; between 72 and 96 s (exact decode in RAM)
-```
-
-**Come si potrebbe fare meglio.** Si potrebbe sostituire l'allocazione automatica con una decode pianificata: eseguire il decoder modulo per modulo, con gli stessi kernel, decidendo dove tiene i tensori. Gli spazi di lavoro resterebbero sempre in VRAM, e le attivazioni che non entrano verrebbero spostate in RAM con copie DMA (13 GB/s) invece di essere scritte direttamente dai kernel. Il tempo diventerebbe regolare e probabilmente molto più breve. Resta un limite fisico: a 2048² la convoluzione dell'upsampler da sola chiede 4 GiB di spazio di lavoro più 4 GiB tra ingresso e uscita.
+**Il modello.** Il pianificatore esegue la decode a secco (`PlannedDecode.plan`, sugli stessi limiti del runtime) e ne ricava la RAM host e i byte che attraversano il PCIe; il tempo è la decode in VRAM più quei trasferimenti, alle velocità della calibrazione. Sulla matrice della VAST l'errore mediano è +7,0%, quasi sempre per eccesso. L'unico caso lento resta quello fisico: una convoluzione il cui spazio di lavoro da solo supera la VRAM disponibile (1536² sotto circa 2,3 GiB, 2048² sotto circa 4 GiB di VRAM per la decode).
 
 ## Il pianificatore al comando, sulla VAST
 
 [`tools/budget_matrix.sh`](../tools/budget_matrix.sh) dà al runtime solo il budget: `capture.py --vram-budget-gib V --ram-gib R --machine profilo.json`. Prima di ogni immagine `budget.plan` sceglie la cache e il runtime la applica. Il profilo è quello prodotto da `tools/calibrate.py` sulla VAST. In ogni processo le risoluzioni si alternano (512², 1024², 1344×768, poi 1536² in un processo a parte), quindi la cache si riorganizza tra un'immagine e l'altra.
+
+La prima matrice, del 4 dicembre, usava ancora il pool per la decode esatta; quella con la decode pianificata è nella sezione successiva.
 
 | VRAM | RAM | Identiche all'originale | RSS massimo (previsto) | Totale misurato / previsto |
 |---:|---:|---|---:|---|
@@ -129,6 +118,25 @@ Tempi in secondi. Report completo e manifest in [evidence/budget](evidence/budge
 - **Tempi:** fuori dalla decode esatta in RAM, previsione e misura differiscono al massimo del 5%.
 - **I due casi con l'asterisco.** A 3,5 GiB la decode 1024² entrava in VRAM, mentre il modello la dava per esclusa. Dopo questa matrice la soglia è diventata `2920 byte × pixel` di VRAM: con la soglia nuova la previsione è 25 s per entrambi.
 - **A 1536² la decode in RAM cade sempre dentro l'intervallo previsto.** La previsione di RAM è prudente: con la regola finale, 1536² con 4 GiB di VRAM e 6 GiB di RAM verrebbe rifiutata (ne chiede 6,3), anche se la misura si è fermata a 5,8.
+
+## Con la decode pianificata, sulla VAST
+
+La stessa matrice, il 5 dicembre, con la decode pianificata ([decode.md](decode.md)), il profilo ricalibrato e una 2048² in ogni configurazione. Tempi in secondi. Report e manifest in [evidence/decode](evidence/decode/).
+
+| VRAM | RAM | Identiche | RSS massimo (previsto) | 512² · 1024² · wide | 1536² | 2048² |
+|---:|---:|---|---:|---|---|---|
+| 5,5 GiB | 4 GiB | 4/4 | 3,65 (3,6) | 20,5/21 · 26,6/27 · 26,0/26 | 63,8/62 | rifiutata: servono 6,7 GiB di RAM |
+| 5,5 GiB | 8 GiB | 5/5 | 7,71 (7,6) | 15,3/16 · 26,7/27 · 26,1/26 | 66,7/65 | 134,3/132 |
+| 5,5 GiB | 12 GiB | 5/5 | 11,81 (11,7) | 18,3/19 · 25,4/26 · 24,8/26 | 69,3/68 | 133,0/131 |
+| 4,0 GiB | 6 GiB | 4/4 | 5,69 (5,6) | 20,5/22 · 26,3/27 · 25,7/26 | 67,5/66 | rifiutata: servono 11,7 GiB |
+| 3,5 GiB | 10 GiB | 4/4 | 9,73 (9,6) | 17,6/18 · 25,6/27 · 25,0/26 | 70,0/69 | rifiutata: servono 11,7 GiB |
+| 3,0 GiB | 12 GiB | 5/5 | 11,67 (11,6) | 18,9/20 · 25,3/26 · 24,7/25 | 73,2/72 | 186,1/178 (164–197) |
+
+- **Bit:** 27 immagini su 27 identiche all'originale.
+- **RAM:** sempre sotto il budget; la previsione sbaglia al massimo di 0,15 GiB. Nella prima esecuzione di questa matrice, a 3,0/12 il processo era arrivato a 12,85 GiB a 2048²: la decode teneva in RAM buffer pinnati già liberi. Ora li rilascia prima di pinnarne di nuovi, e il pianificatore conta il massimo di quelli tenuti; a 3,0/12 la RSS è 11,53 GiB.
+- **Tempi:** previsione e misura differiscono al massimo del 7%; la 2048² più lenta (3,0/12, con lo spazio di lavoro in RAM) cade dentro l'intervallo previsto. 1536² costa ora 64–73 s invece di 77–87 s.
+- **1536² con 5,5 GiB di VRAM e 4 GiB di RAM** ora entra: la decode pianificata chiede molta meno RAM del pool.
+- **2048²** richiede almeno 4 GiB di RAM per la decode con 5,5 GiB di VRAM; con 3,0–4,0 GiB di VRAM la decode ha lo spazio di lavoro in RAM e ne servono 9. Il pianificatore lo dice prima di partire.
 
 ## Sul portatile
 
@@ -175,4 +183,4 @@ Tempi previsti per un'immagine 1024² sul portatile, in secondi (`python -m zima
 | 5,5 GiB | 38 | 31 | 30 | 29 | 28 | 28 |
 | 6,0 GiB | 37 | 31 | 30 | 29 | 29 | 28 |
 
-Il salto tra 4,0 e 4,5 GiB di VRAM è la decode 1024², che sotto 4,5 GiB non entra più e va in RAM mappata. A 2048² la modalità esatta chiede almeno 10,6 GiB di RAM, 8,2 dei quali per la decode: sul portatile, con 11–12 GiB liberi, è al limite. Sono i due punti dove la decode pianificata (sopra) cambierebbe di più.
+Il salto tra 4,0 e 4,5 GiB di VRAM è la decode 1024², che sotto 4,5 GiB non entra più e va in RAM mappata. A 2048² la modalità esatta chiede almeno 10,6 GiB di RAM, 8,2 dei quali per la decode: sul portatile, con 11–12 GiB liberi, è al limite. Sono i due punti che la decode pianificata ha cambiato di più: la decode 1024² resta tutta in VRAM con almeno 2,2 GiB lasciati alla decode, e la 2048² chiede 4 GiB di RAM invece di 8,2 con almeno 4,1 GiB (soglie in [decode.md](decode.md)). La tabella del portatile va rifatta dopo una nuova calibrazione lì, che misuri le velocità della decode.

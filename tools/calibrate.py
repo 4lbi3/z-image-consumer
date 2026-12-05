@@ -163,27 +163,71 @@ def measure_decodes(snapshot, sizes):
     return times
 
 
-def measure_overflow(snapshot, machine, size=1024, limit=800 * MiB):
-    """Exact decode with little VRAM: seconds per GiB that goes to mapped host RAM.
-
-    The probe (1024x1024 under 0.8 GiB) puts about 2.2 GiB in host RAM; on the VAST
-    its cost per GiB is the typical one of the 1536 and 2048 decodes."""
-    from diffusers import AutoencoderKL
-    from zimage_consumer.overflow import OverflowPool
-    vae = AutoencoderKL.from_pretrained(snapshot / "vae", torch_dtype=torch.bfloat16)
-    vae.encoder = None
-    vae = vae.cuda().eval()
-    z = torch.randn(1, 16, size // 8, size // 8, device="cuda", dtype=torch.bfloat16)
-    pool = OverflowPool()
-    with torch.inference_mode():
+def _best(function, repeat=3):
+    best = float("inf")
+    for _ in range(repeat):
         torch.cuda.synchronize()
         started = time.perf_counter()
-        pool.run(limit, lambda: vae.decode(z).sample)
-        seconds = time.perf_counter() - started
-    del vae, z
+        function()
+        torch.cuda.synchronize()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def measure_decode_paths(size=1024 * MiB):
+    """The transfers of the exact decode (decode.py): copies between VRAM and mapped
+    host RAM, kernels reading and writing mapped host RAM, and a convolution whose
+    cuDNN workspace is in host RAM (128 channels at 1024x1024: 512 MiB of workspace,
+    allocated and pinned as in the decode)."""
+    from zimage_consumer.decode import HostMemory
+    from zimage_consumer.overflow import OverflowPool
+    host = HostMemory()
+    h = host.empty((size // 2,))
+    d = torch.empty(size // 2, dtype=torch.bfloat16, device="cuda").normal_()
+    move = 2 * size / (_best(lambda: h.copy_(d)) + _best(lambda: d.copy_(h)))
+    read = size / _best(lambda: h.sum())
+    write = size / _best(lambda: h.fill_(1.0))
+    del h, d
+    host.clear()
+    conv = torch.nn.Conv2d(128, 128, 3, padding=1).to("cuda", torch.bfloat16)
+    x = torch.randn(1, 128, 1024, 1024, device="cuda", dtype=torch.bfloat16)
+    pool = OverflowPool()
+    with torch.inference_mode():
+        in_vram = _best(lambda: conv(x))
+        # Device memory for the output (allocated first), the workspace beyond it.
+        in_host = _best(lambda: pool.run(x.nbytes + 32 * MiB, lambda: conv(x)))
+    workspace = 2 * x.nbytes
+    del conv, x
     torch.cuda.empty_cache()
-    host = budget.decode_host_bytes(size, size, limit, machine)
-    return seconds, (seconds - machine.vae_seconds(size * size)) / (host / GiB), pool.report()
+    return {"move_Bps": move, "read_Bps": read, "write_Bps": write,
+            "scratch_s_per_GiB": max(0.0, in_host - in_vram) / (workspace / GiB),
+            "scratch_probe": {"vram_s": in_vram, "host_s": in_host, "pool": pool.report()}}
+
+
+def measure_decode_probe(snapshot, machine, size=1024, limit=GiB):
+    """One planned exact decode (random latents: the time does not depend on the
+    values) with copies, kernels writing host RAM and one workspace in host RAM.
+    Copies and host writes in the decode are slower than alone, interleaved with
+    the computation (2-2.5x on the VAST): their rates are scaled to match the probe."""
+    from diffusers import AutoencoderKL
+    from zimage_consumer.decode import PlannedDecode
+    vae = AutoencoderKL.from_pretrained(snapshot / "vae", torch_dtype=torch.bfloat16)
+    decoder = vae.decoder.to("cuda").eval()
+    del vae
+    z = torch.randn(1, 16, size // 8, size // 8, device="cuda", dtype=torch.bfloat16)
+    planned = PlannedDecode(decoder)
+    with torch.inference_mode():
+        planned(z, limit)  # cuDNN's plans for these shapes
+        seconds = _best(lambda: planned(z, limit), repeat=2)
+    plan = planned.report()
+    del decoder, z, planned
+    torch.cuda.empty_cache()
+    fixed = (machine.vae_seconds(size * size) + machine.pin_s_per_GiB * plan["pinned_bytes"] / GiB
+             + plan["host_read_bytes"] / machine.decode_read_Bps
+             + machine.decode_scratch_s_per_GiB * plan["scratch_bytes"] / GiB)
+    transfers = plan["moved_bytes"] / machine.decode_move_Bps + plan["host_write_bytes"] / machine.decode_write_Bps
+    factor = max(1.0, (seconds - fixed) / transfers) if transfers else 1.0
+    return seconds, factor, plan
 
 
 def fit_power(points):
@@ -250,17 +294,25 @@ def main():
     # Only sizes far from the VRAM limit: close to it cuDNN falls back to another
     # algorithm and the time is no longer the full-frame decode's.
     free = torch.cuda.mem_get_info()[0]
-    sizes = [s for s in (512, 768, 1024, 1280) if machine.decode_bytes_per_pixel * s * s < 0.6 * free]
+    sizes = [s for s in (512, 768, 1024, 1280) if 3200 * s * s < 0.6 * free]  # bytes per pixel of the decode
     decodes = measure_decodes(args.snapshot, sizes)
     if len(decodes) >= 3:
         machine.vae_c, machine.vae_a, machine.vae_b = fit_with_constant([(p / 1e6, s) for p, s in decodes.items()])
     print("VAE decode: " + ", ".join(f"{int(p ** 0.5)}² {s:.2f} s" for p, s in decodes.items()), flush=True)
     measured.update({"block_s_by_tokens": blocks, "decode_s_by_pixels": decodes})
 
-    seconds, machine.overflow_s_per_GiB, report = measure_overflow(args.snapshot, machine)
-    measured["overflow_probe"] = {"seconds": seconds, **report}
-    print(f"exact decode 1024² in 0.8 GiB of VRAM: {seconds:.1f} s, "
-          f"{machine.overflow_s_per_GiB:.1f} s per GiB in host RAM", flush=True)
+    paths = measure_decode_paths()
+    machine.decode_move_Bps, machine.decode_read_Bps = paths["move_Bps"], paths["read_Bps"]
+    machine.decode_write_Bps, machine.decode_scratch_s_per_GiB = paths["write_Bps"], paths["scratch_s_per_GiB"]
+    seconds, factor, plan = measure_decode_probe(args.snapshot, machine)
+    machine.decode_move_Bps /= factor
+    machine.decode_write_Bps /= factor
+    measured["decode_paths"] = paths
+    measured["decode_probe"] = {"seconds": seconds, "factor": factor, **plan}
+    print(f"exact decode transfers: copies {paths['move_Bps'] / 1e9:.1f} GB/s, kernels reading host RAM "
+          f"{paths['read_Bps'] / 1e9:.1f} GB/s, writing {paths['write_Bps'] / 1e9:.1f} GB/s, "
+          f"workspace in host RAM {paths['scratch_s_per_GiB']:.1f} s/GiB; exact decode 1024² in 1 GiB of VRAM "
+          f"{seconds:.1f} s: copies and host writes {factor:.1f}x slower inside the decode", flush=True)
 
     if not args.quick:
         torch.cuda.empty_cache()
