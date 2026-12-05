@@ -10,7 +10,7 @@ import sys
 
 def main():
     print(f"{'run':18} {'image':22} | {'total s':>8} {'predicted':>16} | {'RSS GiB':>7} {'pred.':>5} {'budget':>6} | "
-          f"{'cache GiB':>9} | layout")
+          f"{'cache GiB':>9} | layout | profile")
     for directory in sys.argv[1:]:
         for path in sorted(Path(directory).glob("*/manifest.json")):
             manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -27,7 +27,16 @@ def main():
                   f"{manifest['seconds']['total']:8.1f} {span:>16} | {rss:7.2f} {plan['memory']['ram_peak_MiB'] / 1024:5.1f} "
                   f"{plan['request']['ram_GiB']:6.1f} | {report.get('ram_cache_MiB', 0) / 1024:9.1f} | "
                   f"{layout['resident_blocks']}r {layout['slots']}s {layout['cached_dit_blocks']}dit "
-                  f"{layout['cached_text_layers']}txt" + ("  OVER BUDGET" if rss > plan["request"]["ram_GiB"] else ""))
+                  f"{layout['cached_text_layers']}txt | {profile(plan)}"
+                  + ("  OVER BUDGET" if rss > plan["request"]["ram_GiB"] else ""))
+
+
+def profile(plan):
+    """Performance mode's weights and decode (exact mode: "exact")."""
+    chosen = plan.get("profile")
+    if not chosen or plan.get("exact", True) and chosen.get("decode", "exact") == "exact" and             chosen.get("dit") == chosen.get("text") == "bf16":
+        return "exact"
+    return f"DiT {chosen['dit']}, text {chosen['text']}, decode {chosen['decode']}" +         (f", +{plan['seconds']['rebuild']:.0f} s rebuild" if "rebuild" in plan["seconds"] else "")
 
 
 if __name__ == "__main__":

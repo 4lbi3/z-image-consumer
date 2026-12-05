@@ -206,6 +206,8 @@ Compared with the table made with the pool ([evidence/budget](evidence/budget/))
 
 The 2048² in exact mode, with 9 GiB of RAM, was not possible on the laptop before. The DiT step at 16,512 tokens is underestimated by 5%: 16.4 s measured against 15.5 predicted.
 
+Later, performance mode's matrix found that the smallest VRAM for 2048² was underestimated: the planner now counts 0.125 MiB of activations per token instead of 0.11, so 2048² needs 3.8 GiB of VRAM on the laptop ([performance.md](performance.md#a-fix-to-the-vram-minimum)).
+
 The same 1536² with 5.8/9 GiB and the pool took 87.8 s. RAM always stays below the budget.
 
 **Bits.** The two 1536² images are identical, in all 109 tensors, to the 1536² images made earlier on the laptop with the pool. They are not identical to the VAST reference, but the difference starts from the initial latents: the noise generated on the GPU changes from one card to another. The decode, instead, is identical to the original on the laptop too, starting from the same latents ([decode.md](decode.md#on-the-laptop)). A full comparison on the laptop still needs a local oracle, that is, the original run on the same card.

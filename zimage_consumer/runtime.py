@@ -38,7 +38,7 @@ from transformers.modeling_outputs import BaseModelOutputWithPast
 from safetensors.torch import load_file, save_file
 
 from . import budget
-from .decode import PlannedDecode
+from .decode import PlannedDecode, combine_reports
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
@@ -241,6 +241,8 @@ class StreamedAutoencoderKL(AutoencoderKL):
     def decode(self, *args, **kwargs):
         latents = args[0] if args else kwargs["z"]
         with self.runtime.decode_phase(latents) as phase:
+            if phase["tiles"]:
+                return self.runtime.decode_tiles(lambda: AutoencoderKL.decode(self, *args, **kwargs), phase)
             if phase["exact"]:
                 return_dict = kwargs.get("return_dict", args[1] if len(args) > 1 else True)
                 assert self.post_quant_conv is None and latents.shape[0] == 1
@@ -280,12 +282,15 @@ class ConsumerRuntime:
         ``exact`` decodes the full frame with the first-choice cuDNN algorithms at
         any budget, operation by operation: what does not fit in VRAM goes to mapped
         host RAM (slower), and cuDNN's workspace stays in VRAM, so no allocation fails
-        and cuDNN never falls back (see ``decode.py``).
+        and cuDNN never falls back (see ``decode.py``). ``tiles`` is diffusers' tiled
+        decode (above 1024x1024; not exact) with every tile decoded as ``exact``
+        decodes: the bits of diffusers' tiled decode, at any budget, with little host
+        RAM. At 1024x1024 and below it is the exact decode.
 
         ``expandable_segments`` sets the PyTorch allocator option of that name. Under
         the VRAM cap, large token counts (2048x2048) otherwise fail on fragmentation
         with memory still free; the option does not change the results."""
-        if vae_tiling not in ("auto", "off", "on", "exact"):
+        if vae_tiling not in ("auto", "off", "on", "exact", "tiles"):
             raise ValueError(vae_tiling)
         self.vae_tiling = vae_tiling
         self.snapshot = Path(snapshot)
@@ -608,20 +613,21 @@ class ConsumerRuntime:
         available = self.allocator_cap - self.vae_unit.device_bytes - 256 * MiB
         too_large = estimate > VAE_TRY_FULL_FACTOR * available
         exact = self.vae_tiling == "exact"
-        tiled = self.vae_tiling == "on" or (self.vae_tiling == "auto" and too_large)
+        tiles = self.vae_tiling == "tiles"
+        tiled = self.vae_tiling == "on" or (self.vae_tiling == "auto" and too_large) or tiles
         if tiled:
             self.vae.enable_tiling()
         else:
             self.vae.disable_tiling()
         buffer = self.engine.load_resident(self.vae_unit)
-        record = {"phase": "vae", "estimate_MiB": estimate // MiB, "tiled": tiled, "exact": exact}
+        record = {"phase": "vae", "estimate_MiB": estimate // MiB, "tiled": tiled, "exact": exact, "tiles": tiles}
         try:
             yield record
         finally:
             self.vae_unit.unbind()
             del buffer
             self._empty_cache()
-            record["tiled"] = bool(self.vae.use_tiling)
+            record["tiled"] = record.get("tile_count", 0) > 1 if tiles else bool(self.vae.use_tiling)
             record["seconds"] = round(time.monotonic() - started, 3)
             self.plans.append(record)
 
@@ -637,6 +643,50 @@ class ConsumerRuntime:
         record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
                        for key, value in self.planned_decode.report().items()})
         return result
+
+    def decode_tiles(self, decode, record):
+        """Run ``decode`` (diffusers' decode with tiling enabled) with every call of the
+        decoder, one per tile or the full frame, made by the planned decode with the
+        VRAM left at that moment. Each tile's result equals ``decoder(tile)`` bit for
+        bit, so the image is diffusers' tiled decode."""
+        if self.planned_decode is None:
+            self.planned_decode = PlannedDecode(self.vae.decoder)
+        self.planned_decode.cap_fraction = self.cap_fraction
+        decoder, reports, limits = self.vae.decoder, [], []
+
+        def forward(z, *args, **kwargs):
+            limit = max(0, self.allocator_cap - torch.cuda.memory_allocated())
+            out = self.planned_decode(z, limit)
+            reports.append(self.planned_decode.report())
+            limits.append(limit)
+            return out
+
+        decoder.forward = forward
+        try:
+            result = decode()
+        finally:
+            del decoder.forward
+        record["tile_count"] = len(reports)
+        record["device_limit_MiB"] = min(limits) // MiB
+        record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
+                       for key, value in combine_reports(reports).items()})
+        return result
+
+    def close(self):
+        """Free what the runtime holds (RAM cache, staging buffers, GPU memory), so that
+        another runtime, with other weights, can be built in the same process."""
+        torch.cuda.synchronize()
+        self.engine.set_cache_plan([])
+        for buffer in self.engine.host.buffers:
+            buffer.close()
+        self.engine.host.buffers = []
+        self.engine.close()
+        if self.planned_decode is not None:
+            self.planned_decode.host.clear()
+            self.planned_decode = None
+        self.pipeline = self.transformer = self.text_encoder = self.vae = None
+        self.text_units = self.dit_step_units = self.refiner_units = []
+        torch.cuda.empty_cache()
 
     def take_report(self):
         report = {"options": self.options, "context_MiB": self.context_bytes // MiB,

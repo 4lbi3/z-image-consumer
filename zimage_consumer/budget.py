@@ -17,8 +17,13 @@ Three inputs:
 
 The configuration rules are the runtime's own (``transformer_layout``,
 ``cache_priority``): the runtime calls the same functions, so what the planner
-predicts is what runs. None of the choices changes the bits of the result: they
-only decide where weights wait and in what order they are copied.
+predicts is what runs. In the exact mode none of the choices changes the bits of
+the result: they only decide where weights wait and in what order they are copied.
+
+The performance mode also chooses a *profile*: the transformer and the text
+encoder in bf16 or in FP8 (``tools/convert_fp8.py``), the VAE decode full frame or
+in tiles. These change the image. A profile that loses more is taken only when it
+saves enough time (``LOSS_PRICE``) or when nothing else fits.
 
 Times come from a simulation of the streaming pipeline (``simulate``), event by
 event: a loader thread reading units from disk or from the RAM cache into two
@@ -51,6 +56,15 @@ STEPS = 8
 CAPTION_TOKENS = 128  # when the prompt is not known: a typical prompt, padded to 32
 PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output)
 RAM_MARGIN = 256 * MiB  # transient host memory: image post-processing, PNG, Python
+# Performance mode: how much each deviation from the original changes the image
+# (docs/performance.md). The tiled decode changes only the borders between tiles
+# (about 42 dB); FP8 weights, of the transformer or of the text encoder alike, make a
+# variant of the image (about 24 dB); both FP8 lose a little more than either.
+LOSS = {"tiles": 1, "fp8": 4, "both_fp8": 1}
+# The price of one unit of loss: a profile is scored as its time times
+# (1 + relative * loss) plus seconds * loss, and the lowest score wins. So a tiled
+# decode must save 2.5% + 0.5 s, FP8 10% + 2 s, against the exact profile.
+LOSS_PRICE = (0.025, 0.5)  # relative, seconds
 
 
 def _round_up(value, multiple):
@@ -193,6 +207,25 @@ class Inventory:
     def staging_bytes(self):
         return STAGING * max(u.host_bytes for u in self.units)
 
+    @property
+    def dit_fp8(self):
+        return any(u.work_bytes for u in self.dit)
+
+    @property
+    def text_fp8(self):
+        return any(u.work_bytes for u in self.text)
+
+    @property
+    def tile_latent(self):
+        """diffusers' tile of the tiled decode, in latent pixels."""
+        config = json.loads(self.vae_config)
+        return int(config.get("sample_size", 1024)) // 2 ** (len(config.get("block_out_channels", [0] * 4)) - 1)
+
+    def mixed(self, dit=None, text=None):
+        """This inventory with the transformer of ``dit`` and the text encoder of ``text``."""
+        dit, text = dit or self, text or self
+        return Inventory(text.text, dit.dit, dit.refiners, dit.base, self.vae, self.vae_config)
+
 
 # ---- machine profile -----------------------------------------------------------------
 
@@ -213,9 +246,12 @@ class Machine:
     step_extra_s: float = 0.08  # every step: embedders, final layer, scheduler, Python
     step0_extra_s: float = 0.8  # first step of an image: the GPU ramps its clocks back up
     text_extra_s: float = 0.1  # text phase outside the layers: tokens, embedding rows
-    # Peak transformer activations: a*tokens + b*tokens^2 bytes (measured; the runtime's
-    # reserve, 0.14 MiB per token, is above it).
-    activation_a: float = 0.11 * MiB
+    # Peak transformer activations: a*tokens + b*tokens^2 bytes. Measured: 0.108 MiB per
+    # token in one block (the same on Linux and Windows), 0.117 in the whole transformer
+    # at 2048² (one slot, nothing resident); the rest covers the allocator's fragmentation
+    # (about 100 MiB at 2048² on the laptop). The runtime's reserve, 0.14 MiB per token,
+    # is above it.
+    activation_a: float = 0.125 * MiB
     activation_b: float = 0.0
     # Full-frame VAE decode in device memory: c + a*Mpixels + b*Mpixels^2 seconds.
     vae_c: float = 0.0
@@ -234,6 +270,10 @@ class Machine:
     decode_read_Bps: float = 13e9
     decode_write_Bps: float = 2.7e9
     decode_scratch_s_per_GiB: float = 3.5
+    # FP8 profile: every use of a quantized unit first writes its weights in bf16 (the
+    # unit's work_bytes) into a work buffer; bytes written per second.
+    dequant_Bps: float = 60e9
+    rebuild_s: float = 3.0  # performance mode: building the runtime again with other weights
     measured: dict = field(default_factory=dict)  # raw calibration results
 
     def block_seconds(self, tokens):
@@ -245,6 +285,9 @@ class Machine:
     def vae_seconds(self, pixels):
         mp = pixels / 1e6
         return self.vae_c + self.vae_a * mp + self.vae_b * mp * mp
+
+    def dequant_seconds(self, item):
+        return item.work_bytes / self.dequant_Bps
 
     def save(self, path):
         Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
@@ -338,6 +381,17 @@ def _meta_decoder(config):
         return AutoencoderKL.from_config(json.loads(config)).decoder.eval()
 
 
+def tiles_plan(inventory, width, height, vae_limit):
+    """The decisions of the tiled decode (``vae_tiling="tiles"``): one planned decode
+    per tile of diffusers' tiled decode, each with the VRAM left once the tiles
+    before it are held. Returns ``[(pixels, plan), ...]``."""
+    from .decode import tile_shapes
+    shapes = tile_shapes(height // 8, width // 8, inventory.tile_latent)
+    held = 2 * sum(3 * 64 * h * w * 2 for h, w in shapes)  # decoded tiles, then their blend
+    limit = max(0, vae_limit - held) if len(shapes) > 1 else vae_limit
+    return [(64 * h * w, _decode_plan(inventory.vae_config, w, h, limit // MiB)) for h, w in shapes]
+
+
 def decode_host_bytes(plan):
     """Host RAM of an exact decode: its planned tensors plus a workspace that did not fit."""
     return plan["host_peak_bytes"] + plan["scratch_peak_bytes"]
@@ -375,10 +429,17 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
     cache_bytes = sum(u.host_bytes for u in cached)
     vae_limit = max(0, cap - inventory.vae.device_bytes - _latent_bytes(width, height))
-    decode = decode_plan(inventory, width, height, vae_limit) if vae_tiling == "exact" else None
-    decode_host = decode_host_bytes(decode) if decode else 0
+    if vae_tiling == "exact":
+        decodes = [(width * height, decode_plan(inventory, width, height, vae_limit))]
+    elif vae_tiling == "tiles":
+        decodes = tiles_plan(inventory, width, height, vae_limit)
+    else:
+        raise ValueError(f"the planner models the exact and the tiles decode, not {vae_tiling!r}")
+    from .decode import combine_reports
+    decode = combine_reports([plan for _, plan in decodes])
+    decode_host = decode_host_bytes(decode)
     estimate = _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached,
-                         decode, prompt_cached, cached_now)
+                         decodes, prompt_cached, cached_now)
     return {
         "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
                     "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling},
@@ -392,9 +453,10 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                    "decode_host_MiB": decode_host // MiB,
                    # VRAM in use when a workspace sits in host RAM: PyTorch counts host
                    # segments against the device, so this must stay under its total.
-                   "decode_device_need_MiB": ((decode or {}).get("scratch_device_need_bytes", 0)
+                   "decode_device_need_MiB": (decode["scratch_device_need_bytes"]
                                               + inventory.vae.device_bytes) // MiB},
-        "decode_plan": {k: v // MiB if k.endswith("_bytes") else v for k, v in (decode or {}).items()},
+        "decode_plan": {"tiles": len(decodes),
+                        **{k: v // MiB if k.endswith("_bytes") else v for k, v in decode.items()}},
         **estimate,
     }
 
@@ -414,49 +476,120 @@ def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_T
     return need / GiB
 
 
+def profile_of(inventory, vae_tiling):
+    return {"dit": "fp8" if inventory.dit_fp8 else "bf16", "text": "fp8" if inventory.text_fp8 else "bf16",
+            "decode": vae_tiling}
+
+
+def loss_of(profile):
+    fp8 = (profile["dit"] == "fp8") + (profile["text"] == "fp8")
+    return (profile["decode"] == "tiles") * LOSS["tiles"] + (fp8 > 0) * LOSS["fp8"] + (fp8 == 2) * LOSS["both_fp8"]
+
+
+def score(result):
+    """Performance mode's ranking: the time, made dearer by the loss of the profile."""
+    loss = loss_of(result["profile"])
+    relative, absolute = LOSS_PRICE
+    return result["seconds"]["total"] * (1 + relative * loss) + absolute * loss
+
+
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
-         caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None):
+         caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``vram_gib`` is the whole-device budget (CUDA context included); ``ram_gib`` the
     process's RAM, everything included. Raises ``Infeasible`` with the minimum
-    needed when the request does not fit."""
-    if mode != "exact":
-        raise NotImplementedError("only the exact mode is planned so far")
+    needed when the request does not fit.
+
+    ``mode="performance"`` also chooses the profile (``result["profile"]``): the
+    transformer and the text encoder from ``inventory`` (bf16) or ``fp8`` (an
+    inventory of the FP8 weights; None: bf16 only), the decode exact or in tiles.
+    The lowest ``score`` wins: a profile that loses more must be faster by ``LOSS_PRICE``.
+    ``loaded``: the profile whose weights the runtime holds now (its RAM cache and
+    prompt cache); another one costs a rebuild and starts with empty caches."""
+    if mode == "exact":
+        result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
+                               caption_tokens, first_image, cached_now)
+        result["request"]["mode"] = mode
+        return result
+    if mode != "performance":
+        raise ValueError(mode)
+    weights = {"bf16": inventory, "fp8": fp8} if fp8 is not None else {"bf16": inventory}
+    single_tile = len(_tile_shapes(inventory, width, height)) == 1
+    candidates, refusals = [], []
+    for dit in weights:
+        for text in weights:
+            mixed = inventory.mixed(weights[dit], weights[text])
+            switch = loaded is not None and (loaded["dit"], loaded["text"]) != (dit, text)
+            for decode in ("exact",) if single_tile else ("exact", "tiles"):
+                try:
+                    result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
+                                           prompt_cached and not switch, caption_tokens, first_image or switch,
+                                           None if switch else cached_now)
+                except Infeasible as error:
+                    refusals.append(error)
+                    continue
+                if switch:
+                    result["seconds"]["rebuild"] = machine.rebuild_s
+                    result["seconds"]["total"] = round(result["seconds"]["total"] + machine.rebuild_s, 2)
+                candidates.append(result)
+    if not candidates:
+        # The refusal of the profile that asks least beyond the budgets
+        budgets = {"vram_GiB": vram_gib, "ram_GiB": ram_gib}
+        raise min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
+                                              for key, need in e.needs.items()))
+    best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"])))
+    best["request"]["mode"] = mode
+    best["alternatives"] = sorted(({**r["profile"], "total": r["seconds"]["total"]} for r in candidates),
+                                  key=lambda a: a["total"])
+    return best
+
+
+def _tile_shapes(inventory, width, height):
+    from .decode import tile_shapes
+    return tile_shapes(height // 8, width // 8, inventory.tile_latent)
+
+
+def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tiling, prompt_cached,
+                  caption_tokens, first_image, cached_now):
     least = minimum_vram_gib(inventory, machine, width, height, caption_tokens)
     if vram_gib < least:
-        raise Infeasible(f"VRAM: {width}x{height} needs at least {least:.1f} GiB "
+        raise Infeasible(f"VRAM: {width}x{height} needs at least {math.ceil(least * 10) / 10:.1f} GiB "
                          f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
-    probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens)
+    probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
+                     vae_tiling=vae_tiling)
     need = probe["memory"]["decode_device_need_MiB"] * MiB
     if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
         # counts it against the device: more VRAM keeps it in VRAM instead.
         least = (machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB + inventory.vae.device_bytes
                  + _latent_bytes(width, height) + probe["decode_plan"]["scratch_peak_bytes"] * MiB + 128 * MiB)
-        raise Infeasible(f"VRAM: the exact decode of {width}x{height} needs at least {least / GiB:.1f} GiB "
+        what = "exact decode" if vae_tiling == "exact" else "tiled decode"
+        raise Infeasible(f"VRAM: the {what} of {width}x{height} needs at least {least / GiB:.1f} GiB "
                          f"(its largest cuDNN workspace)", {"vram_GiB": round(least / GiB, 2)})
     fixed = probe["memory"]["ram_peak_MiB"] * MiB + RAM_MARGIN
     if ram_gib * GiB < fixed:
         decode = probe["memory"]["decode_host_MiB"] / 1024
-        why = "the process without caches" + (f", {decode:.1f} GiB of it for the exact decode" if decode else "")
+        why = "the process without caches" + (f", {decode:.1f} GiB of it for the decode" if decode else "")
         raise Infeasible(f"RAM: {width}x{height} needs at least {fixed / GiB:.1f} GiB ({why})",
                          {"ram_GiB": round(fixed / GiB, 2)})
     cache_budget = int(ram_gib * GiB - fixed)
     best = None
     for need in range(len(inventory.dit) - probe["layout"]["resident_blocks"] + 1):
         result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
-                          caption_tokens, first_image, cached_now=cached_now)
+                          caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now)
         if result["layout"]["cached_dit_blocks"] < need:
             break
         if best is None or result["seconds"]["total"] < best["seconds"]["total"] - 0.01:
             best = result
-    best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": mode,
+    best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": "exact",
                        "prompt_cached": prompt_cached, "caption_tokens": caption_tokens}
+    best["profile"] = profile_of(inventory, vae_tiling)
+    best["exact"] = best["profile"] == {"dit": "bf16", "text": "bf16", "decode": "exact"}
     return best
 
 
-def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decode_plan,
+def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decodes,
               prompt_cached, cached_now):
     warm = {u.name for u in cached}
     # Units entering the cache (all of them in the first image of a process) are read
@@ -470,7 +603,7 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     # Text encoder: streamed layer by layer, compute is small, one pass.
     text = 0.0
     if not prompt_cached:
-        units = [(where(u), u.host_bytes, machine.text_layer_s) for u in inventory.text]
+        units = [(where(u), u.host_bytes, machine.text_layer_s + machine.dequant_seconds(u)) for u in inventory.text]
         text = simulate(units, SLOTS, machine)[-1] + machine.text_extra_s
 
     # Transformer: resident blocks loaded first, then 8 steps; the first also runs the
@@ -485,9 +618,9 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
         for index, item in enumerate(inventory.dit):
             if first and index == 2:
                 refiner = machine.block_seconds(_round_up(caption_tokens, 32))
-                units += [(where(r), r.host_bytes, refiner) for r in inventory.refiners]
+                units += [(where(r), r.host_bytes, refiner + machine.dequant_seconds(r)) for r in inventory.refiners]
             kind = "resident" if item.name in resident else where(item)
-            units.append((kind, item.host_bytes, block))
+            units.append((kind, item.host_bytes, block + machine.dequant_seconds(item)))
         return units
 
     first = simulate(step_units(True), layout["slots"], machine)[-1] + machine.step0_extra_s + machine.step_extra_s
@@ -496,12 +629,12 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     step = steady[-1] - steady[-2] + machine.step_extra_s
     denoise = first + (STEPS - 1) * step  # the resident loads come before the first step
 
-    # VAE decode: full frame; the exact mode pays for what its plan puts in host RAM.
-    # A workspace in host RAM is the least predictable part: the range is on it.
-    pixels = width * height
-    extra = decode_seconds(decode_plan, machine) if decode_plan else 0.0
-    scratch = machine.decode_scratch_s_per_GiB * decode_plan["scratch_bytes"] / GiB if decode_plan else 0.0
-    decode = machine.vae_seconds(pixels) + machine.decode_extra_s + extra
+    # VAE decode, full frame or tile by tile: the decode in VRAM plus what its plans
+    # put in host RAM. A workspace in host RAM is the least predictable part: the
+    # range is on it.
+    extra = sum(decode_seconds(p, machine) for _, p in decodes)
+    scratch = machine.decode_scratch_s_per_GiB * sum(p["scratch_bytes"] for _, p in decodes) / GiB
+    decode = sum(machine.vae_seconds(pixels) for pixels, _ in decodes) + machine.decode_extra_s + extra
     pin = machine.pin_s_per_GiB * sum(u.host_bytes for u in cached if u.name not in present) / GiB
     total = text + load + denoise + decode + machine.other_s + pin
     low = total - 0.15 * extra - 0.25 * scratch
@@ -511,13 +644,16 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
                         "step": round(step, 3),
                         "first_step": round(first, 3), "decode": round(decode, 2),
                         "cache_fill_pin": round(pin, 2), "total": round(total, 2)},
-            "bound": "disk" if step > count * block * 1.05 + machine.step_extra_s else "compute"}
+            "bound": "disk" if step > sum(block + machine.dequant_seconds(u) for u in inventory.dit) * 1.05
+            + machine.step_extra_s else "compute"}
 
 
 def format_plan(result):
     r, l, m, s = result["request"], result["layout"], result["memory"], result["seconds"]
     lines = [
         f"{r['width']}x{r['height']}  VRAM {r['vram_GiB']} GiB  RAM {r['ram_GiB']} GiB  mode {r['mode']}",
+        f"  profile: transformer {result['profile']['dit']}, text encoder {result['profile']['text']}, "
+        f"decode {result['profile']['decode']}" + ("" if result["exact"] else " (not exact)"),
         f"  transformer: {l['resident_blocks']} resident blocks, {l['slots']} slots, {l['tokens']} tokens",
         f"  RAM cache: {l['ram_cache_MiB'] / 1024:.1f} GiB ({l['cached_dit_blocks']} transformer blocks, "
         f"{l['cached_text_layers']} text layers)",
@@ -525,7 +661,7 @@ def format_plan(result):
         + (f" (decode {m['decode_host_MiB'] / 1024:.1f} GiB in RAM)" if m["decode_host_MiB"] else ""),
         f"  time: {s['total']:.0f} s = encode {s['encode']:.1f} + denoise {s['denoise']:.1f} "
         f"(step {s['step']:.2f}, {result['bound']}) + decode {s['decode']:.1f}"
-        + (f"; between {s['total_range'][0]:.0f} and {s['total_range'][1]:.0f} s (exact decode in RAM)"
+        + (f"; between {s['total_range'][0]:.0f} and {s['total_range'][1]:.0f} s (decode partly in host RAM)"
            if s["total_range"][1] > s["total"] + 0.5 else ""),
     ]
     return "\n".join(lines)
@@ -535,14 +671,30 @@ def ceil_gib(value, step=0.5):
     return math.ceil(value / step) * step
 
 
+def fp8_inventory(snapshot, fp8_dir=None):
+    """The inventory of the FP8 weights of ``tools/convert_fp8.py`` (default: the
+    snapshot's directory with ``-fp8``), or None when they are not there."""
+    fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(snapshot) + "-fp8")
+    if not (fp8_dir / "transformer").is_dir() or not (fp8_dir / "text_encoder").is_dir():
+        return None
+    return Inventory.from_snapshot(snapshot, fp8_dir / "transformer", fp8_dir / "text_encoder")
+
+
+def profile_code(profile):
+    """Short tag of a profile: d = FP8 transformer, x = FP8 text encoder, t = tiled decode."""
+    return (("d" if profile["dit"] == "fp8" else "") + ("x" if profile["text"] == "fp8" else "")
+            + ("t" if profile["decode"] == "tiles" else ""))
+
+
 def table(inventory, machine, width, height, vrams, rams, **options):
-    """Seconds per image over a grid of budgets; None where the request does not fit."""
+    """(seconds, profile) per image over a grid of budgets; None where the request does not fit."""
     rows = []
     for vram in vrams:
         row = []
         for ram in rams:
             try:
-                row.append(plan(inventory, machine, width, height, vram, ram, **options)["seconds"]["total"])
+                result = plan(inventory, machine, width, height, vram, ram, **options)
+                row.append((result["seconds"]["total"], result["profile"]))
             except Infeasible:
                 row.append(None)
         rows.append(row)
@@ -562,20 +714,27 @@ def main(argv=None):
     parser.add_argument("--same-prompt", action="store_true", help="the prompt was already encoded")
     parser.add_argument("--first-image", action="store_true", help="first image of the process (cache empty)")
     parser.add_argument("--table", action="store_true", help="seconds over a grid of VRAM and RAM budgets")
+    parser.add_argument("--mode", choices=["exact", "performance"], default="exact")
+    parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     width, height = (int(v) for v in args.size.lower().split("x"))
     inventory = Inventory.from_snapshot(args.snapshot)
     machine = Machine.load(args.machine)
-    options = {"prompt_cached": args.same_prompt, "first_image": args.first_image}
+    options = {"prompt_cached": args.same_prompt, "first_image": args.first_image, "mode": args.mode}
+    if args.mode == "performance":
+        options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
     if args.table:
         vrams = [v / 2 for v in range(6, 13)]  # 3.0 .. 6.0
         rams = [4, 6, 8, 10, 12, 16]
         grid = table(inventory, machine, width, height, vrams, rams, **options)
-        print(f"{width}x{height}, seconds per image ({machine.name}); rows VRAM GiB, columns RAM GiB")
-        print("VRAM " + "".join(f"{r:>7}" for r in rams))
+        print(f"{width}x{height}, {args.mode} mode, seconds per image ({machine.name}); rows VRAM GiB, "
+              f"columns RAM GiB" + ("; d = FP8 transformer, x = FP8 text encoder, t = tiled decode"
+                                    if args.mode == "performance" else ""))
+        print("VRAM " + "".join(f"{r:>8}" for r in rams))
         for vram, row in zip(vrams, grid):
-            print(f"{vram:4.1f} " + "".join(f"{'-' if s is None else round(s):>7}" for s in row))
+            cells = ["-" if c is None else f"{round(c[0])}{profile_code(c[1])}" for c in row]
+            print(f"{vram:4.1f} " + "".join(f"{c:>8}" for c in cells))
         return
     try:
         result = plan(inventory, machine, width, height, args.vram, args.ram, **options)

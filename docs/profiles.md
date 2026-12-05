@@ -82,6 +82,8 @@ Its advantage is **RAM**. On the mixed load of 8 different prompts from Phase 3:
 - **PCIe.** On the laptop the PCIe (Gen4 x4, about 6.5 GB/s estimated) will limit 512² more than on the VAST. There, halving the transferred bytes should matter more. To be measured on the laptop.
 - **Cost.** The images change in the details, and another 9.9 GB on disk are needed.
 
+Performance mode ([performance.md](performance.md)) now makes this choice per image. It also measured the text encoder alone in FP8: it changes the image as much as the transformer does.
+
 ## Text encoder without padding: discarded
 
 The pipeline pads every prompt to 512 tokens. Removing the padding would change the choice of kernels, and with it the bits. The maximum gain, however, is tiny:
@@ -127,7 +129,7 @@ A small reference corpus ([`benchmarks/corpus-highres.json`](../benchmarks/corpu
 | Base (Phases 2 and 3) | yes, bit for bit, up to 1344×768 | always |
 | High resolution | DiT yes; decode at 1536² almost (65 dB), at 2048² tiled (43 dB) | automatic above 1024² |
 | Exact mode (`--vae-tiling exact`) | yes, bit for bit, at every resolution and budget: see [exact.md](exact.md) | bit-identical mode |
-| FP8 (`--transformer-dir`, `--text-encoder-dir`) | no: a variant with different details | scarce RAM, or slow PCIe (to be measured on the laptop) |
+| FP8 (`--transformer-dir`, `--text-encoder-dir`) | no: a variant with different details | chosen by performance mode when it saves at least 10% + 2 s: see [performance.md](performance.md) |
 
 ## Reproduce
 

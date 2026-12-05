@@ -1,0 +1,199 @@
+# Performance mode
+
+Exact mode ([exact.md](exact.md), [budget.md](budget.md)) never changes a bit: a tight budget costs time. Performance mode gives up bit-identity where it buys something, under the same two budgets, VRAM and RAM. Before each image the planner chooses a **profile**:
+
+| Choice | Options | What changes in the image |
+|---|---|---|
+| Transformer (DiT) weights | bf16 or FP8 | the details: a variant of the same image, about 24 dB from the original ([profiles.md](profiles.md#fp8)) |
+| Text encoder weights | bf16 or FP8 | the same as the transformer: a variant, about 24 dB |
+| VAE decode | full frame or in 1024-pixel tiles | only above 1024², at the borders between tiles, about 42 dB |
+
+For scale, the natural variation (the same exact computation with another attention backend) is 32 dB ([profiles.md](profiles.md#how-quality-is-measured)).
+
+The rule agreed for this mode: **a lossy option is taken only when it saves measurable time, or when it makes a request fit that would otherwise be refused.**
+
+## How the planner chooses
+
+For each request the planner evaluates every combination (DiT × text encoder × decode; the tiled decode only when the image is larger than one tile) with the same time and memory model as exact mode, the FP8 weights read from their own safetensors headers. Then:
+
+1. Every profile that fits the budgets gets a loss (`LOSS`): tiled decode 1; FP8, of the transformer or of the text encoder, 4; both in FP8, 5; the exact profile 0.
+2. Its score is its predicted time made dearer by the loss (`LOSS_PRICE`): time × (1 + 2.5% × loss) + 0.5 s × loss. The lowest score wins. Against the exact profile, the tiled decode must save 2.5% + 0.5 s; FP8 must save 10% + 2 s, because it makes a variant of the image, about three times farther from the original than the natural variation.
+3. If no profile fits, the request is refused with the reason of the profile that needs least.
+
+Changing weights means building the runtime again: the RAM cache and the prompt cache start empty, and the plan adds the rebuild (`rebuild_s` in the machine profile, 3 s by default; 2.4 s measured on the laptop). A profile with other weights must therefore save more than that to be chosen.
+
+The time model gains one term: converting FP8 back to bf16 before each use (`dequant_Bps`, measured by `tools/calibrate.py`: 68 GB/s of bf16 on the laptop). On the laptop that is about 6 ms per transformer block, against 88 ms of compute at 1024².
+
+## FP8 at run time
+
+The FP8 weights ([`tools/convert_fp8.py`](../tools/convert_fp8.py)) are float8 e4m3 with a bf16 scale per output row. The runtime streams them as they are, half the bytes of bf16, and converts each matrix into a shared bf16 work buffer just before its block runs (`torch.mul(q.to(bf16), scale, out=work)`). Blocks resident in VRAM also stay in FP8, so about twice as many fit in the same budget.
+
+FP8 helps where the bytes are the limit: little RAM for the cache (more reads from disk), little VRAM (fewer resident blocks), small images (the GPU waits for PCIe). It does not help where the GPU computes: at 1024² with enough RAM, and above.
+
+## The tiled decode is exact too
+
+The tiled decode is diffusers' own (`AutoencoderKL.tiled_decode`: tiles of 128 latents, 1024 pixels, with 25% overlap, blended linearly), so the tiled image is the one the original pipeline makes with `vae.enable_tiling()`. In performance mode every tile goes through the planned decode ([decode.md](decode.md)), so even under a small VRAM limit each tile keeps its bits, and the host RAM needed is that of one 1024² decode.
+
+Checked with `tools/decode_check.py --method tiles`, which compares it with diffusers' tiled decode of the same latents, run without a limit:
+
+| Machine | Images | VRAM for the decode | Identical |
+|---|---|---|---:|
+| VAST, RTX 3060 12 GB | 8 at 1536² and 2048² | 0.5, 1, 2.5, 5 GiB | 32/32 |
+| Laptop, RTX 3060 Laptop 6 GB | 1024² (forced into 4 tiles), 1536², 2048² | 0.4, 1, 2, 4 GiB | 12/12 |
+
+So the only loss of the tiled profile is tiling itself, the same at any budget.
+
+## What the planner chooses
+
+Predicted seconds per image (`python -m zimage_consumer.budget --machine profile.json --size 1024x1024 --table --mode performance`). The letters say what the profile gives up: d = FP8 transformer, x = FP8 text encoder, t = tiled decode; no letter = exact. Exact mode in parentheses, "–" = refused.
+
+### Laptop
+
+**512²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 19 dx (46) | 12 dx (38) | 11 dx (29) | 11 dx (22) |
+| 4.0 GiB | 15 dx (42) | 11 dx (34) | 10 dx (25) | 10 dx (21) |
+| 5.5 GiB | 12 dx (36) | 11 dx (27) | 11 dx (20) | 10 dx (18) |
+
+**1024²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 30 dx (53) | 29 dx (44) | 30 d (35) | 30 (30) |
+| 4.0 GiB | 28 dx (44) | 28 dx (36) | 30 (30) | 28 (28) |
+| 5.5 GiB | 29 dx (38) | 31 (31) | 30 (30) | 28 (28) |
+
+**1536²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 86 t (–) | 85 t (–) | 84 t (138) | 84 t (136) |
+| 3.5 GiB | 66 t (–) | 65 t (–) | 64 t (92) | 64 t (90) |
+| 4.0 GiB | 65 t (–) | 64 t (70) | 63 t (69) | 63 t (68) |
+| 5.5 GiB | 68 (68) | 67 (67) | 66 (66) | 65 (65) |
+
+**2048²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.8 GiB | 147 t (–) | 146 t (–) | 145 t (–) | 145 t (246) |
+| 4.0 GiB | 147 t (–) | 146 t (–) | 145 t (–) | 145 t (246) |
+| 5.0 GiB | 130 t (–) | 129 t (–) | 128 t (–) | 128 t (176) |
+| 6.0 GiB | 130 t (–) | 129 t (–) | 128 t (137) | 128 t (136) |
+
+### VAST
+
+**512²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 11 dx (25) | 10 dx (20) | 9 dx (16) | 10 (10) |
+| 4.0 GiB | 10 dx (23) | 10 dx (18) | 10 d (14) | 10 (10) |
+| 5.5 GiB | 11 dx (20) | 10 dx (16) | 11 (11) | 10 (10) |
+
+**1024²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 27 (27) | 26 (26) | 25 (25) | 25 (25) |
+| 4.0 GiB | 26 (26) | 26 (26) | 25 (25) | 25 (25) |
+| 5.5 GiB | 27 (27) | 26 (26) | 26 (26) | 25 (25) |
+
+**1536²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.0 GiB | 60 t (–) | 60 t (64) | 59 t (64) | 59 t (63) |
+| 3.5 GiB | 60 t (–) | 60 t (63) | 59 t (63) | 59 t (62) |
+| 4.0 GiB | 60 t (–) | 60 t (63) | 59 t (63) | 59 t (62) |
+| 5.5 GiB | 60 (60) | 60 (60) | 59 (59) | 59 (59) |
+
+**2048²**
+
+| VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 12 GiB |
+|---:|---:|---:|---:|---:|
+| 3.8 GiB | 121 t (–) | 120 t (–) | 120 t (–) | 120 t (146) |
+| 4.0 GiB | 121 t (–) | 120 t (–) | 120 t (–) | 120 t (146) |
+| 5.0 GiB | 121 t (–) | 120 t (–) | 120 t (127) | 120 t (126) |
+| 6.0 GiB | 121 t (–) | 121 t (–) | 120 t (127) | 120 t (125) |
+
+On the VAST, with a fast disk and PCIe Gen3 x16, FP8 pays only at 512² with little RAM; on the laptop, at every size up to 1024² when the RAM cannot hold the weights. The tiled decode pays above 1024² wherever the exact decode would need RAM for its workspace or would not fit.
+
+## Measured
+
+`tools/perf_matrix.sh` runs, for each budget, three images in one process (so the planner may switch weights between them) and the 1536² and 2048² in another, then compares them with the original. The budgets are those of exact mode's matrix ([budget.md](budget.md#with-the-planned-decode-on-the-vast)), so every cell has its exact-mode time beside it. Logs in [evidence/performance](evidence/performance/).
+
+### On the VAST
+
+RTX 3060 12 GB, Linux, NVMe at 3.7 GB/s. Seconds measured, exact mode in parentheses (from the exact matrix), and the profile chosen (no letter: exact).
+
+| VRAM | RAM | 512² | 1024² | 1344×768 | 1536² | 2048² | Peak RSS (predicted) |
+|---:|---:|---|---|---|---|---|---:|
+| 5.5 GiB | 4 GiB | **11.0 dx** (20.5) | 29.4\* (26.6) | 26.0 (26.0) | 63.8 (63.8) | **127.2 t** (refused) | 3.78 (3.7) |
+| 5.5 GiB | 8 GiB | 15.4 (15.3) | 26.7 (26.7) | 26.1 (26.1) | 66.7 (66.7) | **126.2 t** (134.3) | 7.79 (7.6) |
+| 5.5 GiB | 12 GiB | 18.4 (18.3) | 25.5 (25.4) | 24.9 (24.8) | 69.4 (69.3) | **125.6 t** (133.0) | 11.70 (11.6) |
+| 4.0 GiB | 6 GiB | **12.3 dx** (20.5) | 31.0\* (26.3) | 24.9 (25.7) | 67.4 (67.5) | **128.9 t** (refused) | 5.80 (5.7) |
+| 3.5 GiB | 10 GiB | 17.6 (17.6) | 25.8 (25.6) | 25.1 (25.0) | 70.1 (70.0) | **134.1 t** (refused) | 9.78 (9.6) |
+| 3.0 GiB | 12 GiB | 19.1 (18.9) | 25.4 (25.3) | 24.7 (24.7) | **69.7 t** (73.2) | **140.7 t** (186.1) | 11.70 (11.6) |
+
+\* After the 512² in FP8, the runtime goes back to bf16: a rebuild (about 3 s) and an empty cache. The planner counts it, and the exact profile is still the better choice.
+
+- **Where it pays:** 512² with little RAM (FP8, −40%), and 2048² in every budget: it now fits in 4 GiB of RAM, where exact mode asks for 6.7–11.7 GiB, and it is 6–25% faster.
+- **Where it does not:** at 1024² and 1344×768 the VAST is limited by compute, and FP8 would not save the 10% its loss costs. These images stay exact.
+- **Bits:** all 21 images whose profile is exact are identical to the original.
+- **Quality:** 512² in FP8 23.0 dB; tiled decode 41.9 dB at 2048², 44.0 dB at 1536².
+- **RAM:** always below the budget, at most 0.18 GiB above the prediction.
+- **Time:** within 7% of the prediction, except 2048² with a single streaming slot (3.0/12: +11%).
+
+### On the laptop
+
+RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s. The original does not run here, so the images are compared with earlier exact-mode runs on the laptop, which are identical to what the original would give on this GPU. Exact-mode times in parentheses where they were measured with the same budget.
+
+| VRAM | RAM | 1024² (2 images) | 1344×768 | 1536² | 2048² | Peak RSS (predicted) |
+|---:|---:|---|---|---|---|---:|
+| 5.8 GiB | 4 GiB | **30.5, 29.8 dx** (42.3) | **29.0 dx** (40.6) | 73.3 | **144.5 t** (refused) | 3.82 (3.7) |
+| 5.8 GiB | 6 GiB | 35.8, 33.9 | 33.0 | 73.5 | **148.3 t** (refused) | 5.75 (5.7) |
+| 4.0 GiB | 6 GiB | **30.7, 29.0 dx** (40.8) | **28.4 dx** (38.3) | **74.2 t** | **177.1 t** (refused) | 5.75 (5.7) |
+| 3.5 GiB | 9 GiB | 40.5, 36.3 | 35.8 | **75.8 t** (99.3) | refused: needs 3.8 GiB of VRAM | 8.75 (8.7) |
+| 3.8 GiB | 9 GiB | | | | **187.6 t** (refused) | 8.74 (8.6) |
+
+- **Where it pays:** with 4–6 GiB of RAM, FP8 makes 1024² 27–30% faster: the laptop's disk is the limit there. 1536² with 3.5 GiB of VRAM is 24% faster tiled, and 2048² runs with 4 GiB of RAM.
+- **Bits:** all 11 images whose profile is exact (in this matrix and in the first one, below) are identical to the earlier exact runs.
+- **Quality:** FP8 22–26 dB at 1024², 21.6 dB at 1344×768; tiled decode 40.8 dB at 1536², 42.7 dB at 2048².
+- **RAM:** always below the budget, at most 0.14 GiB above the prediction.
+- **Time:** the FP8 images are within 7% of the prediction; the others are underestimated by 6–23%, and 2048² with a single streaming slot by 21–25%. The laptop under a long load is slower than in the short calibration: the same 2048² took 131 s of denoising as the first image of a process and 146 s after a 1536².
+
+### Every profile gives one image
+
+The bits of performance mode depend on the profile, not on the budget: across all the runs, the same image with the same profile always has the same PNG (laptop: 16 image-profile pairs over 47 runs; VAST: 14 pairs over 60 runs). The tiled 2048², for example, is the same with 3.0 or 5.5 GiB of VRAM and 4 or 12 GiB of RAM.
+
+### FP8 quality, text encoder included
+
+The first matrix used a looser rule: the most lossless profile within 5% + 0.5 s of the fastest, with the text encoder in FP8 ranked as a smaller loss than the transformer. It chose an FP8 text encoder to save 1–2 s at 1024², and an FP8 transformer that saved nothing, only to avoid a rebuild ([first VAST matrix](evidence/performance/vast-matrix-first-rule.log), [first laptop matrix](evidence/performance/laptop-matrix-first-rule.log)). Measured on the 24 images of [profiles.md](profiles.md), the FP8 text encoder alone changes the image as much as the FP8 transformer:
+
+| 24 images, 512² and 1024², VAST | Median PSNR (min) | Median SSIM (min) | Pixels > 16, median |
+|---|---:|---:|---:|
+| Natural variation (other attention backend) | 33.1 dB (22.6) | 0.979 (0.840) | 3% |
+| FP8 text encoder only | 24.9 dB (17.7) | 0.928 (0.702) | 8% |
+| FP8 transformer only | 24.2 dB (16.8) | 0.909 (0.649) | 12% |
+| Both FP8 | 23.8 dB (17.4) | 0.902 (0.674) | 13% |
+
+(Medians over the 24 images; [profiles.md](profiles.md) gives the medians of the two sizes.) Hence the current rule: any FP8 has the same loss, and must buy 10% + 2 s ([comparison sheet](evidence/performance/grid-fp8-text-encoder.jpg)).
+
+### A fix to the VRAM minimum
+
+The first laptop matrix stopped with an out-of-memory error at 2048² with 3.5 GiB of VRAM: the planner had predicted that one streamed block and the activations fitted, with 2 MiB to spare. The activations of one block are 0.108 MiB per token on both machines; in the whole transformer the peak is 0.117 MiB per token, and on the laptop the allocator adds about 100 MiB of fragmentation ([log](evidence/performance/laptop-2048-oom.txt)). The planner now counts 0.125 MiB per token: 2048² needs 3.8 GiB of VRAM on the laptop (it ran, peak 2.24 GiB allocated of 2.44) and 2.9 GiB on the VAST. The same rule applies to exact mode.
+
+## Use
+
+```sh
+# What performance mode would choose, and the time, for every budget
+uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 --table --mode performance
+# Generate under a budget; the FP8 weights are expected in SNAPSHOT-fp8 (or --fp8-dir)
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/perf \
+    --runtime consumer --mode performance --vram-budget-gib 5.8 --ram-gib 6 --machine profile.json
+# The matrix of this page
+tools/perf_matrix.sh profile.json
+```

@@ -431,3 +431,31 @@ class PlannedDecode:
                 "scratch_ops": self.scratch_ops, "scratch_bytes": self.scratch_bytes,
                 "scratch_peak_bytes": self.scratch_peak, "scratch_device_need_bytes": self.scratch_need,
                 "device_peak_bytes": max((e["device_MiB"] for e in self.log), default=0) * MiB}
+
+
+# ---- tiles -----------------------------------------------------------------------------
+
+# diffusers' AutoencoderKL tiling: tiles of sample_size pixels (1024 for this VAE) with
+# a quarter of overlap, used when the latents are larger than one tile.
+TILE_OVERLAP = 0.25
+
+
+def tile_shapes(latent_h, latent_w, tile_latent):
+    """Latent shapes of the decoder calls of diffusers' tiled decode, in order (the
+    whole latent when it fits one tile, as diffusers then does not tile)."""
+    if latent_h <= tile_latent and latent_w <= tile_latent:
+        return [(latent_h, latent_w)]
+    stride = int(tile_latent * (1 - TILE_OVERLAP))
+    return [(min(tile_latent, latent_h - i), min(tile_latent, latent_w - j))
+            for i in range(0, latent_h, stride) for j in range(0, latent_w, stride)]
+
+
+def combine_reports(reports):
+    """One report for several planned decodes run one after the other (the tiles):
+    traffic adds up, peaks are the largest."""
+    summed = ("pinned_bytes", "moved_bytes", "host_read_bytes", "host_write_bytes", "scratch_ops", "scratch_bytes")
+    peaks = ("host_peak_bytes", "host_live_peak_bytes", "scratch_peak_bytes", "scratch_device_need_bytes",
+             "device_peak_bytes")
+    combined = {key: sum(r[key] for r in reports) for key in summed}
+    combined.update({key: max(r[key] for r in reports) for key in peaks})
+    return combined

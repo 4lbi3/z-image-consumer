@@ -2,7 +2,7 @@
 
 Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
 
-> Status: research prototype, December 2026. The exact mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet.
+> Status: research prototype, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified; there is no user interface yet.
 
 ## What it does
 
@@ -13,10 +13,10 @@ The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf
 - **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors so that cuDNN's workspace always stays in VRAM. This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
 - **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
 
-Two modes are planned:
+Two modes:
 
-- **Exact** (done): bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
-- **Performance** (next): every optimization that reduces memory and time, without bit-identity (FP8 weights, tiled VAE, and so on).
+- **Exact**: bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
+- **Performance**: before each image the planner may choose FP8 weights for the transformer and the text encoder, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact.
 
 ## How "exact" is verified
 
@@ -47,6 +47,17 @@ RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe at about 2 GB/s, exact mode, one image 
 
 The laptop mostly waits for the disk: each step reads the transformer weights that are not in the RAM cache. More RAM for the cache, or a faster SSD, is what makes it faster.
 
+Performance mode on the same laptop, against exact mode with the same budget:
+
+| Image | VRAM / RAM budget | Exact | Performance | Chosen | Quality vs exact |
+|---|---|---:|---:|---|---|
+| 1024² | 5.8 / 4 GiB | 41–42 s | 29–31 s | FP8 transformer and text encoder | a variant, 22–26 dB |
+| 1536² | 3.5 / 9 GiB | 99 s | 76 s | tiled decode | 41 dB |
+| 2048² | 5.8 / 4 GiB | refused | 145–154 s | tiled decode | 43 dB |
+| 1024² | 5.8 / 6 GiB | 31–36 s | the same | exact | identical |
+
+The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
+
 ## Requirements
 
 - An NVIDIA GPU with at least 6 GB of VRAM. Tested on an RTX 3060 12 GB (Linux) and an RTX 3060 Laptop 6 GB (Windows 11).
@@ -70,6 +81,11 @@ uv run python -m zimage_consumer.budget --machine profile.json --size 1536x1536 
 uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/demo \
     --runtime consumer --vram-budget-gib 5.5 --ram-gib 9 --machine profile.json \
     --vae-tiling exact --items hanfu-1024-s42
+# Performance mode: FP8 weights (about 10 GB more on disk) and the planner's choice
+uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
+uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
+uv run python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/fast \
+    --runtime consumer --mode performance --vram-budget-gib 5.5 --ram-gib 4 --machine profile.json
 ```
 
 Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simpler command-line and a UI are planned.
@@ -86,12 +102,13 @@ Prompts, sizes and seeds come from a corpus file (`benchmarks/*.json`). A simple
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
+| [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
 
 ## Roadmap
 
 1. Exact mode under every budget: **done**.
 2. VRAM/RAM budget planner with a time estimate: **done**.
-3. Performance mode.
+3. Performance mode: **done**.
 4. User interface, a local reference oracle for the laptop, release.
 
 ## License

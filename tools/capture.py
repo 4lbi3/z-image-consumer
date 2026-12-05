@@ -19,6 +19,7 @@ timings and memory peaks (process RSS, PyTorch allocator and whole device).
 
 import argparse
 import faulthandler
+import gc
 import fnmatch
 import signal
 import hashlib
@@ -325,6 +326,10 @@ def main():
                         help="consumer: RAM budget of the whole process; the planner (zimage_consumer.budget) "
                              "sizes the cache for each image. Needs --machine")
     parser.add_argument("--machine", type=Path, help="consumer: machine profile from tools/calibrate.py")
+    parser.add_argument("--mode", choices=["exact", "performance"], default="exact",
+                        help="consumer with --ram-gib: performance lets the planner choose FP8 weights and the "
+                             "tiled decode (not exact) when they save time")
+    parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
     parser.add_argument("--cache-policy", choices=["adaptive", "dit-first", "planned"], default="adaptive",
@@ -356,6 +361,8 @@ def main():
 
     if args.ram_gib is not None and (args.machine is None or args.runtime != "consumer"):
         parser.error("--ram-gib needs --runtime consumer and --machine")
+    if args.mode == "performance" and (args.ram_gib is None or args.transformer_dir or args.text_encoder_dir):
+        parser.error("--mode performance needs --ram-gib, and chooses the weights itself")
     corpus = expand_corpus(json.loads(args.corpus.read_text(encoding="utf-8")))
     if args.items:
         by_id = {item["id"]: item for item in corpus}
@@ -375,27 +382,56 @@ def main():
     load_seconds = time.monotonic() - load_start
     env = environment(args)
     planner = None
+    fp8 = loaded = None
     if args.ram_gib is not None:
         from zimage_consumer import budget
         planner = (budget.Inventory.from_snapshot(args.snapshot, args.transformer_dir, args.text_encoder_dir),
                    budget.Machine.load(args.machine))
+        if args.mode == "performance":
+            fp8 = budget.fp8_inventory(args.snapshot, args.fp8_dir)
+            fp8_dir = args.fp8_dir or Path(str(args.snapshot) + "-fp8")
     try:
         for index, item in enumerate(corpus):
             out = args.output / item["id"]
             plan = None
+            rebuild = None
             if planner is not None:
                 caption = runtime.caption_tokens(item["prompt"])
                 try:
                     plan = budget.plan(*planner, item["width"], item["height"], args.vram_budget_gib, args.ram_gib,
-                                       caption_tokens=caption, cached_now=runtime.cached_units())
+                                       caption_tokens=caption, cached_now=runtime.cached_units(), mode=args.mode,
+                                       fp8=fp8, loaded=loaded)
                 except budget.Infeasible as error:
                     print(f"{item['id']}: skipped, does not fit: {error.reason}", flush=True)
                     continue
+                if args.mode == "performance":
+                    profile = plan["profile"]
+                    weights = {"dit": profile["dit"], "text": profile["text"]}
+                    if weights != (loaded or {"dit": "bf16", "text": "bf16"}):
+                        # Other weights: a new runtime (the old one's caches are freed first).
+                        rebuild = time.monotonic()
+                        runtime.close()
+                        runtime = pipe = None
+                        gc.collect()
+                        args.transformer_dir = fp8_dir / "transformer" if profile["dit"] == "fp8" else None
+                        args.text_encoder_dir = fp8_dir / "text_encoder" if profile["text"] == "fp8" else None
+                        runtime = load_consumer(args.snapshot, args)
+                        pipe = runtime.pipeline
+                        args.transformer_dir = args.text_encoder_dir = None
+                        rebuild = time.monotonic() - rebuild
+                        if loaded is None:  # the first weights of the process: part of the load
+                            load_seconds += rebuild
+                            rebuild = None
+                    loaded = weights
+                    runtime.vae_tiling = profile["decode"]
                 runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
                 print(budget.format_plan(plan), flush=True)
             manifest = run_item(pipe, item, out, args, sampler)
             if plan is not None:
                 manifest["plan"] = plan
+            if rebuild is not None:  # part of this image's time, as the plan counts it
+                manifest["seconds"]["rebuild"] = round(rebuild, 3)
+                manifest["seconds"]["total"] = round(manifest["seconds"]["total"] + rebuild, 3)
             manifest["environment"] = env
             manifest["load_seconds"] = round(load_seconds, 1)
             manifest["position_in_process"] = index

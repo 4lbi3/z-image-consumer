@@ -51,6 +51,19 @@ def measure_context():
     return total, total - free - torch.cuda.memory_reserved()
 
 
+def measure_dequant(rows=10240, columns=3840):
+    """FP8 profile: bf16 bytes per second written by the dequantization of the runtime
+    (``Unit.bind``: ``q.to(bfloat16) * scale`` into the work buffer), on a matrix the
+    size of a transformer feed-forward weight."""
+    q = torch.randn(rows, columns, device="cuda").to(torch.float8_e4m3fn)
+    scale = torch.rand(rows, 1, device="cuda").to(torch.bfloat16)
+    out = torch.empty(rows, columns, device="cuda", dtype=torch.bfloat16)
+    seconds = _best(lambda: torch.mul(q.to(torch.bfloat16), scale, out=out), repeat=5)
+    del q, scale, out
+    torch.cuda.empty_cache()
+    return rows * columns * 2 / seconds
+
+
 def measure_copies():
     size = GiB
     started = time.perf_counter()
@@ -296,6 +309,8 @@ def main():
 
     machine.h2d_Bps, pin = measure_copies()
     machine.pin_s_per_GiB = pin
+    machine.dequant_Bps = measure_dequant()
+    print(f"FP8 dequantization {machine.dequant_Bps / 1e9:.0f} GB/s of bf16", flush=True)
     print(f"host to device {machine.h2d_Bps / 1e9:.1f} GB/s, pinning {pin:.2f} s/GiB", flush=True)
 
     machine.disk_Bps = measure_disk(args.snapshot)
