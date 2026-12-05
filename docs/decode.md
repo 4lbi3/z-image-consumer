@@ -108,15 +108,44 @@ pinnati × pin_s_per_GiB + copiati / decode_move_Bps + letti / decode_read_Bps
 - lettura e scrittura di un kernel in RAM mappata;
 - una convoluzione 1024² con lo spazio di lavoro in RAM.
 
-Dentro la decode, però, copie e scritture sono più lente che da sole: 2,2–2,4 volte sulla VAST a seconda dell'esecuzione, perché si intrecciano col calcolo. Per questo la calibrazione esegue anche una decode pianificata di prova (1024² con 1 GiB di VRAM) e corregge con quel fattore le due velocità.
+Dentro la decode, però, copie e scritture sono più lente che da sole, perché si intrecciano col calcolo. Anche una convoluzione con lo spazio di lavoro in RAM costa più che nella prova isolata. Per questo la calibrazione esegue due decode pianificate di prova, entrambe a 1024²:
+- **con 1,2 GiB di VRAM**, solo copie e scritture in RAM: dà il fattore di correzione delle due velocità (1,2 sulla VAST, 1,0 sul portatile);
+- **con 1 GiB**, con in più uno spazio di lavoro in RAM: alza la velocità dello spazio di lavoro fino al tempo misurato (da 2,4 a 3,6 s/GiB sulla VAST, da 4,4 a 11,8 sul portatile).
 
-[`tools/decode_fit.py`](../tools/decode_fit.py) confronta il modello con la matrice ([fit-check.txt](evidence/decode/fit-check.txt), [fit-check-fitted.txt](evidence/decode/fit-check-fitted.txt)):
+La prima versione della calibrazione usava solo la seconda prova e attribuiva tutto il tempo in più a copie e scritture, 2,4 volte più lente sulla VAST e 4,7 sul portatile. Sulle decode senza spazio di lavoro in RAM, le più comuni, sovrastimava fino al 60% sul portatile.
+
+[`tools/decode_fit.py`](../tools/decode_fit.py) confronta il modello con la matrice della VAST ([fit-check.txt](evidence/decode/fit-check.txt), [fit-check-fitted.txt](evidence/decode/fit-check-fitted.txt)):
 
 | Profilo | Errore mediano | 90° percentile |
 |---|---:|---:|
-| Calibrato (VAST: copie 2,9 GB/s, scritture 1,1 GB/s, spazio di lavoro 2,35 s/GiB) | +7,0% | 31,8% |
+| Calibrato (VAST: copie 5,6 GB/s, scritture 2,1 GB/s, spazio di lavoro 3,6 s/GiB) | +0,7% | 24,5% |
+| Prima calibrazione, con una sola prova | +7,0% | 31,8% |
 | Ricavato dalla matrice stessa (copie 2,0 GB/s, scritture 1,7 GB/s, spazio di lavoro 2,5 s/GiB) | +1,0% | 18,7% |
 
-Il profilo calibrato sbaglia quasi sempre per eccesso, cioè dalla parte sicura per il pianificatore. Gli errori maggiori sono sulle decode brevi, dove pesano poco sul tempo dell'immagine: per esempio 4,1 s previsti contro 2,9 s misurati a 1536² con 4 GiB. Sulle decode lunghe l'errore resta sotto il 10%: a 2048² con 1,5 GiB, 93,9 s previsti contro 88,8 s misurati.
+Con il profilo calibrato le decode senza spazio di lavoro in RAM stanno entro il 15%, per esempio 9,9 s previsti contro 9,8 s misurati a 2048² con 5 GiB. Quelle con molte convoluzioni con lo spazio di lavoro in RAM sono sovrastimate fino al 27%: a 2048² con 1,5 GiB, 112,6 s previsti contro 88,7 s misurati. È la parte sicura per il pianificatore.
 
 La RAM prevista è il massimo dei tensori pianificati più lo spazio di lavoro in RAM: un limite superiore.
+
+## Sul portatile
+
+RTX 3060 Laptop 6 GB, Windows 11, 5 dicembre 2026. Dati in [evidence/decode](evidence/decode/) (file `laptop-*`).
+
+**Bit.** [`tools/decode_check.py`](../tools/decode_check.py) decodifica i latenti salvati sulla VAST e confronta con gli SHA-256 dell'originale sulla VAST. Il risultato:
+- la decode di diffusers e 9 decode pianificate (1024² con 2–0,6 GiB, 1536² con 4,5–2 GiB, 2048² con 4,6 e 3 GiB) sono tutte identiche;
+- lo sono anche i casi con lo spazio di lavoro in RAM;
+- i buffer `cudaHostAlloc` visti tramite `__cuda_array_interface__` funzionano su Windows come su Linux;
+- l'esecuzione a secco prende le stesse decisioni di quella vera in tutti i 9 casi.
+
+| Decode | VRAM | Portatile | VAST | Previsto (portatile) |
+|---|---:|---:|---:|---:|
+| 1024² | 2 GiB | 1,6 s | 1,6 s | 1,6 s |
+| 1024² | 1 GiB | 12,9 s | 7,4 s | 16,1 s |
+| 1536² | 4–4,5 GiB | 3,4–3,6 s | 2,9 s | 3,5 s |
+| 1536² | 3 GiB | 5,5 s | 5,1 s | 5,1 s |
+| 1536² | 2 GiB | 30,9 s | 16,4 s | 36,1 s |
+| 2048² | 4,6 GiB (VAST 4,5) | 12,2 s | 11,1 s | 10,9 s |
+| 2048² | 3 GiB | 82,0 s | 46,2 s | 139,6 s |
+
+Senza spazio di lavoro in RAM il portatile è vicino alla VAST, e il modello sbaglia di poco (−11% … +2%). Con lo spazio di lavoro in RAM il portatile è circa 2 volte più lento: un kernel che legge la RAM mappata ci va a 2,6 GB/s contro 13,2. In questo caso il modello sovrastima, dal 17 all'82%.
+
+Il motivo è che il costo per GiB dello spazio di lavoro in RAM non è costante. La prova di calibrazione ha una sola convoluzione da 1 GiB, che costa 11,8 s/GiB nel processo di calibrazione e circa 9 s/GiB da sola. Le convoluzioni più grandi della 2048² costano circa 6 s/GiB. Il pianificatore resta dalla parte sicura, ma per questo caso dà tempi pessimisti.

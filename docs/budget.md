@@ -95,7 +95,7 @@ La RAM *write-combined* (`cudaHostAllocWriteCombined`) dà esattamente gli stess
 
 **La soluzione: la decode pianificata** ([decode.md](decode.md)). Il decoder viene eseguito operazione per operazione con gli stessi kernel, e ogni operazione decide prima dove stanno i suoi tensori: lo spazio di lavoro di cuDNN resta in VRAM, le attivazioni che non entrano vanno in RAM con una copia o vengono scritte lì una volta sola. Tutte le 97 decode di prova sono identiche all'originale; a 2048² con 5 GiB di VRAM la decode passa da 32 a 9,8 s e il tempo diventa regolare.
 
-**Il modello.** Il pianificatore esegue la decode a secco (`PlannedDecode.plan`, sugli stessi limiti del runtime) e ne ricava la RAM host e i byte che attraversano il PCIe; il tempo è la decode in VRAM più quei trasferimenti, alle velocità della calibrazione. Sulla matrice della VAST l'errore mediano è +7,0%, quasi sempre per eccesso. L'unico caso lento resta quello fisico: una convoluzione il cui spazio di lavoro da solo supera la VRAM disponibile (1536² sotto circa 2,3 GiB, 2048² sotto circa 4 GiB di VRAM per la decode).
+**Il modello.** Il pianificatore esegue la decode a secco (`PlannedDecode.plan`, sugli stessi limiti del runtime) e ne ricava la RAM host e i byte che attraversano il PCIe; il tempo è la decode in VRAM più quei trasferimenti, alle velocità della calibrazione. Sulla matrice della VAST l'errore mediano è +0,7%; le decode con lo spazio di lavoro in RAM sono sovrastimate fino al 27%. L'unico caso lento resta quello fisico: una convoluzione il cui spazio di lavoro da solo supera la VRAM disponibile (1536² sotto circa 2,3 GiB, 2048² sotto circa 4 GiB di VRAM per la decode).
 
 ## Il pianificatore al comando, sulla VAST
 
@@ -121,7 +121,7 @@ Tempi in secondi. Report completo e manifest in [evidence/budget](evidence/budge
 
 ## Con la decode pianificata, sulla VAST
 
-La stessa matrice, il 5 dicembre, con la decode pianificata ([decode.md](decode.md)), il profilo ricalibrato e una 2048² in ogni configurazione. Tempi in secondi. Report e manifest in [evidence/decode](evidence/decode/).
+La stessa matrice, il 5 dicembre, con la decode pianificata ([decode.md](decode.md)), il profilo ricalibrato e una 2048² in ogni configurazione. Le previsioni vengono dalla prima calibrazione della decode, con una sola decode di prova; la calibrazione attuale ne usa due e cambia solo il tempo previsto della decode. Tempi in secondi. Report e manifest in [evidence/decode](evidence/decode/).
 
 | VRAM | RAM | Identiche | RSS massimo (previsto) | 512² · 1024² · wide | 1536² | 2048² |
 |---:|---:|---|---:|---|---|---|
@@ -173,14 +173,39 @@ Due correzioni sono nate qui:
 
 Su tutte le 11 immagini del portatile, rigiocate nel modello con la loro configurazione ([laptop-check.txt](evidence/budget/laptop-check.txt)): totale +5,2% di mediana e 18,9% al 90° percentile; RAM −0,7% e 4,7%. L'errore grande è nella decode esatta e nelle prime immagini dei processi.
 
-Tempi previsti per un'immagine 1024² sul portatile, in secondi (`python -m zimage_consumer.budget --machine profilo.json --size 1024x1024 --table`):
+Tempi previsti sul portatile con la calibrazione del 5 dicembre, quella con la decode pianificata (`python -m zimage_consumer.budget --machine profilo.json --size 1024x1024 --table`), in secondi; «–» = rifiutata per la RAM:
 
 | VRAM \ RAM | 4 GiB | 6 GiB | 8 GiB | 10 GiB | 12 GiB | 16 GiB |
 |---:|---:|---:|---:|---:|---:|---:|
-| 3,0 GiB | – | 69 | 60 | 53 | 52 | 50 |
-| 4,0 GiB | 64 | 55 | 47 | 44 | 43 | 42 |
-| 4,5 GiB | 42 | 33 | 30 | 29 | 28 | 28 |
-| 5,5 GiB | 38 | 31 | 30 | 29 | 28 | 28 |
-| 6,0 GiB | 37 | 31 | 30 | 29 | 29 | 28 |
+| **1024²** | | | | | | |
+| 3,0 GiB | 55 | 46 | 37 | 31 | 30 | 29 |
+| 4,0 GiB | 46 | 37 | 30 | 29 | 28 | 27 |
+| 5,5 GiB | 40 | 31 | 30 | 29 | 28 | 28 |
+| **1536²** | | | | | | |
+| 3,0 GiB | – | – | 160 | 159 | 158 | 158 |
+| 3,5 GiB | – | – | 101 | 100 | 99 | 98 |
+| 4,0 GiB | – | 70 | 69 | 68 | 68 | 68 |
+| 5,5 GiB | 69 | 68 | 67 | 66 | 66 | 66 |
+| **2048²** | | | | | | |
+| 4,0 GiB | – | – | – | – | 287 | 285 |
+| 5,0–5,5 GiB | – | – | – | – | 193 | 191 |
+| 6,0 GiB | – | – | 139 | 138 | 137 | 137 |
 
-Il salto tra 4,0 e 4,5 GiB di VRAM è la decode 1024², che sotto 4,5 GiB non entra più e va in RAM mappata. A 2048² la modalità esatta chiede almeno 10,6 GiB di RAM, 8,2 dei quali per la decode: sul portatile, con 11–12 GiB liberi, è al limite. Sono i due punti che la decode pianificata ha cambiato di più: la decode 1024² resta tutta in VRAM con almeno 2,2 GiB lasciati alla decode, e la 2048² chiede 4 GiB di RAM invece di 8,2 con almeno 4,1 GiB (soglie in [decode.md](decode.md)). La tabella del portatile va rifatta dopo una nuova calibrazione lì, che misuri le velocità della decode.
+Rispetto alla tabella fatta con il pool ([evidence/budget](evidence/budget/)):
+- 1024² non ha più il salto tra 4,0 e 4,5 GiB di VRAM.
+- 2048² ora entra in 8 GiB di RAM, purché alla decode restino almeno 4,1 GiB di VRAM: sul portatile servono 5,8 GiB di budget. Prima ne servivano almeno 10,6.
+- Sotto quella soglia, la convoluzione più grande ha lo spazio di lavoro in RAM: servono 12 GiB di RAM e la previsione è pessimista ([decode.md](decode.md#sul-portatile)).
+
+**Il pianificatore al comando, con la decode pianificata.** Immagini complete con `--machine` e il profilo nuovo:
+
+| Budget | Immagine | Totale misurato / previsto | Decode | RSS massimo (previsto) |
+|---|---|---|---:|---:|
+| 5,8 GiB / 9 GiB | hanfu 1536² | 74,8 / 70 s | 3,7 s | 8,67 (8,6) |
+| 3,5 GiB / 9 GiB | hanfu 1536², spazio di lavoro in RAM | 99,3 / 101 s (90–120) | 29,4 s | 8,10 (8,6) |
+| 5,8 GiB / 9 GiB | hanfu 2048² | 148,9 / 140 s (139–142) | 12,5 s | 8,70 (8,6) |
+
+La 2048² in modalità esatta, con 9 GiB di RAM, prima non era possibile sul portatile. Il passo del DiT a 16 512 token è sottostimato del 5%: 16,4 s misurati contro 15,5 previsti.
+
+La stessa 1536² con 5,8/9 GiB e il pool richiedeva 87,8 s. La RAM resta sempre sotto il budget.
+
+**Bit.** Le due 1536² sono identiche, in tutti i 109 tensori, alle 1536² fatte prima sul portatile con il pool. Non sono identiche al riferimento della VAST, ma la differenza comincia dai latenti iniziali: il rumore generato sulla GPU cambia da una scheda all'altra. La decode, invece, è identica all'originale anche sul portatile, partendo dagli stessi latenti (vedi sopra). Per un confronto completo sul portatile serve ancora un oracolo locale, cioè l'originale eseguito sulla stessa scheda.

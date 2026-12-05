@@ -204,11 +204,13 @@ def measure_decode_paths(size=1024 * MiB):
             "scratch_probe": {"vram_s": in_vram, "host_s": in_host, "pool": pool.report()}}
 
 
-def measure_decode_probe(snapshot, machine, size=1024, limit=GiB):
-    """One planned exact decode (random latents: the time does not depend on the
-    values) with copies, kernels writing host RAM and one workspace in host RAM.
-    Copies and host writes in the decode are slower than alone, interleaved with
-    the computation (2-2.5x on the VAST): their rates are scaled to match the probe."""
+def measure_decode_probes(snapshot, machine, size=1024, limits=(1200 * MiB, GiB)):
+    """Two planned exact decodes (random latents: the time does not depend on the
+    values). Copies and host writes in a decode are slower than alone, interleaved
+    with the computation (2-2.5x on the VAST), and so is a convolution with its
+    workspace in host RAM. The first probe (1024² in 1.2 GiB of VRAM) has copies and
+    host writes only: their rates are scaled to match it. The second (1 GiB) adds one
+    workspace in host RAM: the workspace rate is raised to match it."""
     from diffusers import AutoencoderKL
     from zimage_consumer.decode import PlannedDecode
     vae = AutoencoderKL.from_pretrained(snapshot / "vae", torch_dtype=torch.bfloat16)
@@ -216,18 +218,31 @@ def measure_decode_probe(snapshot, machine, size=1024, limit=GiB):
     del vae
     z = torch.randn(1, 16, size // 8, size // 8, device="cuda", dtype=torch.bfloat16)
     planned = PlannedDecode(decoder)
+    probes = []
     with torch.inference_mode():
-        planned(z, limit)  # cuDNN's plans for these shapes
-        seconds = _best(lambda: planned(z, limit), repeat=2)
-    plan = planned.report()
+        for limit in limits:
+            planned(z, limit)  # cuDNN's plans for these shapes
+            seconds = _best(lambda: planned(z, limit), repeat=2)
+            probes.append({"limit_bytes": limit, "seconds": seconds, **planned.report()})
     del decoder, z, planned
     torch.cuda.empty_cache()
-    fixed = (machine.vae_seconds(size * size) + machine.pin_s_per_GiB * plan["pinned_bytes"] / GiB
-             + plan["host_read_bytes"] / machine.decode_read_Bps
-             + machine.decode_scratch_s_per_GiB * plan["scratch_bytes"] / GiB)
-    transfers = plan["moved_bytes"] / machine.decode_move_Bps + plan["host_write_bytes"] / machine.decode_write_Bps
-    factor = max(1.0, (seconds - fixed) / transfers) if transfers else 1.0
-    return seconds, factor, plan
+
+    def fixed(plan):
+        return (machine.vae_seconds(size * size) + machine.decode_extra_s
+                + machine.pin_s_per_GiB * plan["pinned_bytes"] / GiB + plan["host_read_bytes"] / machine.decode_read_Bps)
+
+    def transfers(plan):
+        return plan["moved_bytes"] / machine.decode_move_Bps + plan["host_write_bytes"] / machine.decode_write_Bps
+
+    copies, scratch = probes
+    factor = max(1.0, (copies["seconds"] - fixed(copies)) / transfers(copies)) if transfers(copies) else 1.0
+    machine.decode_move_Bps /= factor
+    machine.decode_write_Bps /= factor
+    if scratch["scratch_bytes"]:
+        rest = scratch["seconds"] - fixed(scratch) - transfers(scratch)
+        machine.decode_scratch_s_per_GiB = max(machine.decode_scratch_s_per_GiB,
+                                               rest / (scratch["scratch_bytes"] / GiB))
+    return factor, probes
 
 
 def fit_power(points):
@@ -298,21 +313,24 @@ def main():
     decodes = measure_decodes(args.snapshot, sizes)
     if len(decodes) >= 3:
         machine.vae_c, machine.vae_a, machine.vae_b = fit_with_constant([(p / 1e6, s) for p, s in decodes.items()])
+    elif len(decodes) == 2:  # a small card: no room for 1024² as diffusers runs it
+        machine.vae_c = 0.0
+        machine.vae_a, machine.vae_b = fit_power([(p / 1e6, s) for p, s in decodes.items()])
     print("VAE decode: " + ", ".join(f"{int(p ** 0.5)}² {s:.2f} s" for p, s in decodes.items()), flush=True)
     measured.update({"block_s_by_tokens": blocks, "decode_s_by_pixels": decodes})
 
     paths = measure_decode_paths()
     machine.decode_move_Bps, machine.decode_read_Bps = paths["move_Bps"], paths["read_Bps"]
     machine.decode_write_Bps, machine.decode_scratch_s_per_GiB = paths["write_Bps"], paths["scratch_s_per_GiB"]
-    seconds, factor, plan = measure_decode_probe(args.snapshot, machine)
-    machine.decode_move_Bps /= factor
-    machine.decode_write_Bps /= factor
+    factor, probes = measure_decode_probes(args.snapshot, machine)
     measured["decode_paths"] = paths
-    measured["decode_probe"] = {"seconds": seconds, "factor": factor, **plan}
+    measured["decode_probes"] = {"factor": factor, "probes": probes}
     print(f"exact decode transfers: copies {paths['move_Bps'] / 1e9:.1f} GB/s, kernels reading host RAM "
           f"{paths['read_Bps'] / 1e9:.1f} GB/s, writing {paths['write_Bps'] / 1e9:.1f} GB/s, "
-          f"workspace in host RAM {paths['scratch_s_per_GiB']:.1f} s/GiB; exact decode 1024² in 1 GiB of VRAM "
-          f"{seconds:.1f} s: copies and host writes {factor:.1f}x slower inside the decode", flush=True)
+          f"workspace in host RAM {paths['scratch_s_per_GiB']:.1f} s/GiB; exact decodes 1024² in 1.2 and 1 GiB "
+          f"of VRAM {probes[0]['seconds']:.1f} and {probes[1]['seconds']:.1f} s: copies and host writes "
+          f"{factor:.1f}x slower inside the decode, workspace in host RAM "
+          f"{machine.decode_scratch_s_per_GiB:.1f} s/GiB", flush=True)
 
     if not args.quick:
         torch.cuda.empty_cache()

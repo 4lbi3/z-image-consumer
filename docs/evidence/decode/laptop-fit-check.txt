@@ -1,0 +1,10 @@
+== logs/laptop-calibrated2.json
+1024²  2.0 GiB  measured    1.6  predicted    1.6  (-2%)  dry==real True
+1024²  1.0 GiB  measured   12.9  predicted   16.1  (+25%)  dry==real True
+1024²  0.6 GiB  measured   19.3  predicted   35.2  (+82%)  dry==real True
+1536²  4.5 GiB  measured    3.6  predicted    3.5  (-3%)  dry==real True
+1536²  4.0 GiB  measured    3.4  predicted    3.5  (+2%)  dry==real True
+1536²  3.0 GiB  measured    5.5  predicted    5.1  (-8%)  dry==real True
+1536²  2.0 GiB  measured   30.9  predicted   36.1  (+17%)  dry==real True
+2048²  4.6 GiB  measured   12.2  predicted   10.9  (-11%)  dry==real True
+2048²  3.0 GiB  measured   82.0  predicted  139.6  (+70%)  dry==real True

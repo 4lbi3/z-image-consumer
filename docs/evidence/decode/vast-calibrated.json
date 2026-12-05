@@ -2,54 +2,54 @@
  "name": "vast-3060-12g",
  "device_total": 12490440704,
  "context_bytes": 118423552,
- "disk_Bps": 3683382610.0521617,
- "h2d_Bps": 13181722584.358873,
- "block_a": 1.7553641286551676e-05,
- "block_b": 5.874869431280286e-10,
+ "disk_Bps": 3688957498.2911825,
+ "h2d_Bps": 13181819680.556147,
+ "block_a": 1.7259812678356856e-05,
+ "block_b": 5.792298648704818e-10,
  "text_layer_s": 0.004,
  "step_extra_s": 0.08,
  "step0_extra_s": 0.8,
  "text_extra_s": 0.1,
  "activation_a": 115343.36,
  "activation_b": 0.0,
- "vae_c": 0.0029691226958561976,
+ "vae_c": 0.0019599536160958544,
  "decode_extra_s": 0.15,
- "vae_a": 0.5478751537314743,
- "vae_b": 0.04183537817482169,
- "base_rss": 2640331145,
- "pin_s_per_GiB": 0.7655814671888947,
+ "vae_a": 0.545231541498707,
+ "vae_b": 0.040400020330419006,
+ "base_rss": 2629593726,
+ "pin_s_per_GiB": 0.7568223599810153,
  "other_s": 0.27100000000000013,
- "decode_move_Bps": 2866344231.705489,
- "decode_read_Bps": 13178885949.638624,
- "decode_write_Bps": 1087922695.0030391,
- "decode_scratch_s_per_GiB": 2.3538301759399474,
+ "decode_move_Bps": 5635433707.447965,
+ "decode_read_Bps": 13178509721.94697,
+ "decode_write_Bps": 2130242032.7609196,
+ "decode_scratch_s_per_GiB": 3.5618087008680646,
  "measured": {
   "device": "NVIDIA GeForce RTX 3060",
   "platform": "Linux-6.8.0-147-generic-x86_64-with-glibc2.35",
   "torch": "2.15.0+cu132",
   "block_s_by_tokens": {
-   "1056": 0.021425876999273896,
-   "2080": 0.04071861016564071,
-   "4128": 0.08287775702774525,
-   "6176": 0.13091011601500213,
-   "9344": 0.2147401929832995,
-   "12416": 0.30704735894687474,
-   "16512": 0.4509599939920008
+   "1056": 0.021422819001600146,
+   "2080": 0.040216397028416395,
+   "4128": 0.0816565859131515,
+   "6176": 0.129127117106691,
+   "9344": 0.2113061980344355,
+   "12416": 0.301328333793208,
+   "16512": 0.44423745200037956
   },
   "decode_s_by_pixels": {
-   "262144": 0.14871787698939443,
-   "589824": 0.3423569998703897,
-   "1048576": 0.6222091191448271,
-   "1638400": 1.0132205691188574
+   "262144": 0.14683565218001604,
+   "589824": 0.33947239094413817,
+   "1048576": 0.6167140430770814,
+   "1638400": 1.0040610178839415
   },
   "decode_paths": {
-   "move_Bps": 7022025340.353996,
-   "read_Bps": 13178885949.638624,
-   "write_Bps": 2665213985.171648,
-   "scratch_s_per_GiB": 2.3538301759399474,
+   "move_Bps": 7013928508.404613,
+   "read_Bps": 13178509721.94697,
+   "write_Bps": 2651324831.2435355,
+   "scratch_s_per_GiB": 2.3758399258367717,
    "scratch_probe": {
-    "vram_s": 0.0165329878218472,
-    "host_s": 1.1934480757918209,
+    "vram_s": 0.01658229110762477,
+    "host_s": 1.2045022540260106,
     "pool": {
      "overflow_peak_device_MiB": 256,
      "overflow_peak_host_MiB": 514,
@@ -57,42 +57,62 @@
     }
    }
   },
-  "decode_probe": {
-   "seconds": 7.290378693025559,
-   "factor": 2.4498192724660486,
-   "host_peak_bytes": 1342177280,
-   "host_live_peak_bytes": 1342177280,
-   "pinned_bytes": 1610612736,
-   "moved_bytes": 2952790016,
-   "host_read_bytes": 5368709120,
-   "host_write_bytes": 1879048192,
-   "scratch_ops": 1,
-   "scratch_bytes": 1073741824,
-   "scratch_peak_bytes": 1073741824,
-   "scratch_device_need_bytes": 1177032704,
-   "device_peak_bytes": 536870912
+  "decode_probes": {
+   "factor": 1.2446120161319236,
+   "probes": [
+    {
+     "limit_bytes": 1258291200,
+     "seconds": 2.4911947001237422,
+     "host_peak_bytes": 1073741824,
+     "host_live_peak_bytes": 1073741824,
+     "pinned_bytes": 1073741824,
+     "moved_bytes": 1342177280,
+     "host_read_bytes": 2952790016,
+     "host_write_bytes": 1073741824,
+     "scratch_ops": 0,
+     "scratch_bytes": 0,
+     "scratch_peak_bytes": 0,
+     "scratch_device_need_bytes": 0,
+     "device_peak_bytes": 671088640
+    },
+    {
+     "limit_bytes": 1073741824,
+     "seconds": 7.278573391027749,
+     "host_peak_bytes": 1342177280,
+     "host_live_peak_bytes": 1342177280,
+     "pinned_bytes": 1610612736,
+     "moved_bytes": 2952790016,
+     "host_read_bytes": 5368709120,
+     "host_write_bytes": 1879048192,
+     "scratch_ops": 1,
+     "scratch_bytes": 1073741824,
+     "scratch_peak_bytes": 1073741824,
+     "scratch_device_need_bytes": 1177032704,
+     "device_peak_bytes": 536870912
+    }
+   ]
   },
   "image": {
    "seconds": {
-    "encode": 2.28,
-    "denoise": 17.654,
+    "encode": 2.267,
+    "denoise": 17.627,
     "decode": 0.527,
-    "total": 21.722
+    "total": 21.682
    },
    "step_seconds": [
-    2.431,
-    2.164,
-    2.177,
-    2.177,
-    2.176,
-    2.179,
-    2.177,
-    2.173
+    2.424,
+    2.16,
+    2.175,
+    2.174,
+    2.173,
+    2.178,
+    2.174,
+    2.168
    ],
    "memory": {
     "torch_max_allocated_GiB": 4.524,
     "torch_max_reserved_GiB": 4.641,
-    "process_peak_rss_GiB": 2.459,
+    "process_peak_rss_GiB": 2.449,
     "device_peak_MiB": {
      "encode": 1085,
      "denoise": 5063,
@@ -102,12 +122,12 @@
    },
    "io": {
     "disk_bytes": 75557227480,
-    "disk_seconds": 20.513,
+    "disk_seconds": 20.482,
     "cache_bytes": 0,
     "cache_fill_bytes": 0,
     "pin_seconds": 0.0,
     "h2d_bytes": 75556269702,
-    "wait_seconds": 16.56,
+    "wait_seconds": 16.486,
     "units_streamed": 214,
     "units_synchronous": 0
    }

@@ -1,12 +1,12 @@
 device NVIDIA GeForce RTX 3060: 11.63 GiB, CUDA context 113 MiB
-host to device 13.2 GB/s, pinning 0.77 s/GiB
+host to device 13.2 GB/s, pinning 0.76 s/GiB
 disk (unbuffered) 3.68 GB/s
-transformer block: 1056 tokens 21 ms, 2080 tokens 41 ms, 4128 tokens 83 ms, 6176 tokens 131 ms, 9344 tokens 215 ms, 12416 tokens 307 ms, 16512 tokens 451 ms
-VAE decode: 512² 0.15 s, 768² 0.34 s, 1024² 0.62 s, 1280² 1.01 s
-exact decode transfers: copies 7.0 GB/s, kernels reading host RAM 13.2 GB/s, writing 2.7 GB/s, workspace in host RAM 2.4 s/GiB; exact decode 1024² in 1 GiB of VRAM 7.3 s: copies and host writes 2.4x slower inside the decode
+transformer block: 1056 tokens 21 ms, 2080 tokens 40 ms, 4128 tokens 82 ms, 6176 tokens 129 ms, 9344 tokens 211 ms, 12416 tokens 301 ms, 16512 tokens 444 ms
+VAE decode: 512² 0.15 s, 768² 0.34 s, 1024² 0.62 s, 1280² 1.00 s
+exact decode transfers: copies 7.0 GB/s, kernels reading host RAM 13.2 GB/s, writing 2.7 GB/s, workspace in host RAM 2.4 s/GiB; exact decodes 1024² in 1.2 and 1 GiB of VRAM 2.5 and 7.3 s: copies and host writes 1.2x slower inside the decode, workspace in host RAM 3.6 s/GiB
 /workspace/z-image-consumer/zimage_consumer/runtime.py:310: FutureWarning: torch.cuda._set_allocator_settings is deprecated. Use torch._C._accelerator_setAllocatorSettings instead.
   torch.cuda.memory._set_allocator_settings("expandable_segments:True")
-  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:03<00:25,  3.64s/it] 25%|██▌       | 2/8 [00:05<00:16,  2.77s/it] 38%|███▊      | 3/8 [00:07<00:12,  2.50s/it] 50%|█████     | 4/8 [00:10<00:09,  2.37s/it] 62%|██████▎   | 5/8 [00:12<00:06,  2.30s/it] 75%|███████▌  | 6/8 [00:14<00:04,  2.26s/it] 88%|████████▊ | 7/8 [00:16<00:02,  2.23s/it]100%|██████████| 8/8 [00:18<00:00,  2.21s/it]100%|██████████| 8/8 [00:18<00:00,  2.36s/it]
-calibration-512-s1: {'encode': 2.28, 'denoise': 17.654, 'decode': 0.527, 'total': 21.722} png 8bce1fb397922d9d
-512x512 image: 21.7 s, peak RAM 2.46 GiB, disk while streaming 3.68 GB/s
-profile written to logs/vast-calibrated3.json
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:03<00:25,  3.64s/it] 25%|██▌       | 2/8 [00:05<00:16,  2.77s/it] 38%|███▊      | 3/8 [00:07<00:12,  2.50s/it] 50%|█████     | 4/8 [00:10<00:09,  2.37s/it] 62%|██████▎   | 5/8 [00:12<00:06,  2.30s/it] 75%|███████▌  | 6/8 [00:14<00:04,  2.26s/it] 88%|████████▊ | 7/8 [00:16<00:02,  2.23s/it]100%|██████████| 8/8 [00:18<00:00,  2.21s/it]100%|██████████| 8/8 [00:18<00:00,  2.35s/it]
+calibration-512-s1: {'encode': 2.267, 'denoise': 17.627, 'decode': 0.527, 'total': 21.682} png 8bce1fb397922d9d
+512x512 image: 21.7 s, peak RAM 2.45 GiB, disk while streaming 3.69 GB/s
+profile written to logs/vast-calibrated4.json

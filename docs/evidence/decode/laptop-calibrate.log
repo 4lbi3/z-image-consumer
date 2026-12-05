@@ -1,0 +1,9 @@
+device NVIDIA GeForce RTX 3060 Laptop GPU: 6.00 GiB, CUDA context 1014 MiB
+host to device 5.3 GB/s, pinning 0.26 s/GiB
+disk (unbuffered) 1.79 GB/s
+transformer block: 1056 tokens 25 ms, 2080 tokens 46 ms, 4128 tokens 88 ms, 6176 tokens 141 ms, 9344 tokens 228 ms, 12416 tokens 328 ms, 16512 tokens 482 ms
+VAE decode: 512² 0.16 s, 768² 0.37 s
+exact decode transfers: copies 6.2 GB/s, kernels reading host RAM 2.6 GB/s, writing 3.1 GB/s, workspace in host RAM 4.4 s/GiB; exact decodes 1024² in 1.2 and 1 GiB of VRAM 2.6 and 16.1 s: copies and host writes 1.0x slower inside the decode, workspace in host RAM 11.8 s/GiB
+calibration-512-s1: {'encode': 4.453, 'denoise': 36.469, 'decode': 0.484, 'total': 42.968} png b73a2bb5e5acd21a
+512x512 image: 43.0 s, peak RAM 2.21 GiB, disk while streaming 1.91 GB/s
+profile written to logs\laptop-calibrated2.json
