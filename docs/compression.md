@@ -132,6 +132,7 @@ On the VAST, against the references of the original made on the same GPU:
 - **The timing runs below** ([compare-t1.txt](evidence/compression/compare-t1.txt)): 50/50 images identical, 25 of them compressed.
 - **Negative controls.**
   - One bit flipped in a block's compressed bytes as read: the check finds that tensor different ([check-flip.log](evidence/compression/check-flip.log)).
+  - `tools/negative_controls.py` puts back 14 regressions of the compressed weights (C1–C14: the slot's slack, the converter's check, missing parts, part sizes, an incomplete or foreign copy offered, the planner's slot, decode, contention, slots, switch and groups, the engine's directory, the disk check); the CPU tests catch each ([negative-controls.txt](evidence/compression/planner/negative-controls.txt)).
   - CPU tests ([test_compress.py](../tests/test_compress.py), [test_lossless.py](../tests/test_lossless.py)): a flipped bit in the streams or in a sign-mantissa byte changes the output; a slot one alignment shorter than computed makes a decode overlap its own input and is refused; a conversion whose decode differs from the source stops without its record; a compressed tensor with a missing part is refused.
 
 ## Timing
