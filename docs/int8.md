@@ -106,11 +106,13 @@ The estimate uses the laptop's profile (H2D from pinned RAM 5.33 GB/s, disk 2.39
 
 At 512² every path is transfer-bound: 68 ms for a bf16 block, 34 ms for FP8 or INT8, against 18–31 ms of compute. INT8 gains nothing there over FP8: they move the same bytes.
 
-## The verdict
+## The verdict in eager PyTorch
+
+This verdict is for eager PyTorch only. [Ready-made kernels](#ready-made-kernels) below revises it: compiled, the INT8 block meets the threshold.
 
 - **The test fails its threshold.** An INT8 W8A8 block takes 0.92 of the bf16 block as specified, and 0.77 in the leaner eager form, against at most 0.5 required.
 - **Fused kernels would not change the answer.** The estimate with them is 0.53, and even a free quantize gives 0.47. A quarter of the block, attention and the elementwise operations, stays bf16 whatever the Linears do.
-- **Do not build INT8 W8A8 into the engine as the replacement for FP8 on Ampere.**
+- **In eager PyTorch, INT8 W8A8 is not worth building into the engine as the replacement for FP8 on Ampere.**
 
 What the test does show:
 - **Lean eager INT8 is faster than both bf16 and FP8 at 1024².** It takes 72.7 against 94.7 and 101.1 ms per block: an estimated 2.47 s per step against 3.22 and 3.44.
@@ -118,3 +120,125 @@ What the test does show:
   - Its block error is 1.6–1.7 times FP8's at 1024².
   - Whether that error shows in images was not tested. Building it would mean an image-quality test first.
 - **FP8 as it runs today is slower than bf16 on compute.** At 1024² from RAM its step is 7% longer than bf16's. It only pays where the weight transfer dominates: from the disk, or at small sizes.
+
+## Ready-made kernels
+
+December 6, 2026, the same laptop, with ready-made kernels in place of eager PyTorch. The user approved the downloads (9.8 GB) and a separate venv (3.3 GB). Neither touches the project or its venv.
+
+### stable-diffusion.cpp with GGUF weights
+
+stable-diffusion.cpp (sd.cpp) runs Z-Image-Turbo from quantized GGUF files through ggml's CUDA kernels. The test asked whether those ready-made integer kernels make a whole image faster than ours. Evidence in [evidence/int8/sdcpp](evidence/int8/sdcpp/).
+
+**The files.** Each came from an official source, its SHA-256 checked against the one published ([sha256.txt](evidence/int8/sdcpp/sha256.txt)):
+- **The program:** release master-1203-da1c031 of github.com/leejet/stable-diffusion.cpp, the CUDA 12 Windows build with its CUDA runtime.
+- **The transformer:** `z_image_turbo-Q6_K.gguf` (5.26 GB) from leejet/Z-Image-Turbo-GGUF. It is the largest quant that runs on 6 GB; Q8_0 (6.6 GB) does not fit.
+- **The text encoder:** Qwen3-4B-Instruct-2507 Q4_K_M from unsloth, the one the project's wiki recommends.
+- **The VAE:** `ae.safetensors` from Comfy-Org/Z-Image-Turbo. The docs point to FLUX.1-schnell's copy, which needs a sign-in to download; the Comfy-Org copy has the same size (335,304,388 bytes).
+
+**The job:**
+- the corpus prompt "hanfu", seed 42, 1024², 8 steps, Euler;
+- `--cfg-scale 1.0`, which runs no unconditional pass, like our guidance 0;
+- the flags the wiki recommends: `--offload-to-cpu` (the weights stay in RAM and go to the GPU as each part runs) and flash attention for the transformer (`--flash-attn off,diffusion=on`, the current form of `--diffusion-fa`);
+- the exact commands: [sdrun.sh.txt](evidence/int8/sdcpp/sdrun.sh.txt).
+
+What differs from our runtime:
+- **The weights:** Q6_K for the transformer and Q4_K_M for the text encoder, against bf16 for both.
+- **The scheduler:** sd.cpp's "discrete" in flow mode, against diffusers' FlowMatchEuler.
+- **The random generator:** so the images differ, and there is no PSNR between them.
+
+The log does not say which matrix kernels ran.
+
+**Three runs, then one more with sd.cpp's own SageAttention** ([timing.txt](evidence/int8/sdcpp/timing.txt)):
+
+| | sd.cpp Q6_K (3 runs) | sd.cpp + `--sage-attn` | Ours, bf16 exact |
+|---|---:|---:|---:|
+| Step, steps 2–8 | 2.87–2.97 s | 2.88–2.96 s | 2.7–3.3 s |
+| Step 1 | 11.3–11.8 s | 12.0 s | 5.6 s |
+| Denoise, 8 steps | 32.0–32.1 s | 32.3 s | about 28 s |
+| Encode, decode | 2.7–2.9 s, 1.8 s | 2.6 s, 1.8 s | 3.1 s, 0.8 s (predicted) |
+| Image (encode to decode) | 36.5–36.8 s | 36.7 s | 35.6 s |
+| Whole process | 38.3–38.8 s | 38.6 s | 51.2 s |
+| VRAM peak (nvidia-smi, whole device) | 4,408 MiB | 4,442 MiB | 4,426 MiB |
+
+Notes on the table:
+- **Ours** ran right after sd.cpp's third run, in the same thermal state. Its encode and decode times are the plan's predictions: its log gives the whole image and the steps. Its whole-process time includes starting Python and building the runtime, which the web UI does once.
+- **The GPU, in every run:** 1.1–2.0 GHz, 71–79 °C at the end, 85–99 W at most.
+- **The images:** [run1.jpg](evidence/int8/sdcpp/run1.jpg) (sd.cpp) and [ours-bf16.jpg](evidence/int8/sdcpp/ours-bf16.jpg) are both coherent renderings of the prompt.
+
+What the runs show:
+- **Per image, sd.cpp ties with our exact runtime.**
+- **Its denoise step is 10% shorter,** with lossy 6-bit weights.
+- **Its first step is twice ours.** That step reads the 5 GB of weights from the file.
+- **SageAttention changes nothing here.**
+- **Its integer kernels do not halve a step.** The step stays near our bf16 compute (2.9 s here against 34 × 0.095 s = 3.2 s).
+
+### torch.compile, torchao and SageAttention on the block
+
+The block and the inputs are the same as above, and so is the timing: CUDA events, the median of 30 runs, step 3's inputs. Evidence in [evidence/int8/compile](evidence/int8/compile/).
+
+**The venv.** `C:\dev\tools\ao-venv` holds torch 2.15.0+cu132 (the project's build), triton-windows 3.9.0.post30 (the version torch 2.15 asks for), torchao 0.18.0, diffusers 0.43.0 and SageAttention 1.0.6 (Triton kernels, no compiled wheel needed).
+- **triton-windows and torchao both work.** The known AttrsDescriptor import error did not occur.
+- **torchao's Int8DynamicActivationInt8Weight could not quantize the adaLN Linear.** That Linear has one input row, which `_int_mm` refuses: torchao calls it without padding. The adaLN Linear stays bf16 in torchao's column ([compiled-1.log](evidence/int8/compile/compiled-1.log)).
+- **The run that counts is [compiled-3.json](evidence/int8/compile/compiled-3.json).** In [compiled-2.json](evidence/int8/compile/compiled-2.json), dynamo hit its default limit of 8 recompilations: the compiled paths share the block's forward code. Past that limit it silently ran the 4224-token paths in eager mode, and its 4224-token times are not valid. The tool now raises the limit.
+
+| Tokens | bf16 eager | bf16 compiled | torchao W8A8 compiled | manual W8A8 compiled | bf16 + Sage, compiled | manual W8A8 + Sage, compiled |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4224 | 94.9 ms | 82.3 ms | 43.4 ms | 43.1 ms | 77.1 ms | 39.4 ms |
+| 1152 | 24.1 ms | 20.3 ms | 8.8 ms | 9.2 ms | 20.5 ms | 8.7 ms |
+
+Ratios at 4224 tokens:
+
+| Path | To compiled bf16 (the fair baseline) | To eager bf16 (the engine today) |
+|---|---:|---:|
+| bf16 compiled | 1 | 0.87 |
+| torchao W8A8 | 0.53 | 0.46 |
+| manual W8A8 | **0.52** | **0.45** |
+| manual W8A8 + Sage | **0.48** | **0.42** |
+
+At 1152 tokens the ratios are 0.44–0.45 and 0.37–0.38, and with Sage 0.43 and 0.36.
+
+- **Fused, INT8 reaches the estimate above.** Inductor fuses the quantize and the rescale into the neighbouring kernels: the block takes 43 ms, against 49.8 ms estimated for fused kernels.
+- **torchao and the manual W8A8 give the same time and the same error.**
+- **SageAttention (INT8 attention) takes off another 4 ms.**
+- **Compiling costs time up front.** The first compile of a path took 28–62 s, and 34–72 s with Sage at 4224 tokens. Each new image size compiles again.
+
+**Numerics.** Against eager bf16, the update's error is:
+- compiled bf16 1.0–1.6%;
+- compiled W8A8 4.6–5.4% (3.3–3.9% eager);
+- bf16 + Sage 1.1–1.7%.
+
+These figures measure distance from eager bf16's own rounding, so they say little about accuracy. Against a float32 block (the same bf16 weights, float32 arithmetic, [fp32ref.json](evidence/int8/compile/fp32ref.json)), the error of the update is:
+
+| | 1024², steps 0/3/7 | 512² |
+|---|---:|---:|
+| bf16 eager | 3.7 / 2.6 / 2.7% | 3.8 / 2.8 / 2.9% |
+| bf16 compiled | 3.7 / 2.6 / 2.7% | 3.8 / 2.9 / 2.9% |
+| W8A8 eager | 4.8 / 3.6 / 3.9% | 3.7 / 3.6 / 3.6% |
+| W8A8 compiled | 3.6 / 3.2 / 3.4% | 2.6 / 3.0 / 3.2% |
+
+Compiled, W8A8 is as near the exact arithmetic as bf16 is. Probably because it keeps intermediate values in float32 where eager rounds them to bf16. Its images would still differ from the exact profile's; whether visibly was not tested.
+
+**The 1024² step**, by the formula above: the longer of compute and transfer per block, times 34, with the weights from RAM.
+
+| Path | Step |
+|---|---:|
+| bf16 eager | 3.22 s |
+| bf16 compiled | 2.80 s |
+| W8A8 compiled | 1.47 s |
+| W8A8 + Sage, compiled | 1.34 s |
+
+The compiled W8A8 block, 43 ms, is still longer than its 34 ms transfer from RAM. From the disk (76 ms per block), every 8-bit path is disk-bound at 2.58 s.
+
+## The verdict, with ready-made kernels
+
+- **sd.cpp: not worth pursuing.** With 6-bit weights it ties with our exact runtime per image (36.6 against 35.6 s at 1024²). Its integer kernels do not make the step much shorter than our bf16.
+- **torch.compile: the threshold is met.** A compiled W8A8 block takes 0.45 of the block the engine runs today, and 0.52 of a compiled bf16 block. With SageAttention: 0.42 and 0.48.
+  - The gain comes from fusion: compiled bf16 alone is 0.87.
+  - On Windows this needs triton-windows, which installs and works.
+- **Worth a next step, before any engine work: a prototype in the runtime.**
+  - The whole transformer, compiled, W8A8, in performance mode, with weights streamed as today.
+  - It would measure the time per image, the compile time and the recompilations per size, and look at images against the exact profile.
+- **The risks to check first:**
+  - The runtime binds each block's parameters to streamed buffers before it runs. Under `torch.compile` that may cause recompilations.
+  - The first image of each size waits about a minute for the compile.
+  - The streamed copy must stay under the compute: 34 ms per block from RAM, against 43 ms of compute.

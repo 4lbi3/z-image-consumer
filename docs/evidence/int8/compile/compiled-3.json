@@ -1,0 +1,772 @@
+{
+ "versions": {
+  "torch": "2.15.0+cu132",
+  "triton-windows": "3.9.0.post30",
+  "torchao": "0.18.0",
+  "diffusers": "0.43.0",
+  "sageattention": "1.0.6"
+ },
+ "cuda": "13.2",
+ "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+ "layer": "layers.15",
+ "gpu_before": {
+  "clocks.sm": "210 MHz",
+  "clocks.mem": "405 MHz",
+  "clocks.max.sm": "2100 MHz",
+  "temperature.gpu": "60",
+  "power.draw": "10.31 W",
+  "pstate": "P8"
+ },
+ "sizes": [
+  {
+   "size": 512,
+   "tokens": 1152,
+   "numerics": {
+    "0": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0007983184910476328,
+       "cosine": 0.9999998211860657
+      },
+      "update": {
+       "rel_l2": 0.01004883852035401,
+       "cosine": 0.9999496340751648
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004122417255788994,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.05189095051848524,
+       "cosine": 0.999228298664093
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004120817367064245,
+       "cosine": 0.9999935626983643
+      },
+      "update": {
+       "rel_l2": 0.051870811910115486,
+       "cosine": 0.999217689037323
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0008405921848528126,
+       "cosine": 0.9999997019767761
+      },
+      "update": {
+       "rel_l2": 0.010580958880173904,
+       "cosine": 0.9999440312385559
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.004126592060366568,
+       "cosine": 0.999993622303009
+      },
+      "update": {
+       "rel_l2": 0.051943500894712925,
+       "cosine": 0.9992156028747559
+      }
+     }
+    },
+    "3": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009895480223950884,
+       "cosine": 0.9999995231628418
+      },
+      "update": {
+       "rel_l2": 0.01195621854312113,
+       "cosine": 0.9999287128448486
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0041315819426298245,
+       "cosine": 0.999994158744812
+      },
+      "update": {
+       "rel_l2": 0.049919857871407444,
+       "cosine": 0.9992449879646301
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004133084082843003,
+       "cosine": 0.999994158744812
+      },
+      "update": {
+       "rel_l2": 0.04993800748745912,
+       "cosine": 0.9992449283599854
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0010398067426049492,
+       "cosine": 0.9999994039535522
+      },
+      "update": {
+       "rel_l2": 0.012563469761785843,
+       "cosine": 0.9999213218688965
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.004157786764208145,
+       "cosine": 0.9999939203262329
+      },
+      "update": {
+       "rel_l2": 0.050236477748950695,
+       "cosine": 0.9992184638977051
+      }
+     }
+    },
+    "7": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009056287340641779,
+       "cosine": 0.9999995827674866
+      },
+      "update": {
+       "rel_l2": 0.011425015901785766,
+       "cosine": 0.9999348521232605
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004097299778312502,
+       "cosine": 0.9999948740005493
+      },
+      "update": {
+       "rel_l2": 0.05168974145898322,
+       "cosine": 0.999297559261322
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004112557244179711,
+       "cosine": 0.9999949932098389
+      },
+      "update": {
+       "rel_l2": 0.05188222297331365,
+       "cosine": 0.9993090629577637
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0009538625606086259,
+       "cosine": 0.9999995231628418
+      },
+      "update": {
+       "rel_l2": 0.012033512755459186,
+       "cosine": 0.9999276399612427
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.004111559935062271,
+       "cosine": 0.9999949336051941
+      },
+      "update": {
+       "rel_l2": 0.051869641357804815,
+       "cosine": 0.9993159770965576
+      }
+     }
+    }
+   },
+   "compile_s": {
+    "bf16_eager": 0.2,
+    "bf16_compiled": 2.9,
+    "torchao_w8a8_compiled": 0.5,
+    "manual_w8a8_compiled": 0.7,
+    "bf16_sage_compiled": 5.0,
+    "manual_w8a8_sage_compiled": 2.1
+   },
+   "errors": {},
+   "block": {
+    "bf16_eager": {
+     "median_ms": 24.117,
+     "min_ms": 23.879,
+     "max_ms": 32.019,
+     "runs": 30
+    },
+    "bf16_compiled": {
+     "median_ms": 20.269,
+     "min_ms": 20.188,
+     "max_ms": 20.937,
+     "runs": 30
+    },
+    "torchao_w8a8_compiled": {
+     "median_ms": 8.835,
+     "min_ms": 7.853,
+     "max_ms": 9.126,
+     "runs": 30
+    },
+    "manual_w8a8_compiled": {
+     "median_ms": 9.177,
+     "min_ms": 9.043,
+     "max_ms": 9.73,
+     "runs": 30
+    },
+    "bf16_sage_compiled": {
+     "median_ms": 20.514,
+     "min_ms": 20.157,
+     "max_ms": 25.987,
+     "runs": 30
+    },
+    "manual_w8a8_sage_compiled": {
+     "median_ms": 8.7,
+     "min_ms": 7.56,
+     "max_ms": 10.109,
+     "runs": 30
+    }
+   },
+   "gpu_after_block": {
+    "clocks.sm": "1275 MHz",
+    "clocks.mem": "7001 MHz",
+    "clocks.max.sm": "2100 MHz",
+    "temperature.gpu": "73",
+    "power.draw": "85.53 W",
+    "pstate": "P0"
+   },
+   "numerics_vs_bf16_compiled": {
+    "0": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004107818965177097,
+       "cosine": 0.9999939203262329
+      },
+      "update": {
+       "rel_l2": 0.05168822861627944,
+       "cosine": 0.9992537498474121
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004111275646438919,
+       "cosine": 0.9999938607215881
+      },
+      "update": {
+       "rel_l2": 0.051731723651681265,
+       "cosine": 0.9992395639419556
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0007300589967299655,
+       "cosine": 0.9999997615814209
+      },
+      "update": {
+       "rel_l2": 0.009186251060779938,
+       "cosine": 0.9999577403068542
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.00411360418972741,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.051761023452587464,
+       "cosine": 0.9992397427558899
+      }
+     }
+    },
+    "3": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0041539916223536436,
+       "cosine": 0.9999940991401672
+      },
+      "update": {
+       "rel_l2": 0.050176981002350095,
+       "cosine": 0.9992405772209167
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0041539075470698366,
+       "cosine": 0.999994158744812
+      },
+      "update": {
+       "rel_l2": 0.05017596543845351,
+       "cosine": 0.9992415904998779
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0008460258344991773,
+       "cosine": 0.9999996423721313
+      },
+      "update": {
+       "rel_l2": 0.010219332652652277,
+       "cosine": 0.9999479651451111
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.004168476638520743,
+       "cosine": 0.9999939799308777
+      },
+      "update": {
+       "rel_l2": 0.05035194870741818,
+       "cosine": 0.9992213249206543
+      }
+     }
+    },
+    "7": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004091830198939563,
+       "cosine": 0.9999949932098389
+      },
+      "update": {
+       "rel_l2": 0.0516152609785384,
+       "cosine": 0.9993059635162354
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.00410870856397643,
+       "cosine": 0.9999951720237732
+      },
+      "update": {
+       "rel_l2": 0.051828168448768884,
+       "cosine": 0.999316394329071
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.000696202651373156,
+       "cosine": 0.9999997615814209
+      },
+      "update": {
+       "rel_l2": 0.008782055901021662,
+       "cosine": 0.9999614953994751
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.004109072399321318,
+       "cosine": 0.9999951124191284
+      },
+      "update": {
+       "rel_l2": 0.0518327579491554,
+       "cosine": 0.9993224143981934
+      }
+     }
+    }
+   },
+   "ratios": {
+    "bf16_eager": {
+     "to_bf16_compiled": 1.19,
+     "to_bf16_eager": 1.0
+    },
+    "bf16_compiled": {
+     "to_bf16_compiled": 1.0,
+     "to_bf16_eager": 0.84
+    },
+    "torchao_w8a8_compiled": {
+     "to_bf16_compiled": 0.436,
+     "to_bf16_eager": 0.366
+    },
+    "manual_w8a8_compiled": {
+     "to_bf16_compiled": 0.453,
+     "to_bf16_eager": 0.381
+    },
+    "bf16_sage_compiled": {
+     "to_bf16_compiled": 1.012,
+     "to_bf16_eager": 0.851
+    },
+    "manual_w8a8_sage_compiled": {
+     "to_bf16_compiled": 0.429,
+     "to_bf16_eager": 0.361
+    }
+   }
+  },
+  {
+   "size": 1024,
+   "tokens": 4224,
+   "numerics": {
+    "0": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009151069879308611,
+       "cosine": 0.9999996423721313
+      },
+      "update": {
+       "rel_l2": 0.013751157356845407,
+       "cosine": 0.9999055862426758
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.003578126365596167,
+       "cosine": 0.9999940395355225
+      },
+      "update": {
+       "rel_l2": 0.05376789746436479,
+       "cosine": 0.9987635016441345
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036122458122233754,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.05428060459663147,
+       "cosine": 0.9987151622772217
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.001055661380361781,
+       "cosine": 0.9999995231628418
+      },
+      "update": {
+       "rel_l2": 0.015863244351048765,
+       "cosine": 0.9998741745948792
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.003612578632294339,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.0542856058273375,
+       "cosine": 0.9987207651138306
+      }
+     }
+    },
+    "3": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.001151093630130736,
+       "cosine": 0.9999993443489075
+      },
+      "update": {
+       "rel_l2": 0.014356256395386353,
+       "cosine": 0.9998969435691833
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036894366488309464,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.046014066187766475,
+       "cosine": 0.9990326166152954
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036783594606054617,
+       "cosine": 0.9999937415122986
+      },
+      "update": {
+       "rel_l2": 0.04587591326072182,
+       "cosine": 0.999049186706543
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0012477006187415777,
+       "cosine": 0.9999992847442627
+      },
+      "update": {
+       "rel_l2": 0.01556112336865411,
+       "cosine": 0.9998789429664612
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0036909179007448196,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.04603254012568524,
+       "cosine": 0.9990423917770386
+      }
+     }
+    },
+    "7": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0012371750585235218,
+       "cosine": 0.9999992251396179
+      },
+      "update": {
+       "rel_l2": 0.01577355447740676,
+       "cosine": 0.9998756647109985
+      }
+     },
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0037477517187933683,
+       "cosine": 0.9999935626983643
+      },
+      "update": {
+       "rel_l2": 0.04778253933985048,
+       "cosine": 0.9990053176879883
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0037604486514691707,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.04794442084390921,
+       "cosine": 0.9990246295928955
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0013332834134390822,
+       "cosine": 0.9999991655349731
+      },
+      "update": {
+       "rel_l2": 0.01699890279133392,
+       "cosine": 0.9998555183410645
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.003764405669901624,
+       "cosine": 0.9999937415122986
+      },
+      "update": {
+       "rel_l2": 0.047994871461533924,
+       "cosine": 0.9990236163139343
+      }
+     }
+    }
+   },
+   "compile_s": {
+    "bf16_eager": 0.1,
+    "bf16_compiled": 0.7,
+    "torchao_w8a8_compiled": 0.7,
+    "manual_w8a8_compiled": 0.8,
+    "bf16_sage_compiled": 34.5,
+    "manual_w8a8_sage_compiled": 72.3
+   },
+   "errors": {},
+   "block": {
+    "bf16_eager": {
+     "median_ms": 94.859,
+     "min_ms": 93.927,
+     "max_ms": 104.51,
+     "runs": 30
+    },
+    "bf16_compiled": {
+     "median_ms": 82.324,
+     "min_ms": 81.535,
+     "max_ms": 84.657,
+     "runs": 30
+    },
+    "torchao_w8a8_compiled": {
+     "median_ms": 43.423,
+     "min_ms": 37.877,
+     "max_ms": 46.874,
+     "runs": 30
+    },
+    "manual_w8a8_compiled": {
+     "median_ms": 43.062,
+     "min_ms": 41.696,
+     "max_ms": 44.044,
+     "runs": 30
+    },
+    "bf16_sage_compiled": {
+     "median_ms": 77.103,
+     "min_ms": 76.522,
+     "max_ms": 85.515,
+     "runs": 30
+    },
+    "manual_w8a8_sage_compiled": {
+     "median_ms": 39.405,
+     "min_ms": 32.345,
+     "max_ms": 45.051,
+     "runs": 30
+    }
+   },
+   "gpu_after_block": {
+    "clocks.sm": "1305 MHz",
+    "clocks.mem": "7001 MHz",
+    "clocks.max.sm": "2100 MHz",
+    "temperature.gpu": "75",
+    "power.draw": "84.32 W",
+    "pstate": "P0"
+   },
+   "numerics_vs_bf16_compiled": {
+    "0": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.00358486057326717,
+       "cosine": 0.9999939799308777
+      },
+      "update": {
+       "rel_l2": 0.053848422561873624,
+       "cosine": 0.9987676739692688
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.003608797963347382,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.054207987646686086,
+       "cosine": 0.9987274408340454
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0009396006867368261,
+       "cosine": 0.9999996423721313
+      },
+      "update": {
+       "rel_l2": 0.014113802694624486,
+       "cosine": 0.9999005794525146
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0036146224503761713,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.05429547764310917,
+       "cosine": 0.9987286329269409
+      }
+     }
+    },
+    "3": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036866595306162845,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.04597198232814132,
+       "cosine": 0.9990372657775879
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.003679180784495352,
+       "cosine": 0.9999938607215881
+      },
+      "update": {
+       "rel_l2": 0.04587872370698226,
+       "cosine": 0.9990519285202026
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0009154785299742939,
+       "cosine": 0.9999996423721313
+      },
+      "update": {
+       "rel_l2": 0.011415852875010568,
+       "cosine": 0.9999347925186157
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0036889801869111794,
+       "cosine": 0.9999938607215881
+      },
+      "update": {
+       "rel_l2": 0.04600092049541513,
+       "cosine": 0.9990466833114624
+      }
+     }
+    },
+    "7": {
+     "torchao_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.00377104483155503,
+       "cosine": 0.9999935030937195
+      },
+      "update": {
+       "rel_l2": 0.04809496503963416,
+       "cosine": 0.998984158039093
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.003771593527840725,
+       "cosine": 0.9999935626983643
+      },
+      "update": {
+       "rel_l2": 0.04810196297518164,
+       "cosine": 0.9990105628967285
+      }
+     },
+     "bf16_sage_compiled": {
+      "output": {
+       "rel_l2": 0.001001769085423522,
+       "cosine": 0.9999995231628418
+      },
+      "update": {
+       "rel_l2": 0.01277631300961305,
+       "cosine": 0.9999184012413025
+      }
+     },
+     "manual_w8a8_sage_compiled": {
+      "output": {
+       "rel_l2": 0.0037857407690038707,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.04828239335974119,
+       "cosine": 0.9990031123161316
+      }
+     }
+    }
+   },
+   "ratios": {
+    "bf16_eager": {
+     "to_bf16_compiled": 1.152,
+     "to_bf16_eager": 1.0
+    },
+    "bf16_compiled": {
+     "to_bf16_compiled": 1.0,
+     "to_bf16_eager": 0.868
+    },
+    "torchao_w8a8_compiled": {
+     "to_bf16_compiled": 0.527,
+     "to_bf16_eager": 0.458
+    },
+    "manual_w8a8_compiled": {
+     "to_bf16_compiled": 0.523,
+     "to_bf16_eager": 0.454
+    },
+    "bf16_sage_compiled": {
+     "to_bf16_compiled": 0.937,
+     "to_bf16_eager": 0.813
+    },
+    "manual_w8a8_sage_compiled": {
+     "to_bf16_compiled": 0.479,
+     "to_bf16_eager": 0.415
+    }
+   }
+  }
+ ],
+ "gpu_after": {
+  "clocks.sm": "1545 MHz",
+  "clocks.mem": "7001 MHz",
+  "clocks.max.sm": "2100 MHz",
+  "temperature.gpu": "75",
+  "power.draw": "82.09 W",
+  "pstate": "P0"
+ }
+}

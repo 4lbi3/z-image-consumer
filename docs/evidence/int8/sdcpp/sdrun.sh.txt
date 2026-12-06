@@ -1,0 +1,19 @@
+# usage: sdrun.sh NAME [extra sd-cli flags...]
+set -u
+NAME=$1; shift
+D=/c/dev/tools/sdcpp-test
+OUT=/c/dev/tools/z-image-consumer/logs/int8/sdcpp
+mkdir -p $OUT
+PROMPT="$(C:/dev/tools/z-image-consumer/.venv/Scripts/python.exe -I -c "import json,sys;sys.stdout.reconfigure(encoding='utf-8');print(json.load(open('C:/dev/tools/z-image-consumer/benchmarks/corpus.json',encoding='utf-8'))['prompts']['hanfu'],end='')")"
+nvidia-smi --query-gpu=timestamp,memory.used,clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader -lms 250 > $OUT/$NAME.smi.csv &
+SMI=$!
+nvidia-smi --query-gpu=memory.used,clocks.sm,temperature.gpu --format=csv,noheader > $OUT/$NAME.before.txt
+cd $OUT
+START=$(date +%s%N)
+$D/bin/sd-cli.exe --diffusion-model $D/models/z_image_turbo-Q6_K.gguf --vae $D/models/ae.safetensors \
+  --llm $D/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf -p "$PROMPT" --cfg-scale 1.0 --steps 8 -s 42 \
+  -H 1024 -W 1024 --offload-to-cpu --flash-attn off,diffusion=on -v -o $OUT/$NAME.png "$@" > $OUT/$NAME.log 2>&1
+CODE=$?
+END=$(date +%s%N)
+kill $SMI
+echo "exit $CODE wall $(( (END - START) / 1000000 )) ms" | tee -a $OUT/$NAME.log

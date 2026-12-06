@@ -1,0 +1,24 @@
+C:\dev\tools\ao-venv\Lib\site-packages\torchao\quantization\quant_api.py:1558: SyntaxWarning: invalid escape sequence '\.'
+  * regex for parameter names, must start with `re:`, e.g. `re:language\.layers\..+\.q_proj.weight`.
+W1206 22:33:00.045000 45060 Lib\site-packages\torch\utils\_pytree.py:646] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+W1206 22:33:00.212000 45060 Lib\site-packages\torch\utils\_pytree.py:646] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+Unable to import `torchao` Tensor objects. This may affect loading checkpoints serialized with `torchao`
+C:\dev\tools\ao-venv\Lib\site-packages\torch\_functorch\_aot_autograd\autograd_cache.py:798: UserWarning: Int8Tensor does not implement _stable_hash_for_caching. For PT2-compatible tensor subclasses, it is recommended to implement _stable_hash_for_caching(self) -> str for stable AOT autograd caching.
+  warn_once(
+C:\dev\tools\ao-venv\Lib\site-packages\torch\_inductor\lowering.py:2827: UserWarning: Torchinductor does not support code generation for complex operators. Performance may be worse than eager.
+  warnings.warn(
+W1206 22:33:10.794000 45060 Lib\site-packages\torch\_inductor\utils.py:2143] [0/1] Not enough SMs to use max_autotune_gemm mode
+{"tokens": 1152, "block": {"bf16_eager": 23.926, "bf16_compiled": 20.261, "torchao_w8a8_compiled": 8.916, "manual_w8a8_compiled": 9.089, "bf16_sage_compiled": 20.256, "manual_w8a8_sage_compiled": 8.945}, "errors": {}}
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8] torch._dynamo hit config.recompile_limit (8)
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]    function: 'forward' (C:\dev\tools\ao-venv\Lib\site-packages\diffusers\models\transformers\transformer_z_image.py:228)
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]    last reason: 0/7: ___check_type_id(self._modules['attention']._modules['to_out']._modules['0'], 1823013287744), type=<class 'torch.nn.modules.linear.Linear'>  # output = attn.to_out[0](hidden_states)  # diffusers\models\transformers\transformer_z_image.py:150 in __call__ (HINT: type Linear)
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8] User stack trace:
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]   File "C:\dev\tools\ao-venv\Lib\site-packages\diffusers\models\transformers\transformer_z_image.py", line 267, in forward
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]     attn_out = self.attention(
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]   File "C:\dev\tools\ao-venv\Lib\site-packages\diffusers\models\attention_processor.py", line 607, in forward
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]     return self.processor(
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]   File "C:\dev\tools\ao-venv\Lib\site-packages\diffusers\models\transformers\transformer_z_image.py", line 150, in __call__
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8]     output = attn.to_out[0](hidden_states)
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8] To log all recompilation reasons, use TORCH_LOGS="recompiles".
+W1206 22:36:52.843000 45060 Lib\site-packages\torch\_dynamo\convert_frame.py:2061] [0/8] To diagnose recompilation issues, see https://docs.pytorch.org/docs/main/user_guide/torch_compiler/compile/programming_model.recompilation.html
+{"tokens": 4224, "block": {"bf16_eager": 94.612, "bf16_compiled": 82.402, "torchao_w8a8_compiled": 42.955, "manual_w8a8_compiled": 87.145, "bf16_sage_compiled": 90.261, "manual_w8a8_sage_compiled": 82.156}, "errors": {}}
