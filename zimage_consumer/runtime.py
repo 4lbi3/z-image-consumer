@@ -624,6 +624,10 @@ class ConsumerRuntime:
 
     def _begin_transformer(self, x, captions):
         started = time.monotonic()
+        # The text phase empties the allocator's cache while the encoder's outputs are
+        # still alive; freed later, they leave reserved, fragmented blocks (190 MiB on the
+        # laptop at 1024x1024) that the transformer, at the announced minimum, cannot spare.
+        self._empty_cache()
         # Padded as diffusers pads them (budget.dit_tokens): 272x272 is 289 patches, 320 tokens.
         image_tokens = sum(-(-(int(xi.shape[-1] * xi.shape[-2]) // 4) // 32) * 32 for xi in x)
         caption_tokens = sum(-(-len(c) // 32) * 32 for c in captions)
