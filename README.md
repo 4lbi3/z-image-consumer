@@ -30,11 +30,18 @@ Two modes:
 - **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
 - **RAM:** 8–12 GB free, depending on the size and the budget.
 - **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). The download needs about 10 GB more for a while. The optional FP8 weights take 10 GB more.
-- **Software:** [git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
+- **Software:** [uv](https://docs.astral.sh/uv/) (`install.bat` installs it), and [git](https://git-scm.com/) to clone the repository (not needed with the zip). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
 
 ## Installation
 
-The commands are the same on Windows (PowerShell) and Linux. Run them in a terminal.
+**On Windows, without a terminal:** download the source code (on GitHub, **Code → Download
+ZIP**, or the zip of a release), extract it to a folder on an SSD, and double-click
+**`install.bat`**. It does the steps below in order. It installs uv if it is missing, after
+asking. It stops if this computer cannot run the model. It asks whether to convert the
+optional FP8 weights. If it stops, double-click it again: what is complete is kept. Then
+start the program with **`start.bat`** (see [Starting](#starting)).
+
+Otherwise, the commands are the same on Windows (PowerShell) and Linux. Run them in a terminal.
 
 **1. Install uv**, if you do not have it, then open a new terminal:
 
@@ -88,7 +95,10 @@ uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8
 
 ## Starting
 
-Run these from the `z-image-consumer` folder.
+**On Windows, without a terminal:** double-click **`start.bat`**. It starts the web UI and opens
+the page in the browser. Close its window to stop it.
+
+Otherwise, run these from the `z-image-consumer` folder.
 
 ### Web UI
 
