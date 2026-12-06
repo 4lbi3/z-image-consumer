@@ -154,7 +154,7 @@ def replay(inventory, machine, row):
     result = budget.evaluate(
         inventory, machine, row["width"], row["height"], options["vram_budget_gib"], ram_cache, need,
         prompt_cached=row["prompt_cache"] in ("memory", "disk"), caption_tokens=caption_tokens(row),
-        first_image=cold, slots=options["slots"], resident=options.get("resident"),
+        first_image=cold, slots=transformer.get("slots") or options["slots"], resident=options.get("resident"),
         vae_tiling=options.get("vae_tiling", "auto"))
     return result, cold
 

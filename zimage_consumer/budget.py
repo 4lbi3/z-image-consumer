@@ -50,8 +50,12 @@ MiB = 2**20
 OVERHEAD_MARGIN_MIB = 384
 RESERVE_MIB_PER_TOKEN = 0.14
 RESERVE_BASE_MIB = 160
-SLOTS = 3
+SLOTS = 3  # the most streaming slots the planner gives the transformer (the text encoder always has these)
 STAGING = 2
+# Fewer transformer slots leave room for more resident blocks, but loads overlap compute
+# less. The planner takes fewer only when they are predicted faster by this much
+# (relative, seconds): the step with fewer slots is the less certain prediction.
+SLOT_MARGIN = (0.02, 0.2)
 STEPS = 8
 CAPTION_TOKENS = 128  # when the prompt is not known: a typical prompt, padded to 32
 PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output, 512 tokens at most)
@@ -225,8 +229,13 @@ class Inventory:
         return self.text + self.dit + self.refiners + [self.base, self.vae]
 
     @property
+    def staging_unit(self):
+        """Bytes of one pinned staging buffer: the largest unit read from disk."""
+        return max(u.host_bytes for u in self.units)
+
+    @property
     def staging_bytes(self):
-        return STAGING * max(u.host_bytes for u in self.units)
+        return STAGING * self.staging_unit
 
     @property
     def dit_fp8(self):
@@ -282,6 +291,9 @@ class Machine:
     base_rss: int = int(2.35 * GiB)  # process RAM without the weight cache and the decode (staging included)
     pin_s_per_GiB: float = 0.2  # registering new cache memory with the driver
     other_s: float = 0.4  # pipeline outside the three phases: latents, image, PNG
+    # Python's time to launch one transformer block, from its weights' arrival to the
+    # release of its slot (measured on the VAST: 2.6 ms median; not calibrated).
+    launch_s: float = 0.0026
     # Exact decode planned operation by operation (decode.py): what it costs beyond
     # the decode in VRAM. Copies between VRAM and mapped host RAM, kernels reading
     # and writing host RAM directly, pinning the host buffers (pin_s_per_GiB), and
@@ -323,42 +335,56 @@ class Machine:
 # ---- simulation of the streaming pipeline ----------------------------------------------
 
 
-def simulate(units, slots, machine, steps=1, staging=STAGING):
+def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
     """Seconds of ``steps`` repetitions of ``units`` through the streaming pipeline.
 
-    ``units``: (where, bytes, compute seconds) in execution order, ``where`` one of
-    ``resident`` (already on the GPU), ``cache`` (pinned RAM) or ``disk``.
+    ``units``: (where, bytes, compute seconds[, sync]) in execution order, ``where`` one
+    of ``resident`` (already on the GPU), ``cache`` (pinned RAM) or ``disk``; ``sync``
+    true when the Python thread waits for the GPU after launching the unit (the context
+    refiner's bitwise check of its inputs, from the second step on).
 
     Returns the end time of each repetition. The loader is ahead of compute as far
-    as the runtime lets it: a unit is copied into a slot only once compute is done
-    with the slot's previous unit, and a disk read reuses a staging buffer only
-    once that buffer's copy has completed."""
+    as the runtime lets it: it takes a slot only once the Python thread has released
+    the slot's previous unit (its forward hook, right after launching it), a unit is
+    copied into a slot only once compute is done with the slot's previous unit, and a
+    disk read reuses a staging buffer only once that buffer's copy has completed. The
+    Python thread runs ahead of the GPU except at a sync, so a sync is where few slots
+    cost: the loader stops after filling them, the disk idles until the GPU catches up.
+    ``launch``: seconds the Python thread takes to launch one unit's kernels; with one
+    slot the loader waits that long after every streamed unit before its next read."""
     disk_free = 0.0  # the loader thread: reads one unit at a time
     copy_free = 0.0  # the copy stream
     compute_free = 0.0
+    cpu = 0.0  # the Python thread: launches the blocks, waits for streamed units and syncs
     slot_free = [0.0] * slots  # compute end of each slot's last unit
+    slot_released = [0.0] * slots  # when the Python thread released each slot's last unit
     staging_free = [0.0] * staging  # copy end of each staging buffer's last unit
     streamed = disk_reads = 0
     ends = []
     for _ in range(steps):
-        for where, nbytes, seconds in units:
+        for unit in units:
+            where, nbytes, seconds = unit[:3]
             if where == "resident":
                 compute_free += seconds
-                continue
-            slot = streamed % slots
-            streamed += 1
-            ready = disk_free
-            if where == "disk":
-                buffer = disk_reads % staging
-                disk_reads += 1
-                start = max(disk_free, staging_free[buffer])
-                ready = disk_free = start + nbytes / machine.disk_Bps
-            copy_start = max(copy_free, slot_free[slot], ready)
-            copy_free = copy_start + nbytes / machine.h2d_Bps
-            if where == "disk":
-                staging_free[buffer] = copy_free
-            compute_free = max(compute_free, copy_free) + seconds
-            slot_free[slot] = compute_free
+                cpu += launch
+            else:
+                slot = streamed % slots
+                streamed += 1
+                ready = disk_free = max(disk_free, slot_released[slot])  # the loader takes a free slot
+                if where == "disk":
+                    buffer = disk_reads % staging
+                    disk_reads += 1
+                    start = max(disk_free, staging_free[buffer])
+                    ready = disk_free = start + nbytes / machine.disk_Bps
+                copy_start = max(copy_free, slot_free[slot], ready)
+                copy_free = copy_start + nbytes / machine.h2d_Bps
+                if where == "disk":
+                    staging_free[buffer] = copy_free
+                compute_free = max(compute_free, copy_free) + seconds
+                slot_free[slot] = compute_free
+                cpu = slot_released[slot] = max(cpu, ready) + launch  # acquired once loaded, released once launched
+            if len(unit) > 3 and unit[3]:
+                cpu = max(cpu, compute_free)
         ends.append(compute_free)
     return ends
 
@@ -429,7 +455,7 @@ def decode_seconds(plan, machine):
 
 def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_cache_blocks, prompt_cached=False,
              caption_tokens=CAPTION_TOKENS, first_image=False, slots=SLOTS, resident=None, vae_tiling="exact",
-             cached_now=None, prompt_cache_entries=PROMPT_CACHE_ENTRIES):
+             cached_now=None, prompt_cache_entries=PROMPT_CACHE_ENTRIES, staging=STAGING):
     """Memory and time of one image with a given runtime configuration.
 
     The configuration is what ``ConsumerRuntime`` is given: the VRAM budget, the
@@ -437,7 +463,9 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     ``cached_now``: names of the units already in the cache (the runtime's
     ``cached_units()``); the others of the plan are read from disk during this
     image. None: all of them are there; ``first_image`` is the same as an empty set.
-    ``prompt_cache_entries``: the runtime's prompt cache, counted full in the RAM peak."""
+    ``prompt_cache_entries``: the runtime's prompt cache, counted full in the RAM peak.
+    ``slots``: the most streaming slots of the transformer (fewer when they do not fit);
+    ``staging``: pinned staging buffers (``Machine.base_rss`` was measured with ``STAGING``)."""
     if first_image:
         cached_now = set()
     cap = allocator_cap(vram_gib, machine.context_bytes)
@@ -461,10 +489,11 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     decode = combine_reports([plan for _, plan in decodes])
     decode_host = decode_host_bytes(decode)
     estimate = _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached,
-                         decodes, prompt_cached, cached_now)
+                         decodes, prompt_cached, cached_now, staging)
     return {
         "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
-                    "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling},
+                    "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling,
+                    "slots": layout["slots"], "staging": staging},
         "layout": {"allocator_cap_MiB": cap // MiB, "tokens": tokens, "slots": layout["slots"],
                    "text_slots": text_slots(cap, max(u.device_bytes for u in inventory.text),
                                             _text_work(inventory)),
@@ -473,7 +502,8 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                    "cached_text_layers": sum(u in cached for u in inventory.text),
                    "ram_cache_MiB": cache_bytes // MiB},
         "memory": {"vram_peak_MiB": (machine.context_bytes + cap) // MiB,
-                   "ram_peak_MiB": (machine.base_rss + cache_bytes + decode_host
+                   "ram_peak_MiB": (machine.base_rss + (staging - STAGING) * inventory.staging_unit
+                                    + cache_bytes + decode_host
                                     + max(0, prompt_cache_entries) * PROMPT_CACHE_BYTES) // MiB,
                    "decode_host_MiB": decode_host // MiB,
                    # VRAM in use when a workspace sits in host RAM: PyTorch counts host
@@ -526,7 +556,7 @@ def score(result):
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
          caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
-         prompt_cache_entries=PROMPT_CACHE_ENTRIES):
+         prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``vram_gib`` is the whole-device budget (CUDA context included); ``ram_gib`` the
@@ -539,10 +569,13 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     exact or in tiles. A component whose FP8 conversion is not complete stays bf16.
     The lowest ``score`` wins: a profile that loses more must be faster by ``LOSS_PRICE``.
     ``loaded``: the profile whose weights the runtime holds now (its RAM cache and
-    prompt cache); another one costs a rebuild and starts with empty caches."""
+    prompt cache); another one costs a rebuild and starts with empty caches.
+    ``slots``: the transformer's streaming slots; None lets the planner choose from 1 to
+    ``SLOTS`` (``result["runtime"]["slots"]``, for ``ConsumerRuntime.configure_slots``).
+    ``staging``: the runtime's pinned staging buffers."""
     if mode == "exact":
         result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
-                               caption_tokens, first_image, cached_now, prompt_cache_entries)
+                               caption_tokens, first_image, cached_now, prompt_cache_entries, slots, staging)
         result["request"]["mode"] = mode
         return result
     if mode != "performance":
@@ -560,7 +593,7 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                 try:
                     result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
                                            prompt_cached and not switch, caption_tokens, first_image or switch,
-                                           None if switch else cached_now, prompt_cache_entries)
+                                           None if switch else cached_now, prompt_cache_entries, slots, staging)
                 except Infeasible as error:
                     refusals.append(error)
                     continue
@@ -586,7 +619,8 @@ def _tile_shapes(inventory, width, height):
 
 
 def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tiling, prompt_cached,
-                  caption_tokens, first_image, cached_now, prompt_cache_entries=PROMPT_CACHE_ENTRIES):
+                  caption_tokens, first_image, cached_now, prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None,
+                  staging=STAGING):
     if vram_gib * GiB > machine.device_total:
         raise Infeasible(f"VRAM: {vram_gib:g} GiB asked, the GPU has {machine.device_total / GiB:.1f} GiB",
                          {"vram_GiB": round(machine.device_total / GiB, 2)})
@@ -595,7 +629,8 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
         raise Infeasible(f"VRAM: {width}x{height} needs at least {math.ceil(least * 10) / 10:.1f} GiB "
                          f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
     probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
-                     vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries)
+                     vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries, slots=slots or SLOTS,
+                     staging=staging)
     need = probe["memory"]["decode_device_need_MiB"] * MiB
     if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
@@ -613,14 +648,25 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
                          {"ram_GiB": round(fixed / GiB, 2)})
     cache_budget = int(ram_gib * GiB - fixed)
     best = None
-    for need in range(len(inventory.dit) - probe["layout"]["resident_blocks"] + 1):
-        result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
-                          caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now,
-                          prompt_cache_entries=prompt_cache_entries)
-        if result["layout"]["cached_dit_blocks"] < need:
-            break
-        if best is None or result["seconds"]["total"] < best["seconds"]["total"] - 0.01:
-            best = result
+    relative, absolute = SLOT_MARGIN
+    for count in [slots] if slots is not None else range(SLOTS, 0, -1):
+        # The same VRAM budget for every count: a slot fewer is a resident block more.
+        layout = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
+                          vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries, slots=count,
+                          staging=staging)["layout"]
+        if slots is None and layout["slots"] < count:
+            continue  # this many do not fit: the next count is the same layout
+        candidate = None
+        for need in range(len(inventory.dit) - layout["resident_blocks"] + 1):
+            result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
+                              caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now,
+                              prompt_cache_entries=prompt_cache_entries, slots=count, staging=staging)
+            if result["layout"]["cached_dit_blocks"] < need:
+                break
+            if candidate is None or result["seconds"]["total"] < candidate["seconds"]["total"] - 0.01:
+                candidate = result
+        if best is None or candidate["seconds"]["total"] < best["seconds"]["total"] * (1 - relative) - absolute:
+            best = candidate
     best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": "exact",
                        "prompt_cached": prompt_cached, "caption_tokens": caption_tokens}
     best["profile"] = profile_of(inventory, vae_tiling)
@@ -629,7 +675,7 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
 
 
 def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decodes,
-              prompt_cached, cached_now):
+              prompt_cached, cached_now, staging=STAGING):
     warm = {u.name for u in cached}
     # Units entering the cache (all of them in the first image of a process) are read
     # from disk once, into their cache buffer, which is registered with the driver;
@@ -643,7 +689,7 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     text = 0.0
     if not prompt_cached:
         units = [(where(u), u.host_bytes, machine.text_layer_s + machine.dequant_seconds(u)) for u in inventory.text]
-        text = simulate(units, SLOTS, machine)[-1] + machine.text_extra_s
+        text = simulate(units, SLOTS, machine, staging=staging)[-1] + machine.text_extra_s
 
     # Transformer: resident blocks loaded first, then 8 steps; the first also runs the
     # context refiners (caption tokens only).
@@ -659,12 +705,17 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
                 refiner = machine.block_seconds(_round_up(caption_tokens, 32))
                 units += [(where(r), r.host_bytes, refiner + machine.dequant_seconds(r)) for r in inventory.refiners]
             kind = "resident" if item.name in resident else where(item)
-            units.append((kind, item.host_bytes, block + machine.dequant_seconds(item)))
+            # From the second step on, the context refiners (after the noise refiners)
+            # check their inputs bitwise before reusing their output: the Python thread
+            # waits for the GPU there.
+            sync = not first and index == len(inventory.refiners) - 1
+            units.append((kind, item.host_bytes, block + machine.dequant_seconds(item), sync))
         return units
 
-    first = simulate(step_units(True), layout["slots"], machine)[-1] + machine.step0_extra_s + machine.step_extra_s
+    first = (simulate(step_units(True), layout["slots"], machine, staging=staging, launch=machine.launch_s)[-1]
+             + machine.step0_extra_s + machine.step_extra_s)
     names = warm
-    steady = simulate(step_units(False), layout["slots"], machine, steps=4)
+    steady = simulate(step_units(False), layout["slots"], machine, steps=4, staging=staging, launch=machine.launch_s)
     step = steady[-1] - steady[-2] + machine.step_extra_s
     denoise = first + (STEPS - 1) * step  # the resident loads come before the first step
 

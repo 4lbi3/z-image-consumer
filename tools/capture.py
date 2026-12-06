@@ -128,13 +128,16 @@ def load_consumer(snapshot, args):
     if args.ram_gib is not None:  # the planner decides the cache before each image
         args.ram_cache_gib = 0.0
         args.cache_policy = "planned"
-    return ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
-                           ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
-                           release_memory=not args.keep_gpu_memory,
-                           prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
-                           cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
-                           text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling,
-                           context_bytes=machine_context(args))
+    runtime = ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
+                              ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
+                              release_memory=not args.keep_gpu_memory,
+                              prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
+                              cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
+                              text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling,
+                              context_bytes=machine_context(args))
+    if args.dit_slots is not None:
+        runtime.configure_slots(args.dit_slots)
+    return runtime
 
 
 def load_reference(snapshot, runtime, offload_dir=None):
@@ -160,8 +163,13 @@ def load_reference(snapshot, runtime, offload_dir=None):
     return pipe
 
 
-def instrument(pipe, record, trace_steps):
-    """Attach recording hooks; returns a state dict the callbacks update."""
+def instrument(pipe, record, trace_steps, step_hashes=True):
+    """Attach recording hooks; returns a state dict the callbacks update.
+
+    ``step_hashes=False``: nothing is recorded while the transformer runs. Every hash
+    copies a tensor to the CPU, so the Python thread waits for the GPU there, and the
+    weight loader stops once its free slots are filled; the denoise then runs as in
+    ``Engine.generate``, with one synchronization at its end for the timing."""
     state = {"step": 0, "timestamps": {}}
     handles = []
 
@@ -184,6 +192,9 @@ def instrument(pipe, record, trace_steps):
         step = state["step"]
         if step == 0:
             state["timestamps"]["denoise_start"] = time.monotonic()
+        if not step_hashes:
+            return
+        if step == 0:
             for index, caption in enumerate(captions):
                 record(f"prompt_embeds.{index}", caption)
         record(f"step{step}.timestep", t)
@@ -191,7 +202,10 @@ def instrument(pipe, record, trace_steps):
 
     def transformer_post(module, args, kwargs, output):
         step = state["step"]
-        record(f"step{step}.model_output", output[0][0])
+        if step_hashes:
+            record(f"step{step}.model_output", output[0][0])
+        elif step == STEPS - 1:
+            torch.cuda.synchronize()  # the end of the denoise on the GPU, not of its launches
         state["timestamps"][f"step{step}_end"] = time.monotonic()
         state["step"] += 1
 
@@ -203,7 +217,7 @@ def instrument(pipe, record, trace_steps):
     blocks += [(f"layers.{i:02d}", m) for i, m in enumerate(pipe.transformer.layers)]
     for name, block in blocks:
         def block_post(module, args, output, name=name):
-            if state["step"] in trace_steps:
+            if step_hashes and state["step"] in trace_steps:
                 record(f"step{state['step']}.block.{name}", output)
         handles.append(block.register_forward_hook(block_post))
 
@@ -241,10 +255,11 @@ def instrument(pipe, record, trace_steps):
 def run_item(pipe, item, out, args, sampler):
     out.mkdir(parents=True, exist_ok=False)
     record = Recorder(out, args.save_tensors or bool(args.save_only), args.save_only)
-    state = instrument(pipe, record, set(args.trace_steps))
+    state = instrument(pipe, record, set(args.trace_steps), step_hashes=not args.no_step_hashes)
 
     def on_step_end(pipeline, step, timestep, tensors):
-        record(f"step{step}.latents", tensors["latents"])
+        if not args.no_step_hashes:
+            record(f"step{step}.latents", tensors["latents"])
         return tensors
 
     torch.cuda.reset_peak_memory_stats()
@@ -357,6 +372,9 @@ def main():
                              "tiled decode (not exact) when they save time")
     parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
+    parser.add_argument("--dit-slots", type=int,
+                        help="consumer: GPU buffers for streamed transformer blocks (default: --slots, or with "
+                             "--ram-gib the planner's choice)")
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
     parser.add_argument("--cache-policy", choices=["adaptive", "dit-first", "planned"], default="adaptive",
                         help="consumer: what the RAM cache holds first")
@@ -376,6 +394,9 @@ def main():
     parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
+    parser.add_argument("--no-step-hashes", action="store_true",
+                        help="Record nothing during the denoise (no synchronization, as in production); the "
+                             "steps before the last are then timed as launched, not as run")
     parser.add_argument("--save-tensors", action="store_true")
     parser.add_argument("--save-only", nargs="+", metavar="PATTERN",
                         help="save only these tensors (fnmatch patterns), e.g. vae.decode_input")
@@ -428,7 +449,8 @@ def main():
                 try:
                     plan = budget.plan(*planner, item["width"], item["height"], args.vram_budget_gib, args.ram_gib,
                                        caption_tokens=caption, cached_now=runtime.cached_units(), mode=args.mode,
-                                       fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries)
+                                       fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries,
+                                       slots=args.dit_slots)
                 except budget.Infeasible as error:
                     # Recorded, so that a gate can tell an expected refusal from a missing run.
                     out.mkdir(parents=True, exist_ok=False)
@@ -459,6 +481,7 @@ def main():
                     loaded = weights
                     runtime.vae_tiling = profile["decode"]
                 runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
+                runtime.configure_slots(plan["runtime"]["slots"])
                 print(budget.format_plan(plan), flush=True)
             manifest = run_item(pipe, item, out, args, sampler)
             if plan is not None:
