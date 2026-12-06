@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Repeats after the matrix, in the opposite order, to separate the weights from the drift of the
+# laptop over the session (heat, other programs): GPU clocks and temperature before each run.
+# usage: laptop_repeat.sh WORKTREE   (from the main checkout, Git Bash)
+set -uo pipefail
+W=$1
+PY=.venv/Scripts/python.exe
+L=logs/df11-laptop
+LOSSLESS=models/Z-Image-Turbo-lossless
+J3="hanfu-1024-s42 cat-1024-s42 anime-1024-s42"
+J4="cat-1024-s42 anime-1024-s42 portrait-1024-s42 landscape-1024-s42"
+I4="chinese_poster-512-s42 cat-512-s42 portrait-512-s42 landscape-512-s42"
+run() {  # NAME WEIGHTS ARGS...
+    local name=$1 weights=$2; shift 2
+    local extra=""
+    [ "$weights" = lossless ] && extra="--transformer-dir $LOSSLESS/transformer"
+    rm -rf runs/df11-$name
+    echo "== $name $(date -u +%H:%M:%S) $(nvidia-smi --query-gpu=temperature.gpu,clocks.sm,clocks.max.sm,power.draw,pstate --format=csv,noheader)" >> $L/repeat.log
+    $PY $W/tools/io_run.py $L/io-$name.json -- tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json \
+        runs/df11-$name --runtime consumer --machine $L/profile.json --vae-tiling exact --no-step-hashes $extra "$@" \
+        > $L/$name.log 2>&1 || echo "FAILED $name" >> $L/repeat.log
+}
+run LH-lossless-r2 lossless --vram-budget-gib 5.5 --ram-gib 8 --group 2 --items $J4
+run LH-bf16-r2 bf16 --vram-budget-gib 5.5 --ram-gib 8 --group 2 --items $J4
+run LC-bf16-r2 bf16 --vram-budget-gib 5.5 --ram-gib 8 --items $J3
+run LA-bf16-r2 bf16 --vram-budget-gib 5.5 --ram-gib 6 --items $I4
+echo "ALLDONE $(date -u +%H:%M:%S) $(nvidia-smi --query-gpu=temperature.gpu,clocks.sm,clocks.max.sm,power.draw,pstate --format=csv,noheader)" >> $L/repeat.log

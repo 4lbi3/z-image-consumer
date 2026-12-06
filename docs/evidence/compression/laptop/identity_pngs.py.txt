@@ -1,0 +1,51 @@
+"""PNG identity across the variants of each laptop configuration, and with the oracle.
+
+usage: python identity_pngs.py RUNS_DIR   (the main checkout's runs/)
+"""
+import json
+from pathlib import Path
+import sys
+
+runs = Path(sys.argv[1])
+oracle = {p.parent.name: json.loads(p.read_text(encoding="utf-8")) for p in (runs / "oracle-laptop").glob("*/manifest.json")}
+total = same = 0
+for config in ("LA", "LG", "LC", "LH"):
+    by = {}
+    for variant in ("bf16", "lossless", "auto"):
+        for m in (runs / f"df11-{config}-{variant}").glob("*/manifest.json"):
+            d = json.loads(m.read_text(encoding="utf-8"))
+            by.setdefault(d["item"]["id"], {})[variant] = (d["png_sha256"], d.get("image_rgb8_sha256") or d.get("pixels_sha256"))
+    for item, variants in sorted(by.items()):
+        pngs = {v[0] for v in variants.values()}
+        ok = len(pngs) == 1 and len(variants) == 3
+        extra = ""
+        if item in oracle:
+            o = oracle[item]["png_sha256"]
+            extra = " oracle " + ("same" if pngs == {o} else "DIFFERENT")
+            ok = ok and pngs == {o}
+        total += 1
+        same += ok
+        print(f"{config} {item:24s} {len(variants)} variants {'identical' if len(pngs) == 1 else 'DIFFER'}{extra}")
+print(f"{same}/{total} items identical across bf16, lossless and auto")
+# The repeats (laptop_repeat.sh) against the first run of the same configuration
+n = same = 0
+for repeat in ("LH-lossless-r2", "LH-bf16-r2", "LC-bf16-r2", "LA-bf16-r2"):
+    first = runs / f"df11-{repeat.rsplit('-', 1)[0]}"
+    for m in (runs / f"df11-{repeat}").glob("*/manifest.json"):
+        a = json.loads(m.read_text(encoding="utf-8"))["png_sha256"]
+        b = json.loads((first / m.parent.name / "manifest.json").read_text(encoding="utf-8"))["png_sha256"]
+        n += 1
+        same += a == b
+print(f"repeats: {same}/{n} PNGs identical to the first runs")
+# The same image alone and in a group, with the same weights
+n = same = 0
+for alone, group in (("LA", "LG"), ("LC", "LH")):
+    for variant in ("bf16", "lossless", "auto"):
+        a = {m.parent.name: json.loads(m.read_text(encoding="utf-8"))["png_sha256"]
+             for m in (runs / f"df11-{alone}-{variant}").glob("*/manifest.json")}
+        b = {m.parent.name: json.loads(m.read_text(encoding="utf-8"))["png_sha256"]
+             for m in (runs / f"df11-{group}-{variant}").glob("*/manifest.json")}
+        for item in sorted(set(a) & set(b)):
+            n += 1
+            same += a[item] == b[item]
+print(f"alone and in a group: {same}/{n} PNGs identical")

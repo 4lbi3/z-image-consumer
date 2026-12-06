@@ -1,0 +1,22 @@
+LA cat-512-s42              3 variants identical
+LA chinese_poster-512-s42   3 variants identical oracle same
+LA landscape-512-s42        3 variants identical
+LA portrait-512-s42         3 variants identical
+LG anime-512-s42            3 variants identical
+LG cat-512-s42              3 variants identical
+LG chinese_poster-512-s42   3 variants identical oracle same
+LG food-512-s42             3 variants identical
+LG hanfu-512-s42            3 variants identical
+LG landscape-512-s42        3 variants identical
+LG macro-512-s42            3 variants identical
+LG portrait-512-s42         3 variants identical
+LC anime-1024-s42           3 variants identical
+LC cat-1024-s42             3 variants identical oracle same
+LC hanfu-1024-s42           3 variants identical oracle same
+LH anime-1024-s42           3 variants identical
+LH cat-1024-s42             3 variants identical oracle same
+LH landscape-1024-s42       3 variants identical
+LH portrait-1024-s42        3 variants identical
+19/19 items identical across bf16, lossless and auto
+repeats: 15/15 PNGs identical to the first runs
+alone and in a group: 18/18 PNGs identical

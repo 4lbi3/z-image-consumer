@@ -19,6 +19,23 @@ The planner's choice (after groups of images were merged):
 - [planner/manifests.tgz](planner/manifests.tgz): their 43 manifests, the GPU's UUID withheld.
 - [planner/negative-controls.txt](planner/negative-controls.txt): `tools/negative_controls.py` on the laptop's CPU: 94/95 regressions caught, among them every S (slots), M (groups) and C (compressed weights, C1–C14) control; the P2 one had a stale snippet, updated and checked by hand (at the end of the file).
 
+On the laptop (RTX 3060 Laptop 6 GB, Windows 11, `experimental` f573dc5; [compression.md](../../compression.md#on-the-laptop)):
+- [laptop/laptop_matrix.sh.txt](laptop/laptop_matrix.sh.txt) and [laptop/laptop_repeat.sh.txt](laptop/laptop_repeat.sh.txt) are the scripts, run from the main checkout in Git Bash, one GPU job at a time.
+  - Every capture runs under `tools/io_run.py`, with `--machine profile.json --vae-tiling exact --no-step-hashes`.
+  - The configurations are LA (512², 5.5 / 6 GiB), LG (the same in groups of 4), LC (1024², 5.5 / 8 GiB) and LH (the same in groups of 2).
+  - Each runs with bf16, compressed (`--transformer-dir`) and the planner's choice (`--lossless-dir`).
+  - LO adds the tensor hashes. The repeats were run after the matrix, in the opposite order, with the GPU's clocks and temperature logged.
+- [laptop/check.log](laptop/check.log), [laptop/convert-transformer.log](laptop/convert-transformer.log), [laptop/check-transformer.log](laptop/check-transformer.log), [laptop/check-transformer.json](laptop/check-transformer.json), [laptop/calibrate-lossless.log](laptop/calibrate-lossless.log): `check`, the conversion, the GPU check of the 34 blocks and the decode's calibration.
+- [laptop/profile.json](laptop/profile.json): the acceptance profile (named `laptop`), with the decode measured.
+- [laptop/timing.txt](laptop/timing.txt): `tools/group_report.py` of every run.
+- [laptop/identity.txt](laptop/identity.txt) compares the PNGs, using [laptop/identity_pngs.py.txt](laptop/identity_pngs.py.txt). It covers the three weights, the oracle, the repeats, and the same image alone or in a group.
+- [laptop/compare-LO.txt](laptop/compare-LO.txt): `compare_runs.py` of LO against `runs/oracle-laptop`, 3/3 at 109/109 tensors.
+- [laptop/io.txt](laptop/io.txt): `tools/io_report.py PhysicalDrive0` of the `io_run.py` records in [laptop/logs](laptop/logs), next to each capture's output.
+  - The other processes' writes are reduced to `System` and the total of the others, without their names.
+  - The first three bf16 records predate that field.
+- [laptop/matrix.log](laptop/matrix.log), [laptop/logs/repeat.log](laptop/logs/repeat.log): the start of each run.
+- [laptop/manifests.tgz](laptop/manifests.tgz): the 75 manifests. The GPU's UUID is withheld and the members are owned by root/root; nothing else was changed.
+
 Phase 1–2 (first format, 0.19 bit of overhead per value; superseded):
 - [ratios-transformer.json](ratios-transformer.json), [ratios-text.json](ratios-text.json): `tools/compress_probe.py ratios`, the size of every unit.
 - [gpu-layers15.json](gpu-layers15.json): the first GPU decode of one block.
