@@ -1,0 +1,48 @@
+== VRAM 3.5 GiB, cache 0 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v3.5-c0 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v3.5-c0-hr against runs/reference-highres
+== VRAM 3.5 GiB, cache 6 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v3.5-c6 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v3.5-c6-hr against runs/reference-highres
+== VRAM 4.5 GiB, cache 0 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v4.5-c0 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v4.5-c0-hr against runs/reference-highres
+== VRAM 4.5 GiB, cache 6 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v4.5-c6 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v4.5-c6-hr against runs/reference-highres
+== VRAM 5.5 GiB, cache 0 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v5.5-c0 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v5.5-c0-hr against runs/reference-highres
+== VRAM 5.5 GiB, cache 6 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/ex-v5.5-c6 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/ex-v5.5-c6-hr against runs/reference-highres

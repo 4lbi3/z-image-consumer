@@ -1,0 +1,7 @@
+['transformer/diffusion_pytorch_model-00001-of-00003.safetensors']
+models/:
+total 4
+drwxr-xr-x 1 Prova2 197612 0 Dec  5 23:19 .
+drwxr-xr-x 1 Prova2 197612 0 Dec  5 23:19 ..
+drwxr-xr-x 1 Prova2 197612 0 Dec  5 23:19 .fetch-staging
+drwxr-xr-x 1 Prova2 197612 0 Dec  5 23:21 Z-Image-Turbo

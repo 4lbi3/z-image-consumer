@@ -1,0 +1,36 @@
+=== 22:18:48 provenance
+=== 22:18:49 uv sync
+PASS: uv sync
+=== 22:19:13 check
+PASS: check
+=== 22:19:19 download, interrupted after the first converted shard
+=== 22:21:13 download resumed
+PASS: fetch resumed
+FAIL (1): converted weights equal to the existing snapshot's
+PASS: staging removed
+=== 22:26:27 calibrate
+PASS: calibrate
+=== 22:28:50 CLI, cold, 1024 hanfu: command to first PNG
+FAIL (1): CLI generate
+command to first PNG: 4.9 s
+FAIL (1): CLI pixels are the oracle's
+=== 22:29:00 capture hanfu-1024-s42, new process, against the oracle
+PASS: capture cold
+PASS: hanfu-1024-s42 cold against the oracle
+PASS: capture warm
+PASS: hanfu-1024-s42 warm against the oracle
+=== 22:30:46 2048 exact at 5.8 / 9 GiB
+PASS: capture 2048
+PASS: 2048 equal to the earlier laptop run of the consumer
+=== 22:33:37 insufficient budgets
+FAIL (1): VRAM 2.0 at 2048 refused (exit 1)
+FAIL (1): RAM 2 at 2048 refused (exit 1)
+PASS: nothing written for refused requests
+=== 22:33:47 recovery after errors
+PASS: recovery
+=== 22:36:41 shared GPU
+FAIL (1): shared GPU
+FAILED: the other program's 1.0 GiB were seen as 0.00 GiB
+=== 22:38:34 CPU tests in the clone
+PASS: unit tests
+ACCEPTANCE FAILED

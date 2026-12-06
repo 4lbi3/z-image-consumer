@@ -1,0 +1,2 @@
+hanfu-1024-s42: ok (image) 74/74
+1/1 expected outcomes in runs\acc-warm against C:\dev\tools\z-image-consumer\runs\oracle-laptop

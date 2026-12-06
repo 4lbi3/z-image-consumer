@@ -1,0 +1,48 @@
+== VRAM 5.5 GiB, RAM 4 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v5.5-r4 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (refusal)
+2/2 expected outcomes in runs/bm-v5.5-r4-hr against runs/reference-highres
+== VRAM 5.5 GiB, RAM 8 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v5.5-r8 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/bm-v5.5-r8-hr against runs/reference-highres
+== VRAM 5.5 GiB, RAM 12 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v5.5-r12 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/bm-v5.5-r12-hr against runs/reference-highres
+== VRAM 4.0 GiB, RAM 6 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v4.0-r6 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (refusal)
+2/2 expected outcomes in runs/bm-v4.0-r6-hr against runs/reference-highres
+== VRAM 3.5 GiB, RAM 10 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v3.5-r10 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (refusal)
+2/2 expected outcomes in runs/bm-v3.5-r10-hr against runs/reference-highres
+== VRAM 3.0 GiB, RAM 12 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/bm-v3.0-r12 against runs/reference-group
+hanfu-1536-s42: ok (image) 109/109
+hanfu-2048-s42: ok (image) 109/109
+2/2 expected outcomes in runs/bm-v3.0-r12-hr against runs/reference-highres

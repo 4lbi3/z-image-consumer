@@ -146,7 +146,7 @@ On the target laptop (RTX 3060 Laptop 6 GB, Windows 11):
 - 4 of 4 images are identical to the original, run on the same laptop with diffusers' offload to disk (`tools/oracle.py`), in all 109 recorded tensors, the pixels and the PNG.
 - At 2048², a decoder check: from fixed latents, the planned decode gives the original decoder's output bit for bit. The whole 2048² pipeline was not compared with the original on the laptop.
 
-Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`.
+Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`; the acceptance of this version, on both GPUs from clean clones, in [docs/evidence/acceptance/](docs/evidence/acceptance/README.md).
 
 ## Measured times
 

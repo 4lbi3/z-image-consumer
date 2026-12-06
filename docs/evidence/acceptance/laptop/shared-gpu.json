@@ -1,0 +1,60 @@
+{
+ "item": "hanfu-1024-s42",
+ "others_GiB": 1.0,
+ "steps": [
+  {
+   "step": "defaults",
+   "vram_gib": 5.7,
+   "ram_gib": 13.0,
+   "others_seen_GiB": 0.0,
+   "free_now_GiB": 5.99
+  },
+  {
+   "step": "default budget",
+   "vram_gib": 5.7,
+   "planned_cap_MiB": 4439,
+   "runtime_cap_MiB": 4439,
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true,
+   "peak_vram_MiB": 4232,
+   "seconds": 34.7
+  },
+  {
+   "step": "announced minimum",
+   "minimum_gib": 2.24,
+   "announced_gib": 2.3
+  },
+  {
+   "step": "at the announced minimum",
+   "vram_gib": 2.3,
+   "planned_cap_MiB": 957,
+   "runtime_cap_MiB": 957,
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true,
+   "peak_vram_MiB": 1138,
+   "seconds": 55.0
+  },
+  {
+   "step": "under the minimum",
+   "vram_gib": 2.1,
+   "refused": true,
+   "reason": "VRAM: 1024x1024 needs at least 2.3 GiB (one streamed transformer block plus the activations)",
+   "needs": {
+    "vram_GiB": 2.24
+   }
+  },
+  {
+   "step": "above what is free",
+   "vram_gib": 6.2,
+   "refused": true,
+   "reason": "VRAM: 6.2 GiB asked, 6.0 GiB of the GPU are free for this process now (other programs hold the rest)",
+   "needs": {
+    "vram_GiB": 5.95
+   }
+  }
+ ],
+ "problems": [
+  "the other program's 1.0 GiB were seen as 0.00 GiB"
+ ],
+ "ok": false
+}

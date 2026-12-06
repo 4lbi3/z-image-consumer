@@ -1,0 +1,3 @@
+new {'repo': 'Tongyi-MAI/Z-Image-Turbo', 'revision': 'f332072aa78be7aecdf3ee76d5c247082da564a6', 'files_sha256': '960f8457c3647bc46f0526fbf286340a70ad5d6b72d27f69a255bcb809dfb8b7'}
+old {'repo': 'Tongyi-MAI/Z-Image-Turbo', 'revision': 'f332072aa78be7aecdf3ee76d5c247082da564a6', 'files_sha256': 'fa2adfae0636493f6616a6453875aeee04c78516b6d0e6505094cd3015e90730'}
+Z-Image-Turbo

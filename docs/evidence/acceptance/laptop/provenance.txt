@@ -1,0 +1,6 @@
+commit ca5dcd021f5373053cecf004da6ae75a332e20ce
+tree state:
+?? accept/provenance.txt
+(end)
+NVIDIA GeForce RTX 3060 Laptop GPU, GPU-740ee980-3cae-8f21-f646-c873d8036cad, 595.79, 6144 MiB
+torch 2.15.0+cu132 cuda 13.2 cudnn 92600 diffusers 0.43.0 transformers 5.26.0

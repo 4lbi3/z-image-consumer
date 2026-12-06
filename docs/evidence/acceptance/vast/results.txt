@@ -1,0 +1,10 @@
+22:55:09 unit tests: exit 0
+22:55:11 check: exit 0
+23:40:42 exact_matrix: exit 0
+00:04:08 budget_matrix: exit 0
+00:34:41 perf_matrix: exit 0
+01:04:36 decode_matrix: exit 0
+logs/bm-matrix.done
+logs/ex-matrix.done
+logs/pm-matrix.done
+finished

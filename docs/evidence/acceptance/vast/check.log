@@ -1,0 +1,7 @@
+gpu: NVIDIA GeForce RTX 3060
+capability: sm_86
+cuda: 13.2
+vram_GiB: 11.6
+kernels_for: ['sm_75', 'sm_80', 'sm_86', 'sm_90', 'sm_100', 'sm_120']
+disk_free_GB: 17.3
+ok: this computer can run it

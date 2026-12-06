@@ -1,0 +1,1 @@
+command to first PNG: 52.2 s

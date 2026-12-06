@@ -1,0 +1,84 @@
+== VRAM 5.5 GiB, RAM 4 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v5.5-r4         cat-512-s42            |     11.1               11 |    3.31   3.7    4.0 |       1.2 | 22r 3s 4dit 1txt | DiT fp8, text fp8, decode exact
+pm-v5.5-r4         hanfu-1024-s42         |     29.4               31 |    3.65   3.6    4.0 |       1.1 | 9r 3s 2dit 0txt | exact
+pm-v5.5-r4         neon_sign-wide-s42     |     26.0               26 |    3.65   3.6    4.0 |       1.1 | 9r 3s 2dit 0txt | exact
+pm-v5.5-r4-hr      hanfu-1536-s42         |     63.8               61 |    3.62   3.6    4.0 |       1.1 | 7r 3s 2dit 0txt | exact
+pm-v5.5-r4-hr      hanfu-2048-s42         |    127.5              121 |    3.78   3.6    4.0 |       1.1 | 4r 3s 2dit 0txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=0 PSNR median 23.00 dB (min 23.00), SSIM median 0.8442 (min 0.8442), pixels >16: median 0.2327
+gate: ok in runs/pm-v5.5-r4
+1536x1536: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v5.5-r4-hr
+== VRAM 5.5 GiB, RAM 8 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v5.5-r8         cat-512-s42            |     15.4               16 |    7.63   7.6    8.0 |       5.2 | 10r 3s 15dit 0txt | exact
+pm-v5.5-r8         hanfu-1024-s42         |     26.8               27 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt | exact
+pm-v5.5-r8         neon_sign-wide-s42     |     26.1               26 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt | exact
+pm-v5.5-r8-hr      hanfu-1536-s42         |     66.7               64 |    7.63   7.6    8.0 |       5.1 | 7r 3s 4dit 16txt | exact
+pm-v5.5-r8-hr      hanfu-2048-s42         |    126.5              120 |    7.79   7.6    8.0 |       5.1 | 4r 3s 4dit 16txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+gate: ok in runs/pm-v5.5-r8
+1536x1536: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v5.5-r8-hr
+== VRAM 5.5 GiB, RAM 12 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v5.5-r12        cat-512-s42            |     18.3               19 |   11.53  11.6   12.0 |       9.1 | 10r 3s 17dit 14txt | exact
+pm-v5.5-r12        hanfu-1024-s42         |     25.6               26 |   11.58  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt | exact
+pm-v5.5-r12        neon_sign-wide-s42     |     25.0               25 |   11.64  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt | exact
+pm-v5.5-r12-hr     hanfu-1536-s42         |     69.5               67 |   11.51  11.5   12.0 |       9.0 | 7r 3s 5dit 35txt | exact
+pm-v5.5-r12-hr     hanfu-2048-s42         |    126.0              120 |   11.62  11.5   12.0 |       9.0 | 4r 3s 5dit 35txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+gate: ok in runs/pm-v5.5-r12
+1536x1536: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v5.5-r12-hr
+== VRAM 4.0 GiB, RAM 6 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v4.0-r6         cat-512-s42            |     12.4               13 |    5.31   5.7    6.0 |       3.2 | 13r 3s 7dit 17txt | DiT fp8, text fp8, decode exact
+pm-v4.0-r6         hanfu-1024-s42         |     31.1               32 |    5.72   5.6    6.0 |       3.1 | 5r 3s 2dit 9txt | exact
+pm-v4.0-r6         neon_sign-wide-s42     |     24.9               25 |    5.72   5.6    6.0 |       3.1 | 5r 3s 2dit 9txt | exact
+pm-v4.0-r6-hr      hanfu-1536-s42         |     67.6               64 |    5.63   5.7    6.0 |       1.0 | 3r 3s 0dit 1txt | exact
+pm-v4.0-r6-hr      hanfu-2048-s42         |    129.0              123 |    5.81   5.6    6.0 |       3.1 | 0r 3s 2dit 9txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=0 PSNR median 23.00 dB (min 23.00), SSIM median 0.8442 (min 0.8442), pixels >16: median 0.2327
+gate: ok in runs/pm-v4.0-r6
+1536x1536: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v4.0-r6-hr
+== VRAM 3.5 GiB, RAM 10 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v3.5-r10        cat-512-s42            |     17.6               18 |    9.65   9.6   10.0 |       7.2 | 4r 3s 21dit 0txt | exact
+pm-v3.5-r10        hanfu-1024-s42         |     25.8               26 |    9.72   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt | exact
+pm-v3.5-r10        neon_sign-wide-s42     |     25.1               26 |    9.73   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt | exact
+pm-v3.5-r10-hr     hanfu-1536-s42         |     69.9               67 |    9.50   9.6   10.0 |       4.9 | 1r 3s 1dit 20txt | exact
+pm-v3.5-r10-hr     hanfu-2048-s42         |    134.1              129 |    9.71   9.6   10.0 |       7.1 | 0r 1s 6dit 23txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+gate: ok in runs/pm-v3.5-r10
+1536x1536: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v3.5-r10-hr
+== VRAM 3.0 GiB, RAM 12 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+pm-v3.0-r12        cat-512-s42            |     19.0               20 |   11.59  11.6   12.0 |       9.1 | 3r 3s 22dit 5txt | exact
+pm-v3.0-r12        hanfu-1024-s42         |     25.4               26 |   11.66  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt | exact
+pm-v3.0-r12        neon_sign-wide-s42     |     24.8               25 |   11.66  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt | exact
+pm-v3.0-r12-hr     hanfu-1536-s42         |     69.8               67 |   11.51  11.5   12.0 |       9.0 | 0r 3s 5dit 35txt | DiT bf16, text bf16, decode tiles
+pm-v3.0-r12-hr     hanfu-2048-s42         |    141.6              127 |   11.65  11.5   12.0 |       9.0 | 0r 1s 5dit 35txt | DiT bf16, text bf16, decode tiles
+1024x1024: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+1344x768: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+512x512: n=1 identical=1 PSNR median inf dB (min inf), SSIM median 1.0000 (min 1.0000), pixels >16: median 0.0000
+gate: ok in runs/pm-v3.0-r12
+1536x1536: n=1 identical=0 PSNR median 43.95 dB (min 43.95), SSIM median 0.9976 (min 0.9976), pixels >16: median 0.0000
+2048x2048: n=1 identical=0 PSNR median 41.85 dB (min 41.85), SSIM median 0.9939 (min 0.9939), pixels >16: median 0.0004
+gate: ok in runs/pm-v3.0-r12-hr

@@ -1,0 +1,2 @@
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+acc-2048           hanfu-2048-s42         |    151.9    145 (144-146) |    8.74   8.6    9.0 |       2.4 | 2r 3s 1dit 7txt | exact

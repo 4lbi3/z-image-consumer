@@ -1,0 +1,2 @@
+hanfu-2048-s42: ok (image) 109/109
+1/1 expected outcomes in runs\acc-2048 against C:\dev\tools\z-image-consumer\runs\lbm2-v5.8-r9-2048
