@@ -1,0 +1,2 @@
+[--vram 2.0 --ram 9] exit 1: does not fit: VRAM: 2048x2048 needs at least 3.8 GiB (one streamed transformer block plus the activations)
+[--vram 5.8 --ram 2] exit 1: does not fit: RAM: 2048x2048 needs at least 6.5 GiB (the process without caches, 4.0 GiB of it for the decode)
