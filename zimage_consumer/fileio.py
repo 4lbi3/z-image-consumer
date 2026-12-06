@@ -7,7 +7,7 @@ file offset, the length and the buffer address to be multiples of the sector
 size; callers use 4096. A read that extends past the end of the file returns
 fewer bytes, and 0 at or after the end.
 
-``fragments(path)`` counts the pieces a file is stored in (Windows, no administrator
+``extents(path)`` lists the pieces a file is stored in (Windows, no administrator
 rights needed): a file in many small pieces reads slowly even unbuffered on an SSD.
 """
 
