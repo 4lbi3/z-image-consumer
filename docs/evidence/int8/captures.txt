@@ -1,0 +1,8 @@
+# tools/int8_probe.py capture: the inputs and output of layers.15, from the runtime (bf16
+# weights, 5.5 GiB budget), prompt "hanfu" of benchmarks/corpus.json (128 caption tokens),
+# seed 42, 8 steps, captured at steps 0, 3 and 7; the run stops before the decode.
+# The capture files (55 and 201 MB) stay out of the repository; their SHA-256:
+{"capture": "capture-512.pt", "size": 512, "tokens": 1152, "steps": [0, 3, 7], "seconds": 35.5}
+{"capture": "capture-1024.pt", "size": 1024, "tokens": 4224, "steps": [0, 3, 7], "seconds": 33.0}
+429b181cd062f78ec4958bcb4f56068ed5c26c6f8ae135de7487d28e224b29f0  capture-512.pt
+f90eee6c5bb472e7e2e0dc3673deb10dd86263017ddb33a79ea5dd6cae4dff06  capture-1024.pt
