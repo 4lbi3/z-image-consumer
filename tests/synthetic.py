@@ -27,3 +27,8 @@ def inventory():
 
 def laptop():
     return budget.Machine.load(DATA / "laptop-machine.json")
+
+
+def vast():
+    """The VAST's calibrated profile (``logs/vast-calibrated5.json`` without its raw measurements)."""
+    return budget.Machine.load(DATA / "vast-machine.json")

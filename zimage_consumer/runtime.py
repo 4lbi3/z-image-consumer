@@ -398,7 +398,8 @@ class ConsumerRuntime:
         self.cache_plan = self._plan_cache()
         self.engine = Engine(max(u.host_bytes for u in units), io=io, staging_count=staging,
                              cache_plan=[u.name for u in self.cache_plan])
-        self.slots = slots
+        self.slots = slots  # the text encoder's streaming slots
+        self.dit_slots = slots  # the transformer's (budget.plan may choose fewer, see configure_slots)
         self.resident_override = resident
         self.reserve = (reserve_mib_per_token, reserve_base_mib)
         self.text = None
@@ -517,6 +518,13 @@ class ConsumerRuntime:
         self.dit_cache_need = int(dit_cache_blocks)
         self.cache_plan = self._plan_cache()
         self.engine.set_cache_plan([u.name for u in self.cache_plan])
+
+    def configure_slots(self, slots):
+        """The transformer's streaming slots for the next images (``budget.plan`` chooses
+        them). Fewer slots leave room for more resident blocks; the bits do not change."""
+        if int(slots) < 1:
+            raise ValueError(f"at least one streaming slot, not {slots}")
+        self.dit_slots = int(slots)
 
     def _estimate_block_seconds(self, tokens):
         if not self.block_seconds:
@@ -640,7 +648,7 @@ class ConsumerRuntime:
         # keeps fewer blocks resident: slower, but the results are the same.
         count = len(self.dit_step_units)
         layout = budget.transformer_layout(self.allocator_cap, tokens, self.dit_base.device_bytes, unit_bytes,
-                                           work_bytes, count, slots=self.slots, resident=self.resident_override,
+                                           work_bytes, count, slots=self.dit_slots, resident=self.resident_override,
                                            reserve=self.activation_reserve)
         slots, resident_count = layout["slots"], layout["resident"]
         # Spread the resident blocks so streamed loads overlap resident computation.
