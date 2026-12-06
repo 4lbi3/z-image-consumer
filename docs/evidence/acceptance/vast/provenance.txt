@@ -1,6 +1,6 @@
 commit ffd11ee1a095e89ede6709236a7a241c57d320a3
 tree state:
 (end)
-NVIDIA GeForce RTX 3060, GPU-537ba26b-5c9b-a112-ba09-1788b75e52ad, 595.91.07, 12288 MiB
+NVIDIA GeForce RTX 3060, GPU-(UUID withheld), 595.91.07, 12288 MiB
 torch 2.15.0+cu132 cuda 13.2 cudnn 92600 diffusers 0.43.0 transformers 5.26.0
 {"code": {"git_commit": "ffd11ee1a095e89ede6709236a7a241c57d320a3", "git_modified": [], "source_sha256": "0807b47ad485d3ac6215b417b4ec0c1a3422055116751fbdbc6eb8b7d0e96aa6"}, "model": {"repo": "Tongyi-MAI/Z-Image-Turbo", "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6", "files_sha256": "fa2adfae0636493f6616a6453875aeee04c78516b6d0e6505094cd3015e90730"}}

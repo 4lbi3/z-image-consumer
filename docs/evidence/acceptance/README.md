@@ -4,6 +4,10 @@ The review of 0.1.0 (commit `da8c225`) asked for an acceptance protocol on the f
 CPU tests with negative controls, the laptop from a fresh clone, the VAST matrices, and the
 provenance of every result. This is the record.
 
+Personal data was taken out of the published files: the laptop's host name (the `name` of
+its profile, now `laptop`), the Windows user name in a directory listing (now `user`), and
+the GPUs' UUIDs (now `GPU-(UUID withheld)`). Nothing else in them was changed.
+
 ## CPU tests and negative controls
 
 - `uv run python -m unittest discover -s tests`: on `ffd11ee`, 95 tests, all pass (Linux, and
@@ -22,7 +26,7 @@ The second review (on `de61e84`) and what was done about it are at the end of th
 
 Fresh clone of `ca5dcd0` in another directory, its own `uv sync`, its own download.
 Environment: driver 595.79, torch 2.15.0+cu132 (CUDA 13.2, cuDNN 9.26), diffusers 0.43.0,
-transformers 5.26.0, GPU `GPU-740ee980-3cae-8f21-f646-c873d8036cad`
+transformers 5.26.0, one GPU throughout (its UUID is withheld)
 ([provenance.txt](laptop/provenance.txt)). The oracle is the original pipeline run on the same
 laptop with diffusers' offload to disk (`runs/oracle-laptop`, [docs/references.md](../../references.md)).
 
@@ -54,7 +58,7 @@ alive: `tqdm_monitor`, tqdm's progress-bar monitor, not a weight loader.
 A clone of `ffd11ee` made from a git bundle, clean tree (`git_modified: []`), with the
 environment, the converted snapshot and the original's reference runs of the VAST linked in
 (read only). Driver 595.91.07, the same torch, CUDA, cuDNN, diffusers and transformers as the
-laptop, GPU `GPU-537ba26b-5c9b-a112-ba09-1788b75e52ad`, snapshot digest `fa2adfae…`
+laptop, one GPU throughout (its UUID is withheld), snapshot digest `fa2adfae…`
 ([provenance.txt](vast/provenance.txt), [vast-accept.sh.txt](vast/vast-accept.sh.txt)). Every script exited 0 and
 wrote its `.done` marker ([results.txt](vast/results.txt)).
 
