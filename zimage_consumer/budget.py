@@ -169,8 +169,9 @@ def _item(name, refs):
     for ref in refs:
         device = _round_up(device, DEVICE_ALIGN) + ref.nbytes
     by_file = {}
-    for ref in refs:
-        by_file.setdefault(ref.path, []).append((ref.offset, ref.offset + ref.nbytes))
+    for ref in refs:  # a compressed tensor (weights.PackedRef) is read as its parts
+        for stored in getattr(ref, "parts", (ref,)):
+            by_file.setdefault(stored.path, []).append((stored.offset, stored.offset + stored.nbytes))
     host = 0
     for ranges in by_file.values():
         merged = []

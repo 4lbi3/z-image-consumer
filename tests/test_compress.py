@@ -1,5 +1,6 @@
-"""The lossless weight codec: code lengths, table and round trip (CPU reference decoder)."""
+"""The lossless weight codec: code lengths, table, format and round trip (CPU reference decoder)."""
 
+import os
 import unittest
 
 import numpy as np
@@ -55,35 +56,91 @@ class CodeLengths(unittest.TestCase):
             self.assertEqual((entry & 0xFF, entry >> 8), (symbol, lengths[symbol]))
 
 
+def bits(tensor):
+    return tensor.contiguous().view(-1).view(torch.int16).to(torch.int32) & 0xFFFF
+
+
 class RoundTrip(unittest.TestCase):
-    def check(self, tensor, **layout):
-        compressed = compress.encode(tensor, **layout)
-        decoded = compress.decode_cpu(compressed, **layout)
-        source = tensor.contiguous().view(-1).view(torch.int16).numpy().view(np.uint16)
-        np.testing.assert_array_equal(decoded, source)
+    def check(self, tensor):
+        compressed = compress.encode(tensor)
+        self.assertEqual(compressed.shape, tuple(tensor.shape))
+        self.assertTrue(torch.equal(compress.decode_cpu(compressed), bits(tensor)))
         return compressed
 
-    def test_gaussian_weights(self):
+    def test_gaussian_weights_in_several_tiles(self):
         torch.manual_seed(0)
-        self.check((torch.randn(300, 77) * 0.02).to(torch.bfloat16), threads=32, symbols=16)
+        tensor = (torch.randn(300, 700) * 0.02).to(torch.bfloat16)  # 3.2 tiles
+        compressed = self.check(tensor)
+        # 8 bits of sign and mantissa, about 2.7 of exponent, and the overhead
+        self.assertLess(compressed.nbytes, tensor.numel() * 2 * 0.7)
 
-    def test_special_values_and_a_partial_tile(self):
+    def test_special_values_and_a_partial_group(self):
         values = torch.tensor([0.0, -0.0, float("inf"), float("-inf"), float("nan"), 1e-40, -1e-40, 3e38,
                                1.0, -2.5], dtype=torch.bfloat16)
-        tensor = torch.cat([values, (torch.randn(1000) * 3).to(torch.bfloat16)])
-        self.check(tensor, threads=8, symbols=8)
+        self.check(torch.cat([values, (torch.randn(70001) * 3).to(torch.bfloat16)]))  # n % 4 == 3
 
-    def test_every_exponent(self):
-        bits = torch.arange(0, 65536, dtype=torch.int32).to(torch.int16)
-        self.check(bits.view(torch.bfloat16), threads=32, symbols=64)
+    def test_every_bit_pattern(self):
+        self.check(torch.arange(0, 65536, dtype=torch.int32).to(torch.int16).view(torch.bfloat16))
 
     def test_constant_tensor(self):
-        self.check(torch.full((513,), 0.5, dtype=torch.bfloat16), threads=16, symbols=8)
+        self.check(torch.full((513, 3), 0.5, dtype=torch.bfloat16))
 
-    def test_default_layout_round_trip(self):
+    def test_shorter_than_one_group(self):
+        self.check(torch.tensor([1.5, -3.0], dtype=torch.bfloat16))
+
+    def test_overhead_of_the_format(self):
         torch.manual_seed(1)
-        compressed = self.check((torch.randn(70000) * 0.05).to(torch.bfloat16))
-        self.assertLess(compressed.nbytes, 70000 * 2 * 0.8)  # 8 + about 2.7 bits per value, and the table
+        tensor = (torch.randn(1024, 1024) * 0.05).to(torch.bfloat16)
+        compressed = compress.encode(tensor)
+        n = tensor.numel()
+        code_bits = (compressed.lengths.to(torch.int64) & 0xFFFF).sum().item()
+        overhead = compressed.nbytes * 8 - n * 8 - code_bits
+        # stream lengths (1/16 bit per value), tile starts, table, the last word and padding
+        self.assertLess(overhead / n, 0.0625 + 0.01 + (compress.LUT_SIZE * 16 + 96) / n)
+        self.assertEqual(compressed.lengths.numel(), n // compress.SYMBOLS)
+
+    def test_streams_follow_one_another(self):
+        torch.manual_seed(2)
+        compressed = compress.encode((torch.randn(4 * compress.TILE) * 0.1).to(torch.bfloat16))
+        lengths = compressed.lengths.to(torch.int64) & 0xFFFF
+        per_tile = lengths.view(-1, compress.THREADS).sum(1)
+        self.assertEqual(compressed.tiles.tolist(), (torch.cumsum(per_tile, 0) - per_tile).tolist())
+        words = -(-int(lengths.sum()) // 32) + compress.PADDING_WORDS
+        self.assertEqual(compressed.words.numel(), words)
+
+    def test_a_flipped_bit_changes_the_output(self):
+        # Negative control: the CPU decoder reads the stored bits, not the source.
+        torch.manual_seed(3)
+        tensor = (torch.randn(70000) * 0.02).to(torch.bfloat16)
+        compressed = compress.encode(tensor)
+        compressed.words[5] ^= 1 << 7
+        self.assertFalse(torch.equal(compress.decode_cpu(compressed), bits(tensor)))
+        compressed = compress.encode(tensor)
+        compressed.sm.view(-1)[123] ^= 1
+        decoded = compress.decode_cpu(compressed)
+        self.assertEqual(int((decoded != bits(tensor)).sum()), 1)
+
+    def test_only_bf16_matrices_of_streamed_units_are_compressed(self):
+        prefixes = ("layers.",)
+        self.assertTrue(compress.compressible("layers.0.w", torch.bfloat16, (256, 256), prefixes))
+        self.assertFalse(compress.compressible("layers.0.w", torch.bfloat16, (255, 256), prefixes))
+        self.assertFalse(compress.compressible("layers.0.norm", torch.bfloat16, (65536,), prefixes))
+        self.assertFalse(compress.compressible("layers.0.w", torch.float32, (256, 256), prefixes))
+        self.assertFalse(compress.compressible("x_embedder.w", torch.bfloat16, (256, 256), prefixes))
+
+
+@unittest.skipUnless(os.environ.get("ZIC_GPU_TESTS") == "1" and torch.cuda.is_available(),
+                     "GPU tests run only with ZIC_GPU_TESTS=1")
+class GpuDecode(unittest.TestCase):
+    def test_gpu_decode_matches_into_an_offset_view(self):
+        torch.manual_seed(4)
+        tensor = (torch.randn(517, 389) * 0.03).to(torch.bfloat16)
+        compressed = compress.encode(tensor)
+        buffer = torch.zeros(tensor.numel() * 2 + 512, dtype=torch.uint8, device="cuda")
+        out = buffer[256:256 + tensor.numel() * 2]
+        compress.decode_into(out, compress.to_device(compressed))
+        self.assertTrue(torch.equal(out.view(torch.int16).cpu(), tensor.view(-1).view(torch.int16)))
+        self.assertEqual(int(buffer[:256].count_nonzero()) + int(buffer[-256:].count_nonzero()), 0)
 
 
 if __name__ == "__main__":

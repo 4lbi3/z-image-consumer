@@ -18,11 +18,11 @@ enc = []
 for s in shapes:
     t = (torch.randn(*s) * 0.02).to(torch.bfloat16)
     c = compress.encode(t)
-    enc.append((c, compress.to_device(c), torch.empty(c.numel, dtype=torch.bfloat16, device="cuda")))
+    enc.append((compress.to_device(c), torch.empty(c.numel, dtype=torch.bfloat16, device="cuda")))
 side = torch.cuda.Stream()
 def decode(stream):
-    for c, (wds, off, sm, lut), out in enc:
-        compress.decode_into(out, wds, off, sm, lut, c.numel, stream=stream)
+    for parts, out in enc:
+        compress.decode_into(out, parts, stream=stream)
 for _ in range(3): block(); decode(side)
 torch.cuda.synchronize()
 def timed(fn, n=10):
