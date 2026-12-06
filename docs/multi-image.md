@@ -249,13 +249,47 @@ gave 197.6 s. Every other run had the GPU to itself.
   The step is already compute-bound alone (2.7 s); a group saves the text pass, the
   resident loads and the stalls of each step, as the planner predicted.
 - **The planner's predictions** are within 0.3–10% of the measured totals, on the safe side
-  where they differ (the 512² text pass is cheaper than modelled).
+  where they differ (at 512² the model puts a group's step 7–12% above the measured one:
+  2.03 s against 1.89 for two images at RAM 4 GiB, 2.99 s against 2.67 for four).
 
 The text pass reads the layers once for the whole group: at 512², RAM 4 GiB, four prompts
 take 2.05 s, the same as one prompt alone (warm groups); at RAM 8 GiB, 2.06 s alone, 1.67 s for
 a group of two and 1.20 s for a group of four, whose plans keep more text layers in RAM.
 The resident memory of the process does not grow with the group: 3.5–3.9 GiB at RAM 4 GiB,
 7.5–7.9 GiB at RAM 8 GiB, whatever the group.
+
+### After the merge with the planner's slots
+
+`experimental` brought the planner's choice of the transformer's streaming slots
+(docs/budget.md, *Streaming slots*). After the merge (commit `1247e41`), the planner plans the
+slot count for the group: 2 slots for one image at 512², RAM 4 GiB, 3 for the groups of 2 and 4
+there and at 1024². The same check, under the GPU flock, December 6, 2026:
+
+```sh
+SIZES=512 RAM=4 GROUPS_="1 2 4" PREFIX=mg tools/group_matrix.sh logs/vast-calibrated5.json
+SIZES=1024 RAM=8 GROUPS_="2 4" PREFIX=mg8 tools/group_matrix.sh logs/vast-calibrated5.json
+SIZES=512 RAM=4 GROUPS_=4 NO_STEP_HASHES=1 PREFIX=mp tools/group_matrix.sh logs/vast-calibrated5.json
+```
+
+| Size, RAM | Group | Slots | Identical | All 8 | Predicted | Per image | Warm, per image |
+|---|---:|---:|---|---:|---:|---:|---:|
+| 512², 4 GiB | 1 | 2 | 8 / 8 | 149.6 | 158.1 | 18.71 | 18.53 |
+| | 2 | 3 | 8 / 8 | 79.6 | 87.5 | 9.96 | 9.76 |
+| | 4 | 3 | 8 / 8 | 55.8 | 60.5 | 6.97 | 6.80 |
+| 1024², 8 GiB | 2 | 3 | 8 / 8 | 198.1 | 200.0 | 24.77 | 24.11 |
+| | 4 | 3 | 8 / 8 | 193.2 | 194.3 | 24.14 | 23.47 |
+| 512², 4 GiB, no step hashes | 4 | 3 | 8 / 8 (42 tensors, pixels, PNG) | 52.7 | 60.5 | 6.59 | 6.45 |
+
+- One image at 512², RAM 4 GiB, is 2% faster with the 2 slots the planner now chooses (18.71 s
+  per image against 19.12 with 3); the groups keep 3 slots and their times are those of the
+  runs before the merge, within 0.2%.
+- Without `capture.py`'s hashes during the denoise (as in `Engine.generate`), a group of four
+  at 512² takes 6.59 s per image: 5% less than with them, 2.8 times less than one image alone
+  with them.
+- Logs and the report: [merge-512-ram4.log](evidence/multi-image/merge-512-ram4.log),
+  [merge-1024-ram8.log](evidence/multi-image/merge-1024-ram8.log),
+  [merge-512-ram4-nohashes.log](evidence/multi-image/merge-512-ram4-nohashes.log),
+  [merge-report.txt](evidence/multi-image/merge-report.txt).
 
 ## The web UI's queue, later
 
