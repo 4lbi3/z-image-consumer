@@ -104,7 +104,7 @@ Before the fix the same image took 28.5–31.8 s: the rewrite saves 21–29%.
 
 ## What changes
 
-- **`python -m zimage_consumer check`** (Windows) counts the pieces of every weight directory (`weights_pieces`). It warns when a component's files average under 2 MiB per piece. On the laptop today:
+- **`python -m zimage_consumer check`** (Windows) counts the pieces of every weight directory (`weights_pieces`). It warns when a component's files average under 2 MiB per piece. On the laptop before the fix:
 
   ```
   weights_pieces: text_encoder 16550, transformer 14615, vae 61, transformer (compressed) 65
