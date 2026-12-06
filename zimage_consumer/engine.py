@@ -352,6 +352,7 @@ class Engine:
             self.runtime.set_vram_budget(request.vram_gib)
         self.runtime.vae_tiling = profile["decode"]
         self.runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
+        self.runtime.configure_slots(plan["runtime"]["slots"])
         return time.monotonic() - started
 
     def generate(self, request, progress=None, cancel=None):

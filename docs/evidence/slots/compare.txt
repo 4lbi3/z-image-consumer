@@ -1,0 +1,56 @@
+== a5.5r6 VRAM 5.5 RAM 6 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-a5.5r6-s3 against runs-shared/reference-group
+== a5.5r6 VRAM 5.5 RAM 6 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-a5.5r6-s2 against runs-shared/reference-group
+== a5.5r6 VRAM 5.5 RAM 6 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-a5.5r6-s1 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-b4.5r8-s3 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-b4.5r8-s2 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-b4.5r8-s1 against runs-shared/reference-group
+== c5.5r8 VRAM 5.5 RAM 8 slots 3: hanfu-1024-s42 cat-1024-s42
+2/2 expected outcomes in runs/m1-c5.5r8-s3 against runs-shared/reference-group
+== c5.5r8 VRAM 5.5 RAM 8 slots 1: hanfu-1024-s42 cat-1024-s42
+2/2 expected outcomes in runs/m1-c5.5r8-s1 against runs-shared/reference-group
+== d5.5r12 VRAM 5.5 RAM 12 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-d5.5r12-s3 against runs-shared/reference-group
+== d5.5r12 VRAM 5.5 RAM 12 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m1-d5.5r12-s1 against runs-shared/reference-group
+done
+
+== a5.5r6 VRAM 5.5 RAM 6 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-a5.5r6-s3 against runs-shared/reference-group
+== a5.5r6 VRAM 5.5 RAM 6 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-a5.5r6-s2 against runs-shared/reference-group
+== a5.5r6 VRAM 5.5 RAM 6 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-a5.5r6-s1 against runs-shared/reference-group
+== e5.5r4 VRAM 5.5 RAM 4 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-e5.5r4-s3 against runs-shared/reference-group
+== e5.5r4 VRAM 5.5 RAM 4 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-e5.5r4-s2 against runs-shared/reference-group
+== e5.5r4 VRAM 5.5 RAM 4 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-e5.5r4-s1 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-b4.5r8-s3 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-b4.5r8-s2 against runs-shared/reference-group
+== b4.5r8 VRAM 4.5 RAM 8 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-b4.5r8-s1 against runs-shared/reference-group
+== c5.5r8 VRAM 5.5 RAM 8 slots 3: hanfu-1024-s42 cat-1024-s42
+2/2 expected outcomes in runs/m2-c5.5r8-s3 against runs-shared/reference-group
+== c5.5r8 VRAM 5.5 RAM 8 slots 2: hanfu-1024-s42 cat-1024-s42
+2/2 expected outcomes in runs/m2-c5.5r8-s2 against runs-shared/reference-group
+== c5.5r8 VRAM 5.5 RAM 8 slots 1: hanfu-1024-s42 cat-1024-s42
+2/2 expected outcomes in runs/m2-c5.5r8-s1 against runs-shared/reference-group
+== d5.5r12 VRAM 5.5 RAM 12 slots 3: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-d5.5r12-s3 against runs-shared/reference-group
+== d5.5r12 VRAM 5.5 RAM 12 slots 2: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-d5.5r12-s2 against runs-shared/reference-group
+== d5.5r12 VRAM 5.5 RAM 12 slots 1: cat-512-s42 portrait-512-s42 landscape-512-s42
+3/3 expected outcomes in runs/m2-d5.5r12-s1 against runs-shared/reference-group
+done
+
+== m3-auto VRAM 5.5 RAM 6, slots chosen by the planner: cat-512-s42 hanfu-1024-s42 portrait-512-s42 cat-1024-s42
+4/4 expected outcomes in runs/m3-auto against runs-shared/reference-group

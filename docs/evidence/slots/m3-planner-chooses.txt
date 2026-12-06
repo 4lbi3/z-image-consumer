@@ -1,0 +1,9 @@
+# The times of this run are not valid: it shared the GPU with another job (a lock taken in error). It shows the bits and the slots the planner chose per image.
+run                      image                pos | slots res cached |   step meas/pred    err |  total meas/pred    err | png
+m3-auto                  cat-512-s42            0 |     3  10      9 |   2.444/1.362    -44.3% |  30.558/18.780   -38.5% | 85b28de81ca5
+m3-auto                  hanfu-1024-s42         1 |     3   9      9 |   5.725/2.758    -51.8% |  48.160/26.980   -44.0% | 9b09990fbb1d
+m3-auto                  portrait-512-s42       2 |     2  11      9 |   2.072/1.284    -38.0% |  23.618/15.030   -36.4% | 4f33f7dc4d6c
+m3-auto                  cat-1024-s42           3 |     3   9      9 |   3.426/2.690    -21.5% |  40.434/26.440   -34.6% | cda06b3c1722
+
+images after the first of the process, mean total (change against 3 slots):
+  m3-auto                  measured  37.40 s, predicted  22.82 s
