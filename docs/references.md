@@ -91,7 +91,7 @@ The measurements come from the `hanfu` 1024² image run as the first one in the 
 | Models: bf16 text encoder | 7.5 GB |
 | Models: VAE | 160 MB |
 | Models: tokenizer | 16 MB |
-| Models, total | **20 GB** (the downloaded original would be 32.5 GB, with the DiT in fp32) |
+| Models, total | **20 GB** (the downloaded original would be about 33 GB, with the DiT in fp32) |
 | Reference runs (`runs/`) | 1.2 GB, almost all from the full tensors saved for the pilot |
 | **Total installation** | **about 26.7 GB** |
 

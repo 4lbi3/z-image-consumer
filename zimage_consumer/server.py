@@ -168,8 +168,11 @@ class App:
     # ---- planning -------------------------------------------------------------------
 
     def plan(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
         data = dict(data)
-        if not str(data.get("prompt", "")).strip():
+        prompt = data.get("prompt")
+        if prompt is None or isinstance(prompt, str) and not prompt.strip():
             data["prompt"] = PLAN_PLACEHOLDER
         request = Request.from_dict(data)
         try:
@@ -368,8 +371,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.OK, {"cancelled": app.cancel(int(data["job"]))})
             else:
                 self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
-        except (ValueError, KeyError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, OverflowError) as error:
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except Exception as error:  # a bug: answer it rather than drop the connection
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(error).__name__}: {error}"})
 
     def _events(self):
         app = self.app
@@ -401,7 +406,13 @@ def serve(engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False
     local = host in ("127.0.0.1", "localhost", "::1")
     Handler.app = app
     Handler.hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost", "[::1]")} if local else ()
-    server = ThreadingHTTPServer((host, port), Handler)
+    try:
+        server = ThreadingHTTPServer((host, port), Handler)
+    except OSError as error:
+        raise SystemExit(f"cannot listen on {host}:{port}: {error}\n"
+                         f"Another program may be using port {port} (another z-image-consumer, or a web UI "
+                         f"such as AUTOMATIC1111, Forge or ComfyUI). Start on another port: --port {port + 1} "
+                         f"(start.bat --port {port + 1}).") from None
     server.daemon_threads = True
     url = f"http://{'127.0.0.1' if local else host}:{port}/"
     print(f"z-image-consumer: {url}  (outputs in {app.out.resolve()}; Ctrl+C to stop)", flush=True)

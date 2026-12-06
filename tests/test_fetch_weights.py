@@ -166,6 +166,16 @@ class FetchWeights(unittest.TestCase):
         self.run_tool()
         self.assertEqual(self.hub.downloads, [])
 
+    def test_a_complete_snapshot_needs_no_network(self):
+        self.run_tool()
+        with mock.patch.object(fetch_weights, "HfApi", side_effect=OSError("offline")),                 mock.patch.object(sys, "argv", ["fetch_weights.py", str(self.output), "--skip-check"]),                 mock.patch("builtins.print"):
+            fetch_weights.main()  # install.bat run again without a network
+        name = CONFIG
+        (self.output / name).write_bytes(b"damaged")
+        self.hub.downloads.clear()
+        self.run_tool()  # a damaged file goes back to the Hub
+        self.assertIn(name, self.hub.downloads)
+
     def test_missing_file_is_fetched_again(self):
         self.run_tool()
         (self.output / SHARD).unlink()

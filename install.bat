@@ -1,11 +1,16 @@
 @echo off
 rem z-image-consumer: installation on Windows, by double-click.
 rem The steps of the README's Installation section: uv, the Python environment, the check
-rem of this computer, the weights (about 32.5 GB), the measure of this computer, and
+rem of this computer, the weights (about 33 GB), the measure of this computer, and
 rem optionally the FP8 weights. Run it again at any time: what is done is kept, an
 rem interrupted download resumes.
 setlocal
-cd /d "%~dp0"
+rem pushd, not cd: it also works from a network folder (it maps a drive letter).
+pushd "%~dp0" || goto :failed
+if not exist pyproject.toml (
+    echo The program's files are not beside install.bat. Extract the whole folder first, then run it from there.
+    goto :failed
+)
 set PYTHONIOENCODING=utf-8
 title z-image-consumer - installation
 
@@ -33,12 +38,12 @@ echo.
 echo === 3/5  Can this computer run it?
 uv run python -m zimage_consumer check
 if errorlevel 1 (
-    echo This computer cannot run the model: see the problems above. Nothing was downloaded.
+    echo Stopped before the download: see the problems above.
     goto :failed
 )
 
 echo.
-echo === 4/5  Weights: about 32.5 GB from Hugging Face, checked and converted
+echo === 4/5  Weights: about 33 GB from Hugging Face, checked and converted
 echo If it stops, run install.bat again: what is complete is kept.
 uv run python tools/fetch_weights.py models/Z-Image-Turbo --skip-check
 if errorlevel 1 goto :failed
@@ -58,10 +63,14 @@ echo Optional: FP8 weights for the performance mode (10 GB more on disk).
 echo The exact mode does not need them.
 choice /c YN /m "Convert the FP8 weights now"
 if errorlevel 2 goto :done
-uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
-if errorlevel 1 goto :failed
-uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
-if errorlevel 1 goto :failed
+if not exist models\Z-Image-Turbo-fp8\transformer\CONVERSION_FP8.json (
+    uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
+    if errorlevel 1 goto :failed
+)
+if not exist models\Z-Image-Turbo-fp8\text_encoder\CONVERSION_FP8.json (
+    uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component text_encoder
+    if errorlevel 1 goto :failed
+)
 
 :done
 echo.

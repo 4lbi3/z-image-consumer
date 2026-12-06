@@ -59,25 +59,32 @@ class Request:
 
     def check(self):
         """The request as the pipeline accepts it; raises ValueError otherwise."""
-        if not self.prompt or not self.prompt.strip():
+        if not isinstance(self.prompt, str):
+            raise ValueError("the prompt must be text")
+        if not self.prompt.strip():
             raise ValueError("the prompt is empty")
         for name in ("width", "height"):
             value = getattr(self, name)
             if not MIN_SIDE <= value <= MAX_SIDE or value % SIZE_MULTIPLE:
                 raise ValueError(f"{name} must be a multiple of {SIZE_MULTIPLE} from {MIN_SIDE} to {MAX_SIDE}, "
                                  f"not {value}")
-        if self.mode not in ("exact", "performance"):
+        if not isinstance(self.mode, str) or self.mode not in ("exact", "performance"):
             raise ValueError(f"mode must be exact or performance, not {self.mode}")
         if not 0 <= self.seed < 2**63:
             raise ValueError("the seed must be from 0 to 2^63 - 1")
-        if self.vram_gib <= 0 or self.ram_gib <= 0:
-            raise ValueError("the budgets must be positive")
+        for name in ("vram_gib", "ram_gib"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                    or value <= 0:
+                raise ValueError(f"{name} must be a positive number, not {value!r}")
         return self
 
     @classmethod
     def from_dict(cls, data):
         """From JSON. The seed may be a decimal string: a JSON number above 2^53 is not
         exact in JavaScript, so the page sends it as text. Fractions are refused."""
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
         known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
         for name in ("width", "height", "seed"):
             if name in known:
@@ -89,6 +96,8 @@ class Request:
                 known[name] = int(value.strip() if isinstance(value, str) else value)
         for name in ("vram_gib", "ram_gib"):
             if name in known:
+                if isinstance(known[name], bool):
+                    raise ValueError(f"{name} must be a number, not {known[name]!r}")
                 known[name] = float(known[name])
         return cls(**known).check()
 

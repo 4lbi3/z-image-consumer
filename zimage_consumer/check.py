@@ -1,4 +1,4 @@
-"""Can this computer run it? Checked before the 32.5 GB download.
+"""Can this computer run it? Checked before the 33 GB download.
 
 - **CUDA and the GPU.** PyTorch must see an NVIDIA GPU, and its build must have kernels
   for the GPU's architecture. The pinned build (CUDA 13.2) has kernels from Turing
@@ -20,8 +20,11 @@ import shutil
 
 GB = 10**9
 GiB = 2**30
-WEIGHTS_BYTES = 20 * GB
-DOWNLOAD_EXTRA_BYTES = 10 * GB
+# The most the download holds on the disk at once, with a margin: the transformer's float32
+# shards (10 GB each) are converted to bf16 one at a time and deleted; at the second one the
+# disk holds the first in bf16 (5 GB), the second in float32 (10 GB) and in bf16 (5 GB). The
+# complete snapshot, 20.5 GB, is the largest moment.
+DOWNLOAD_PEAK_BYTES = 22 * GB
 VALIDATED = "RTX 3060 Laptop 6 GB (Windows 11) and RTX 3060 12 GB (Linux), both sm_86"
 
 
@@ -37,8 +40,12 @@ class Findings:
 
 
 def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name="", cuda_version=None,
-           free_disk_bytes=None, weights_present=False):
-    """The findings for a GPU and a disk, without touching either (testable)."""
+           free_disk_bytes=None, weights_present=False, downloaded_bytes=0):
+    """The findings for a GPU and a disk, without touching either (testable).
+
+    ``weights_present``: the download is complete. ``downloaded_bytes``: what an
+    interrupted download already holds (the snapshot and the staging area): it counts
+    toward what the download needs."""
     found = Findings(facts={"gpu": name or None, "capability": f"sm_{capability[0]}{capability[1]}" if capability else None,
                             "cuda": cuda_version, "vram_GiB": round(total_bytes / GiB, 1) if total_bytes else None,
                             "kernels_for": list(arch_list)})
@@ -66,15 +73,39 @@ def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name=""
             found.warnings.append(f"{total_bytes / GiB:.1f} GiB of VRAM: below the 6 GB this was made for, large "
                                   "images may be refused")
     if free_disk_bytes is not None:
-        need = 0 if weights_present else WEIGHTS_BYTES + DOWNLOAD_EXTRA_BYTES
+        need = 0 if weights_present else max(0, DOWNLOAD_PEAK_BYTES - downloaded_bytes)
         found.facts["disk_free_GB"] = round(free_disk_bytes / GB, 1)
+        if downloaded_bytes and not weights_present:
+            found.facts["downloaded_GB"] = round(downloaded_bytes / GB, 1)
         if free_disk_bytes < need:
-            found.problems.append(f"{free_disk_bytes / GB:.0f} GB free on the disk of the weights, the download "
-                                  f"needs about {need / GB:.0f} GB")
+            found.problems.append(f"{free_disk_bytes / GB:.1f} GB free on the disk of the weights, the download "
+                                  f"needs about {need / GB:.1f} GB more"
+                                  + (f" ({downloaded_bytes / GB:.1f} GB already downloaded)" if downloaded_bytes
+                                     else ""))
     return found
 
 
-def run(snapshot="models/Z-Image-Turbo"):
+def download_state(snapshot, staging=None):
+    """Whether the download into ``snapshot`` is complete, and the bytes an interrupted one
+    holds: the snapshot's files and those of the staging area (by default
+    ``.fetch-staging`` beside the snapshot, as ``tools/fetch_weights.py`` puts it)."""
+    import json
+    from pathlib import Path
+    snapshot = Path(snapshot)
+    staging = Path(staging) if staging else snapshot.parent / ".fetch-staging"
+    try:
+        record = json.loads((snapshot / "CONVERSION.json").read_text(encoding="utf-8"))
+        complete = bool(record.get("converted_index_sha256"))
+    except (OSError, ValueError):
+        complete = False
+    held = 0
+    for directory in (snapshot, staging):
+        if directory.is_dir():
+            held += sum(path.stat().st_size for path in directory.rglob("*") if path.is_file())
+    return complete, held
+
+
+def run(snapshot="models/Z-Image-Turbo", staging=None):
     """The findings for this computer: its GPU through PyTorch, the disk of ``snapshot``."""
     from pathlib import Path
     import torch
@@ -83,12 +114,13 @@ def run(snapshot="models/Z-Image-Turbo"):
     while not existing.exists() and existing != existing.parent:
         existing = existing.parent
     free = shutil.disk_usage(existing if existing.exists() else ".").free
-    weights = (snapshot / "CONVERSION.json").exists()
+    complete, held = download_state(snapshot, staging)
     if not torch.cuda.is_available():
-        return assess(False, cuda_version=torch.version.cuda, free_disk_bytes=free, weights_present=weights)
+        return assess(False, cuda_version=torch.version.cuda, free_disk_bytes=free, weights_present=complete,
+                      downloaded_bytes=held)
     properties = torch.cuda.get_device_properties(0)
     return assess(True, (properties.major, properties.minor), torch.cuda.get_arch_list(), properties.total_memory,
-                  properties.name, torch.version.cuda, free, weights)
+                  properties.name, torch.version.cuda, free, complete, held)
 
 
 def report(found):

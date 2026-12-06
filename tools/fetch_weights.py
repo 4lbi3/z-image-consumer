@@ -141,6 +141,15 @@ def still_done(output, name, record):
     return record.get("git_blob") is not None and git_blob_sha1(path) == record["git_blob"]
 
 
+def complete_offline(output, manifest):
+    """A snapshot completed before, every recorded file still there with its digest: the
+    Hub's file list was recorded at the pinned revision, so nothing needs the network."""
+    files = manifest.get("files", {})
+    return (bool(manifest.get("converted_index_sha256")) and TRANSFORMER_INDEX in files
+            and manifest["converted_index_sha256"] == files[TRANSFORMER_INDEX].get("converted_sha256")
+            and all(still_done(output, name, record) for name, record in files.items()))
+
+
 def convert_shard(local, target, manifest):
     converted = {}
     with safe_open(local, framework="pt") as shard:
@@ -174,18 +183,13 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     if not args.skip_check:
-        # Before 32.5 GB of download: a GPU this PyTorch build cannot use, or a disk too small.
+        # Before 33 GB of download: a GPU this PyTorch build cannot use, or a disk too small.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from zimage_consumer import check
-        found = check.run(output)
+        found = check.run(output, (args.staging.resolve() if args.staging else output.parent) / STAGING_NAME)
         if not found.ok:
             print(check.report(found))
             raise SystemExit("not downloading: this computer cannot run it (--skip-check to download anyway)")
-    staging = prepare_staging(output, args.staging or output.parent)
-    output.mkdir(parents=True, exist_ok=True)
-
-    info = HfApi().model_info(REPO, revision=REVISION, files_metadata=True)
-    siblings = {s.rfilename: s for s in info.siblings if not s.rfilename.startswith("assets/")}
     manifest_path = output / "CONVERSION.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {
         "repo": REPO, "revision": REVISION, "torch": torch.__version__,
@@ -194,6 +198,14 @@ def main():
     }
     if (manifest["repo"], manifest["revision"]) != (REPO, REVISION):
         raise SystemExit(f"{output} holds {manifest['repo']}@{manifest['revision']}, not {REPO}@{REVISION}")
+    if complete_offline(output, manifest):
+        print("complete (every file there with its recorded digest)", flush=True)
+        return
+    staging = prepare_staging(output, args.staging or output.parent)
+    output.mkdir(parents=True, exist_ok=True)
+
+    info = HfApi().model_info(REPO, revision=REVISION, files_metadata=True)
+    siblings = {s.rfilename: s for s in info.siblings if not s.rfilename.startswith("assets/")}
 
     def save_manifest():
         write_json_atomic(manifest_path, manifest)

@@ -9,8 +9,8 @@ GB = 10**9
 BUILD = ["sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"]  # torch 2.15+cu132
 
 
-def gpu(capability, total=6 * GiB, name="GPU", disk=100 * GB, present=False):
-    return assess(True, capability, BUILD, total, name, "13.2", disk, present)
+def gpu(capability, total=6 * GiB, name="GPU", disk=100 * GB, present=False, downloaded=0):
+    return assess(True, capability, BUILD, total, name, "13.2", disk, present, downloaded)
 
 
 class Check(unittest.TestCase):
@@ -42,8 +42,35 @@ class Check(unittest.TestCase):
         self.assertFalse(assess(False, cuda_version="13.2").ok)
 
     def test_disk(self):
-        self.assertFalse(gpu((8, 6), disk=25 * GB).ok)
-        self.assertTrue(gpu((8, 6), disk=25 * GB, present=True).ok)
+        self.assertFalse(gpu((8, 6), disk=21 * GB).ok)
+        self.assertTrue(gpu((8, 6), disk=23 * GB).ok)  # the download's peak is about 21 GB
+        self.assertTrue(gpu((8, 6), disk=1 * GB, present=True).ok)
+
+    def test_interrupted_download_counts_what_it_holds(self):
+        # 31 GB free, 2 GB of the first shard downloaded, then run again with 29 GB free.
+        self.assertTrue(gpu((8, 6), disk=29 * GB, downloaded=2 * GB).ok)
+        # Half the snapshot there: 12 GB free is enough for the rest.
+        self.assertTrue(gpu((8, 6), disk=12 * GB, downloaded=10 * GB).ok)
+        found = gpu((8, 6), disk=5 * GB, downloaded=10 * GB)
+        self.assertFalse(found.ok)
+        self.assertIn("already downloaded", found.problems[0])
+
+    def test_download_state(self):
+        import json, tempfile
+        from pathlib import Path
+        from zimage_consumer.check import download_state
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, staging = Path(tmp) / "models" / "Z", Path(tmp) / "models" / ".fetch-staging"
+            self.assertEqual(download_state(snapshot), (False, 0))
+            (staging / "transformer").mkdir(parents=True)
+            (staging / "transformer" / "part").write_bytes(b"x" * 100)
+            snapshot.mkdir()
+            (snapshot / "CONVERSION.json").write_text(json.dumps({"files": {}}))
+            complete, held = download_state(snapshot)
+            self.assertFalse(complete)
+            self.assertGreater(held, 100)
+            (snapshot / "CONVERSION.json").write_text(json.dumps({"converted_index_sha256": "ab"}))
+            self.assertTrue(download_state(snapshot)[0])
 
     def test_small_vram_is_a_warning(self):
         found = gpu((8, 6), total=4 * GiB)

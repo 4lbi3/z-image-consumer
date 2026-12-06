@@ -29,7 +29,7 @@ Two modes:
   Bits match the original only on the same GPU model (see [How "exact" is verified](#how-exact-is-verified)); other GPUs should work, but nobody has checked them. `python -m zimage_consumer check` (installation step 3) tells before the download.
 - **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
 - **RAM:** 8–12 GB free, depending on the size and the budget.
-- **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). The download needs about 10 GB more for a while. The optional FP8 weights take 10 GB more.
+- **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). During the download they take at most about 22 GB: the float32 shards are converted one at a time. The optional FP8 weights take 10 GB more.
 - **Software:** [uv](https://docs.astral.sh/uv/) (`install.bat` installs it), and [git](https://git-scm.com/) to clone the repository (not needed with the zip). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
 
 ## Installation
@@ -63,13 +63,13 @@ cd z-image-consumer
 uv sync
 ```
 
-**3. Check this computer** before downloading 32.5 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room. Exit status 1 when it cannot run.
+**3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
 ```sh
 uv run python -m zimage_consumer check
 ```
 
-**4. Download the weights** into `models/Z-Image-Turbo`. This is about 32.5 GB from Hugging Face. The tool:
+**4. Download the weights** into `models/Z-Image-Turbo`. This is about 33 GB from Hugging Face (the transformer comes in float32). The tool:
 - runs the check above first, and stops if this computer cannot run the model;
 - pins the model at a fixed revision and checks every file against the Hub: the SHA-256 for the files stored in Git LFS (the weights), the git blob id for the ordinary files (configs, tokenizer);
 - converts the transformer from float32 to bf16, with the same cast the pipeline does when it loads.
@@ -96,7 +96,9 @@ uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8
 ## Starting
 
 **On Windows, without a terminal:** double-click **`start.bat`**. It starts the web UI and opens
-the page in the browser. Close its window to stop it.
+the page in the browser. Close its window to stop it. If another program already uses port
+7860 (another web UI for image generation, for example), `start.bat` says so: start it from a
+terminal, or from a shortcut, with another port: `start.bat --port 7861`.
 
 Otherwise, run these from the `z-image-consumer` folder.
 
@@ -106,7 +108,8 @@ Otherwise, run these from the `z-image-consumer` folder.
 uv run python -m zimage_consumer serve --open
 ```
 
-The page opens at http://127.0.0.1:7860, and only this computer can reach it. In the page:
+The page opens at http://127.0.0.1:7860 (`--port` for another), and only this computer can
+reach it. In the page:
 - write a prompt and choose the size;
 - set the VRAM and RAM budgets: the time estimate follows the sliders;
 - press **Generate**.

@@ -179,6 +179,32 @@ MUTATIONS = [
      "CORPUS_IDS=$($PY -c \"import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \\\n"
      "print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json',encoding='utf-8')))))\")\n"
      "rm -f logs/ex-matrix.done logs/ex-matrix.log\n", "tests.test_gate"),
+    # after the release review
+    ("R4 an interrupted download counts nothing it holds", "zimage_consumer/check.py",
+     "        need = 0 if weights_present else max(0, DOWNLOAD_PEAK_BYTES - downloaded_bytes)",
+     "        need = 0 if weights_present else DOWNLOAD_PEAK_BYTES", "tests.test_check"),
+    ("R4 the staging area is not counted", "zimage_consumer/check.py",
+     "    for directory in (snapshot, staging):", "    for directory in (snapshot,):", "tests.test_check"),
+    ("R4 a complete snapshot asks the Hub again", "tools/fetch_weights.py",
+     "    if complete_offline(output, manifest):", "    if False:", "tests.test_fetch_weights"),
+    ("R4 offline completeness without the digests", "tools/fetch_weights.py",
+     "\n            and all(still_done(output, name, record) for name, record in files.items()))", ")",
+     "tests.test_fetch_weights"),
+    ("R4 a busy port is a traceback", "zimage_consumer/server.py",
+     "    except OSError as error:\n        raise SystemExit(", "    except ImportError as error:\n        raise SystemExit(",
+     "tests.test_requests"),
+    ("R4 a prompt that is not text", "zimage_consumer/engine.py",
+     "        if not isinstance(self.prompt, str):\n            raise ValueError(\"the prompt must be text\")\n", "",
+     "tests.test_requests"),
+    ("R4 infinite or NaN budgets", "zimage_consumer/engine.py",
+     "not isinstance(value, (int, float)) or not math.isfinite(value)", "not isinstance(value, (int, float))",
+     "tests.test_requests"),
+    ("R4 an overflow is not a bad request", "zimage_consumer/server.py",
+     "        except (ValueError, KeyError, TypeError, OverflowError) as error:",
+     "        except (ValueError, KeyError, TypeError) as error:", "tests.test_requests"),
+    ("R4 a bug drops the connection", "zimage_consumer/server.py",
+     "        except Exception as error:  # a bug: answer it rather than drop the connection",
+     "        except ImportError as error:", "tests.test_requests"),
 ]
 
 
