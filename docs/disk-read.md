@@ -71,6 +71,37 @@ Our download does not do this:
 
 So the cause is in how those files were put on that disk, not in our code.
 
+## The laptop after the fix
+
+With the user's approval, the five fragmented files were rewritten in place, one at a time ([after/rewrite.txt](evidence/disk-read/after/rewrite.txt), script [after/rewrite.py.txt](evidence/disk-read/after/rewrite.py.txt)):
+1. a sequential copy to `<name>.contig.tmp` in the same directory;
+2. its SHA-256 checked against the original's;
+3. `os.replace` over the original.
+
+Nothing else had the files open, and each had a single link. **All five SHA-256 are unchanged.**
+
+| File | Pieces before | Pieces after |
+|---|---:|---:|
+| transformer shard 1 | 890 | 238 |
+| transformer shard 2 | 9,384 | 163 |
+| transformer shard 3 | 4,341 | 31 |
+| text encoder shard 1 | 8,066 | 36 |
+| text encoder shard 2 | 8,455 | 55 |
+
+`check` no longer warns: `weights_pieces: text_encoder 120, transformer 432, vae 61, transformer (compressed) 65` ([after/check-after.txt](evidence/disk-read/after/check-after.txt)).
+
+**LA-bf16 on the rewritten snapshot** ([after/timing.txt](evidence/disk-read/after/timing.txt)):
+- **With the disk idle: 22.45 s per image warm, against 22.7 predicted** (−1%). The whole run took 92.3 s against 93.0 predicted.
+  - The disk read 2.35–2.39 GB/s: the profile's speed.
+  - The encode took 3.12–3.17 s, against 4.4–5.5 s with the fragmented text encoder.
+  - The disk read 200.20 GB and the process 199.99 GB ([after/io-LA-bf16-rewritten-2.json](evidence/disk-read/after/io-LA-bf16-rewritten-2.json)), so nothing else was reading.
+- **The first run, started two minutes after the 20 GB were written, was irregular:** 30.1, 34.9 and 22.5 s, with the disk at 1.45–2.34 GB/s.
+  - Block reads at that time also varied from one second to the next (1.67–2.33 GB/s, [after/reads-after.txt](evidence/disk-read/after/reads-after.txt)).
+  - The contiguous copy's first reads were slow in the same way. After large writes, the laptop's SSD, or a scan of the new files, takes a few minutes to settle. The cause was not measured.
+- **All 8 PNGs are identical** to every earlier LA-bf16 run.
+
+Before the fix the same image took 28.5–31.8 s: the rewrite saves 21–29%.
+
 ## What changes
 
 - **`python -m zimage_consumer check`** (Windows) counts the pieces of every weight directory (`weights_pieces`). It warns when a component's files average under 2 MiB per piece. On the laptop today:

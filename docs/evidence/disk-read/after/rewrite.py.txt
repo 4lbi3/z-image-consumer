@@ -1,0 +1,36 @@
+"""Rewrite fragmented weight files in place, one at a time: a sequential copy to
+<name>.contig.tmp in the same directory, its SHA-256 checked against the original's, then
+os.replace over the original. Stops at the first difference, deleting the copy."""
+import hashlib, os, shutil, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from zimage_consumer.fileio import extents
+KEEP_FREE = 5 * 10**9
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(64 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+for name in sys.argv[2:]:
+    original = Path(name)
+    tmp = original.with_name(original.name + ".contig.tmp")
+    assert not list(original.parent.glob("*.contig.tmp")), "a temporary copy is already there"
+    assert os.stat(original).st_nlink == 1, f"{original} has other hard links"
+    size = original.stat().st_size
+    free = shutil.disk_usage(original.parent).free
+    assert free - size >= KEEP_FREE, f"{free / 1e9:.1f} GB free, the copy needs {size / 1e9:.1f} GB plus 5 GB"
+    before_sha, before_pieces = sha(original), len(extents(original))
+    t = time.time()
+    shutil.copyfile(original, tmp)
+    copy_seconds = time.time() - t
+    copy_sha = sha(tmp)
+    if copy_sha != before_sha:
+        tmp.unlink()
+        sys.exit(f"STOP {original}: copy {copy_sha} differs from original {before_sha}; copy deleted")
+    os.replace(tmp, original)
+    after_sha, after_pieces = sha(original), len(extents(original))
+    assert after_sha == before_sha, original
+    print(f"{original.as_posix()}: {size / 1e9:.2f} GB, SHA-256 {after_sha} unchanged, pieces {before_pieces} -> "
+          f"{after_pieces}, copied in {copy_seconds:.1f} s", flush=True)
+print("ALLDONE")

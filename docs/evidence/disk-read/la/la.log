@@ -2,3 +2,7 @@
 == LA-bf16-contig 16:30:12 68, P0
 == LA-bf16-original-2 16:31:58 69, P0
 ALLDONE 16:34:04
+== LA-bf16-rewritten 16:56:44 47, P8
+DONE 16:59:04
+== LA-bf16-rewritten-2 17:00:39 51, P8
+DONE 17:02:26
