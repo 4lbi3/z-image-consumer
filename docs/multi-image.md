@@ -112,6 +112,14 @@ keeps its 36 hidden states until its last layer: 96 MiB per extra prompt
   text pass reads the layers once and computes every prompt; the fixed costs per step, the
   decode and the post-processing count once per image; loading the resident blocks and the
   first step's clock ramp, once per group.
+- **Slots.** The planner chooses the transformer's streaming slots (1 to 3, see
+  [budget.md](budget.md#streaming-slots)) for the group, not for one image: every count is
+  planned with the group's reserve and its compute, and fewer slots win only by
+  `SLOT_MARGIN`. A group holds a slot for N images' compute, so its best count can differ
+  from one image's. The waits of the slots' time model hold per image: a streamed block's
+  slot is released after the last image's launch (`launch_s` × N), and from the second step
+  every image's context refiner check waits for the GPU (counted once, after the group's
+  compute of that block: the waits of the earlier images overlap it).
 - **RAM.** The finished images wait in RAM until the group ends (3 bytes per pixel each).
   Nothing else grows: the RAM cache serves every image.
 - **The group size.** `budget.plan_group` plans every size from 1 to 8 for the images asked

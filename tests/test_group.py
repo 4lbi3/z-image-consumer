@@ -316,6 +316,49 @@ class GroupPlan(unittest.TestCase):
         self.assertLess(four["seconds"]["per_image"], one["seconds"]["total"] / 2)
         self.assertLess(four["seconds"]["total"], 4 * one["seconds"]["total"])
 
+    def test_every_slot_count_keeps_the_group_state_in_the_budget(self):
+        """With the planner choosing the transformer's slots (exp/slots): whatever the
+        count, the slots, the resident blocks and the work buffer leave room for the
+        activations plus the other images' state."""
+        blocks = self.inventory.dit + self.inventory.refiners
+        unit = max(u.device_bytes for u in blocks)
+        work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
+        checked = 0
+        for size in (512, 1024):
+            for vram in (3.5, 4.5, 5.5):
+                for images in (2, 4):
+                    for slots in (1, 2, 3, None):
+                        try:
+                            result = budget.plan(self.inventory, self.machine, size, size, vram, 6.0,
+                                                 images=images, slots=slots)
+                        except budget.Infeasible:
+                            continue
+                        layout = result["layout"]
+                        if layout["available_MiB"] < 0:
+                            continue
+                        cap = budget.allocator_cap(vram, self.machine.context_bytes)
+                        used = (self.inventory.base.device_bytes + (layout["slots"] + layout["resident_blocks"]) * unit
+                                + work + budget.activation_reserve(layout["tokens"])
+                                + budget.group_reserve(layout["tokens"], images))
+                        with self.subTest(size=size, vram=vram, images=images, slots=slots):
+                            self.assertLessEqual(used, cap)
+                            self.assertEqual(result["runtime"]["slots"], layout["slots"])
+                            self.assertEqual(result["runtime"]["images"], images)
+                        checked += 1
+        self.assertGreater(checked, 20)
+
+    def test_a_group_launches_each_block_once_per_image(self):
+        """A streamed block's slot is released after the last image's launch: with one slot
+        the loader waits for every image's launch (budget.simulate's ``launch``)."""
+        import dataclasses
+        machine = dataclasses.replace(self.machine, launch_s=0.5)
+        for images in (1, 3):
+            result = budget.plan(self.inventory, machine, 512, 512, 3.5, 4.0, images=images, slots=1)
+            streamed = len(self.inventory.dit) - result["layout"]["resident_blocks"]
+            with self.subTest(images=images):
+                self.assertGreater(streamed, 0)
+                self.assertGreaterEqual(result["seconds"]["step"], streamed * images * machine.launch_s)
+
     def test_plan_group(self):
         chosen = budget.plan_group(self.inventory, self.machine, 512, 512, 5.5, 8.0, 8)
         self.assertGreater(chosen["group"], 1)
