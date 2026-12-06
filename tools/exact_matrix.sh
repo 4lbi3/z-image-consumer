@@ -10,9 +10,10 @@ PY=${PY:-.venv/bin/python}
 CAPTURE="$PY tools/capture.py models/Z-Image-Turbo"
 NORMAL="cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42"
 HIGHRES="hanfu-1536-s42 hanfu-2048-s42"
+# The old marker goes first: if anything below fails, none is left to be taken for this run's.
+rm -f logs/ex-matrix.done logs/ex-matrix.log
 CORPUS_IDS=$($PY -c "import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \
 print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json',encoding='utf-8')))))")
-rm -f logs/ex-matrix.done logs/ex-matrix.log
 
 rm -rf runs/ex-corpus
 $CAPTURE benchmarks/corpus.json runs/ex-corpus --runtime consumer --ram-cache-gib 6 --prompt-cache-entries 16 \

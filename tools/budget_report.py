@@ -2,8 +2,8 @@
 
 usage: budget_report.py RUN_DIR [RUN_DIR ...]
 
-Exit status 1 when a run's peak RSS went over its RAM budget, or when no planned run
-was found at all.
+Exit status 1 when a run's peak RSS went over its RAM budget, when an image has no plan
+(its RAM budget unknown, it cannot be checked), or when no planned run was found at all.
 """
 
 import json
@@ -15,11 +15,14 @@ def main():
     print(f"{'run':18} {'image':22} | {'total s':>8} {'predicted':>16} | {'RSS GiB':>7} {'pred.':>5} {'budget':>6} | "
           f"{'cache GiB':>9} | layout | profile")
     planned = over = 0
+    unplanned = []
     for directory in sys.argv[1:]:
         for path in sorted(Path(directory).glob("*/manifest.json")):
             manifest = json.loads(path.read_text(encoding="utf-8"))
             plan = manifest.get("plan")
             if plan is None:
+                unplanned.append(f"{Path(directory).name}/{path.parent.name}")
+                print(f"{Path(directory).name[:18]:18} {path.parent.name[:22]:22} | NO PLAN: its RAM is not checked")
                 continue
             planned += 1
             seconds = plan["seconds"]
@@ -35,8 +38,9 @@ def main():
                   f"{layout['resident_blocks']}r {layout['slots']}s {layout['cached_dit_blocks']}dit "
                   f"{layout['cached_text_layers']}txt | {profile(plan)}"
                   + ("  OVER BUDGET" if rss > plan["request"]["ram_GiB"] else ""))
-    if not planned or over:
-        print(f"FAILED: {planned} planned runs, {over} over the RAM budget")
+    if not planned or over or unplanned:
+        print(f"FAILED: {planned} planned runs, {over} over the RAM budget, {len(unplanned)} without a plan"
+              + (f" ({', '.join(unplanned)})" if unplanned else ""))
         sys.exit(1)
 
 

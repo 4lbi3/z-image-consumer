@@ -168,6 +168,17 @@ MUTATIONS = [
     ("R2 calibration with two GPUs mixed", "tools/calibrate.py",
      "    if used_before is not None and used_after is not None and uuid_before == uuid:",
      "    if used_before is not None and used_after is not None:", "tests.test_calibrate"),
+    # after the second review
+    ("R3 an image without a plan is skipped", "tools/budget_report.py",
+     '                unplanned.append(f"{Path(directory).name}/{path.parent.name}")\n', "", "tests.test_gate"),
+    ("R3 exact matrix: old marker removed after the first command", "tools/exact_matrix.sh",
+     "# The old marker goes first: if anything below fails, none is left to be taken for this run's.\n"
+     "rm -f logs/ex-matrix.done logs/ex-matrix.log\n"
+     "CORPUS_IDS=$($PY -c \"import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \\\n"
+     "print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json',encoding='utf-8')))))\")\n",
+     "CORPUS_IDS=$($PY -c \"import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \\\n"
+     "print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json',encoding='utf-8')))))\")\n"
+     "rm -f logs/ex-matrix.done logs/ex-matrix.log\n", "tests.test_gate"),
 ]
 
 

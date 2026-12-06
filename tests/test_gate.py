@@ -233,10 +233,18 @@ for item in args[args.index("--items") + 1:]:
     plan = {"seconds": {"total": 10.0, "total_range": [9.0, 11.0]}, "request": {"ram_GiB": ram},
             "memory": {"ram_peak_MiB": 1024}, "profile": None,
             "layout": {"resident_blocks": 0, "slots": 2, "cached_dit_blocks": 0, "cached_text_layers": 0}}
+    rss = float(os.environ["FAKE_RSS"])
     manifest = {"item": {"id": item}, "seconds": {"total": 10.0}, "plan": plan, "runtime_report": {},
-                "memory": {"process_peak_rss_GiB": float(os.environ["FAKE_RSS"])}}
+                "memory": {"process_peak_rss_GiB": rss}}
+    if item == os.environ.get("FAKE_NO_PLAN"):  # an image over its budget, recorded without its plan
+        manifest.pop("plan")
+        manifest["memory"]["process_peak_rss_GiB"] = 9.0
     (out / item / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 """
+# Each script's success marker; a stale one is put in place before every run: a run that
+# fails must not leave it, whatever step fails, the first included.
+MARKERS = {"exact_matrix.sh": "ex-matrix.done", "budget_matrix.sh": "bm-matrix.done",
+           "perf_matrix.sh": "pm-matrix.done", "phase3_campaign.sh": "p3-campaign.done"}
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -251,6 +259,8 @@ class Matrices(unittest.TestCase):
             shutil.copy(ROOT / "tools" / name, tmp / "tools" / name)
             shutil.copy(ROOT / "tools" / "budget_report.py", tmp / "tools" / "budget_report.py")
             (tmp / "fake_capture.py").write_text(FAKE_CAPTURE, encoding="utf-8")
+            if name in MARKERS:
+                (tmp / "logs" / MARKERS[name]).write_text("done (an earlier run)")
             stub = tmp / "stub"
             stub.write_bytes(STUB.encode())
             stub.chmod(0o755)
@@ -286,6 +296,21 @@ class Matrices(unittest.TestCase):
         status, markers, _ = self.run_script(name, "", "machine.json", FAKE_RSS="9", CONFIGS="5.5:4")
         self.assertNotEqual(status, 0)
         self.assertEqual(markers, [])
+
+    def test_an_image_without_a_plan_fails(self):
+        for name in ("budget_matrix.sh", "perf_matrix.sh"):
+            with self.subTest(name=name):
+                status, markers, _ = self.run_script(name, "", "machine.json", FAKE_RSS="3", CONFIGS="5.5:4",
+                                                     FAKE_NO_PLAN="hanfu-1024-s42")
+                self.assertNotEqual(status, 0)
+                self.assertEqual(markers, [])
+
+    def test_no_interpreter_leaves_no_marker(self):
+        for name in ("exact_matrix.sh", "budget_matrix.sh", "perf_matrix.sh"):
+            with self.subTest(name=name):
+                status, markers, _ = self.run_script(name, "", "machine.json", PY="./missing")
+                self.assertNotEqual(status, 0)
+                self.assertEqual(markers, [])
 
     def test_budget_matrix_ram_over_budget_fails(self):
         self.check_ram_gate("budget_matrix.sh", "bm-matrix.done")
@@ -325,6 +350,8 @@ class ResearchScripts(unittest.TestCase):
             shutil.copy(ROOT / "tools" / name, clone / "tools" / name)
             (clone / "tools" / "capture.py").write_text("")
             (clone / "logs").mkdir()
+            if name in MARKERS:
+                (clone / "logs" / MARKERS[name]).write_text("done (an earlier run)")
             sentinels = []
             for _, _, relative in self.SCRIPTS:
                 sentinel = caller / relative

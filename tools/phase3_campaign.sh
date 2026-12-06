@@ -9,10 +9,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY=${PY:-.venv/bin/python}
 CAPTURE="$PY tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json"
 MIXED="cat-1024-s42 portrait-1024-s42 landscape-1024-s42 food-1024-s42 anime-512-s42 interior-512-s42 macro-512-s42 product-512-s42"
+mkdir -p logs
+# The old marker goes first: if anything below fails, none is left to be taken for this run's.
+rm -f logs/p3-campaign.done logs/p3-mixed-compare.log
 CORPUS_IDS=$($PY -c "import json,sys; sys.path.insert(0,'tools'); from capture import expand_corpus; \
 print(' '.join(i['id'] for i in expand_corpus(json.load(open('benchmarks/corpus.json',encoding='utf-8')))))")
-mkdir -p logs
-rm -f logs/p3-campaign.done logs/p3-mixed-compare.log
 
 rm -rf runs/p3-corpus
 $CAPTURE runs/p3-corpus --runtime consumer --ram-cache-gib 6 --prompt-cache-entries 16 --max-rss-gib 9 \
