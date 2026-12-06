@@ -30,6 +30,12 @@ the runtime's, captured at the same step.
 Usage:
   int8_probe.py capture SNAPSHOT OUT.pt --size 1024 [--layer 15] [--steps 0 3 7]
   int8_probe.py bench SNAPSHOT FP8_SNAPSHOT CAPTURE.pt [CAPTURE.pt ...] --profile PROFILE.json --out RESULT.json
+  int8_probe.py compiled SNAPSHOT CAPTURE.pt [CAPTURE.pt ...] --out RESULT.json [--sage]
+  int8_probe.py fp32ref SNAPSHOT CAPTURE.pt [CAPTURE.pt ...] --out RESULT.json
+
+``compiled`` (a venv with triton-windows and torchao): bf16 eager, bf16 with
+``torch.compile``, torchao's Int8DynamicActivationInt8Weight compiled, the manual W8A8
+compiled, and with ``--sage`` bf16 and the lean W8A8 with SageAttention in place of SDPA.
 """
 
 import argparse
@@ -463,6 +469,145 @@ def bench(args):
     Path(args.out).write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
 
 
+def compiled(args):
+    """bf16 and INT8 under ``torch.compile`` (inductor, Triton): needs triton-windows and
+    torchao, so it runs from a separate venv (docs/int8.md, "Ready-made kernels")."""
+    import copy
+    import importlib.metadata as metadata
+    torch.backends.cuda.matmul.allow_tf32 = False
+    # Every compiled path shares the block's forward code: 6 paths at 2 sizes are 12 graphs, past
+    # dynamo's default limit of 8, beyond which it silently runs the rest in eager mode.
+    torch._dynamo.config.recompile_limit = 64
+    torch._dynamo.config.accumulated_recompile_limit = 512
+    config = json.loads((Path(args.snapshot) / "transformer" / "config.json").read_text())
+    captures = [torch.load(path, weights_only=True) for path in args.captures]
+    layer = captures[0]["layer"]
+    versions = {}
+    for package in ("torch", "triton-windows", "torchao", "diffusers", "sageattention"):
+        try:
+            versions[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            versions[package] = None
+    result = {"versions": versions, "cuda": torch.version.cuda, "gpu": torch.cuda.get_device_name(),
+              "layer": f"layers.{layer}", "gpu_before": gpu_state(), "sizes": []}
+    block = build_block(config, layer, load_block(args.snapshot, layer))
+    paths = {"bf16_eager": block, "bf16_compiled": torch.compile(block)}
+    try:
+        from torchao.quantization import Int8DynamicActivationInt8WeightConfig, quantize_
+        ao = copy.deepcopy(block)
+        # Not the adaLN Linear: its single input row is below _int_mm's 17 (torchao does not pad).
+        quantize_(ao, Int8DynamicActivationInt8WeightConfig(),
+                  filter_fn=lambda module, name: isinstance(module, torch.nn.Linear) and "adaLN" not in name)
+        paths["torchao_w8a8_compiled"] = torch.compile(ao)
+    except Exception as error:  # recorded, the other columns still run
+        result["torchao_error"] = f"{type(error).__name__}: {error}"
+    paths["manual_w8a8_compiled"] = torch.compile(int8_block(block))
+    if args.sage:
+        from sageattention import sageattn
+        native = F.scaled_dot_product_attention
+
+        def sage(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, **kwargs):
+            if attn_mask is not None or dropout_p or kwargs.get("enable_gqa"):
+                return native(query, key, value, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal,
+                              scale=scale, **kwargs)
+            return sageattn(query, key, value, tensor_layout="HND", is_causal=is_causal, sm_scale=scale)
+
+        def with_sage(compiled_block):
+            """SageAttention in place of SDPA while it runs (diffusers calls torch's SDPA)."""
+            def run(*inputs):
+                F.scaled_dot_product_attention = sage
+                try:
+                    return compiled_block(*inputs)
+                finally:
+                    F.scaled_dot_product_attention = native
+            return run
+        paths["bf16_sage_compiled"] = with_sage(torch.compile(copy.deepcopy(block)))
+        paths["manual_w8a8_sage_compiled"] = with_sage(torch.compile(int8_block(block)))
+    with torch.inference_mode():
+        for capture in captures:
+            steps = capture["captured"]
+            entry = {"size": capture["size"], "tokens": steps[next(iter(steps))]["x"].shape[1], "numerics": {},
+                     "compile_s": {}, "errors": {}}
+            middle = sorted(steps)[len(steps) // 2]
+            x, f, a = (steps[middle][k].cuda() for k in ("x", "freqs_cis", "adaln_input"))
+            working = {}
+            for name, path in paths.items():
+                started = time.monotonic()
+                try:
+                    path(x, None, f, a)
+                    torch.cuda.synchronize()
+                except Exception as error:
+                    entry["errors"][name] = f"{type(error).__name__}: {str(error)[:500]}"
+                    continue
+                entry["compile_s"][name] = round(time.monotonic() - started, 1)
+                working[name] = path
+
+            def run(path):
+                Int8Linear.last = (None, None, None)
+                return path(x, None, f, a)
+            times = time_paths({name: (lambda p=path: run(p)) for name, path in working.items()},
+                               warmup=5, rounds=3, runs=10)
+            entry["block"] = {name: summary(ms) for name, ms in times.items()}
+            entry["gpu_after_block"] = gpu_state()
+            for s in steps:
+                xs, fs, as_ = (steps[s][k].cuda() for k in ("x", "freqs_cis", "adaln_input"))
+                reference = block(xs, None, fs, as_)
+                outputs = {name: run_at(path, xs, fs, as_) for name, path in working.items() if name != "bf16_eager"}
+                # Against eager bf16 (what the engine runs), and against compiled bf16 (what compiling alone changes)
+                entry["numerics"][s] = {name: errors(out, reference, xs) for name, out in outputs.items()}
+                if "bf16_compiled" in outputs:
+                    entry.setdefault("numerics_vs_bf16_compiled", {})[s] = {
+                        name: errors(out, outputs["bf16_compiled"], xs) for name, out in outputs.items()
+                        if name != "bf16_compiled"}
+                del outputs
+            bf16_eager, bf16_compiled = (entry["block"].get(k, {}).get("median_ms") for k in ("bf16_eager", "bf16_compiled"))
+            entry["ratios"] = {name: {"to_bf16_compiled": round(v["median_ms"] / bf16_compiled, 3) if bf16_compiled else None,
+                                      "to_bf16_eager": round(v["median_ms"] / bf16_eager, 3)}
+                               for name, v in entry["block"].items()}
+            result["sizes"].append(entry)
+            print(json.dumps({"tokens": entry["tokens"], "block": {k: v["median_ms"] for k, v in entry["block"].items()},
+                              "errors": entry["errors"]}), flush=True)
+            del x, f, a
+            torch.cuda.empty_cache()
+    result["gpu_after"] = gpu_state()
+    Path(args.out).write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
+
+
+def run_at(path, x, f, a):
+    Int8Linear.last = (None, None, None)
+    return path(x, None, f, a)
+
+
+def fp32_reference(args):
+    """The block's update against a float32 block (bf16 weights widened, float32 inputs): which
+    of eager bf16, compiled bf16, eager W8A8 and compiled W8A8 is nearer the exact arithmetic."""
+    import copy
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    torch._dynamo.config.recompile_limit = 64
+    config = json.loads((Path(args.snapshot) / "transformer" / "config.json").read_text())
+    captures = [torch.load(path, weights_only=True) for path in args.captures]
+    layer = captures[0]["layer"]
+    block = build_block(config, layer, load_block(args.snapshot, layer))
+    exact = copy.deepcopy(block).float()
+    paths = {"bf16_eager": block, "w8a8_eager": int8_block(block), "bf16_compiled": torch.compile(block),
+             "w8a8_compiled": torch.compile(int8_block(block))}
+    result = {"layer": f"layers.{layer}", "sizes": []}
+    with torch.inference_mode():
+        for capture in captures:
+            steps = capture["captured"]
+            entry = {"size": capture["size"], "tokens": steps[next(iter(steps))]["x"].shape[1], "vs_fp32": {}}
+            for s in steps:
+                x, f, a = (steps[s][k].cuda() for k in ("x", "freqs_cis", "adaln_input"))
+                reference = exact(x.float(), None, f, a.float())
+                entry["vs_fp32"][s] = {name: errors(path(x, None, f, a), reference, x) for name, path in paths.items()}
+            result["sizes"].append(entry)
+            print(json.dumps({"tokens": entry["tokens"], "update_rel_l2": {
+                s: {k: round(v["update"]["rel_l2"], 4) for k, v in e.items()} for s, e in entry["vs_fp32"].items()}}),
+                flush=True)
+    Path(args.out).write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -478,8 +623,17 @@ def main():
     b.add_argument("captures", nargs="+")
     b.add_argument("--profile", required=True)
     b.add_argument("--out", required=True)
+    k = sub.add_parser("compiled")
+    k.add_argument("snapshot")
+    k.add_argument("captures", nargs="+")
+    k.add_argument("--out", required=True)
+    k.add_argument("--sage", action="store_true", help="also bf16 and INT8 with SageAttention in place of SDPA")
+    r = sub.add_parser("fp32ref")
+    r.add_argument("snapshot")
+    r.add_argument("captures", nargs="+")
+    r.add_argument("--out", required=True)
     args = parser.parse_args()
-    capture(args) if args.command == "capture" else bench(args)
+    {"capture": capture, "bench": bench, "compiled": compiled, "fp32ref": fp32_reference}[args.command](args)
 
 
 if __name__ == "__main__":

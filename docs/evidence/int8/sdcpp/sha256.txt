@@ -1,0 +1,5 @@
+56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507 zips/sd-master-da1c031-bin-win-cuda12-x64.zip
+fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d zips/cudart-sd-bin-win-cu12-x64.zip
+afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38 models/ae.safetensors
+3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597 models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+319f627beac8059b7546f36a7b4d5097b7f4ee6a1fc37585d0f75ca1d12d01af models/z_image_turbo-Q6_K.gguf

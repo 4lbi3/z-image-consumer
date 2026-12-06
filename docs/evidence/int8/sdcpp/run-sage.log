@@ -1,0 +1,94 @@
+[V] version: stable-diffusion.cpp version unknown, commit da1c031 --- main.cpp:606
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 6143 MiB):
+  Device 0: NVIDIA GeForce RTX 3060 Laptop GPU, compute capability 8.6, VMM: yes, VRAM: 6143 MiB
+load_backend: loaded CUDA backend from C:\dev\tools\sdcpp-test\bin\ggml-cuda.dll
+load_backend: loaded CPU backend from C:\dev\tools\sdcpp-test\bin\ggml-cpu-cascadelake.dll
+[V] System Info: 
+   SSE3 = 1 |    SSSE3 = 1 |    AVX = 1 |    AVX2 = 1 |    F16C = 1 |    FMA = 1 |    BMI2 = 1 |    AVX512 = 1 |    AVX512_VNNI = 1 |    OPENMP = 1 |    REPACK = 1 |  --- main.cpp:607
+[V] parse 'C:/dev/tools/sdcpp-test/models/z_image_turbo-Q6_K.gguf' using gguf format, prefix = '' --- model_loader.cpp:224
+[V] GGUF v3, tensor_count=453, metadata_kv_count=0 --- gguf_reader_ext.h:225
+[I] Detected model family: Z-Image (z_image_turbo-Q6_K.gguf) --- generation.cpp:136
+[V] parse 'C:\dev\tools\sdcpp-test\models\z_image_turbo-Q6_K.gguf' using gguf format, prefix = '' --- model_loader.cpp:224
+[V] GGUF v3, tensor_count=453, metadata_kv_count=0 --- gguf_reader_ext.h:225
+[V] Initializing backend: CUDA0 --- ggml_extend_backend.cpp:463
+[V] Initializing backend: CPU --- ggml_extend_backend.cpp:463
+[V] z_image: num_layers = 30, num_refiner_layers = 2, hidden_size = 3840, num_heads = 30, num_kv_heads = 30, in_channels = 16, out_channels = 16 --- z_image.hpp:125
+[I] conv2d direct auto: CUDA0 -> on (implicit GEMM) --- conv_direct.cpp:87
+[I] conv3d direct auto: CUDA0 -> on (implicit GEMM) --- conv_direct.cpp:87
+[I] Using SageAttention in the diffusion model; CUDA selects the supported kernel, unsupported layers use flash/default attention --- dit.cpp:179
+[I] Diffusion model weights: 5019.39 MiB --- model_runtime.cpp:485
+[V] parse 'C:\dev\tools\sdcpp-test\models\Qwen3-4B-Instruct-2507-Q4_K_M.gguf' using gguf format, prefix = '' --- model_loader.cpp:224
+[V] GGUF v3, tensor_count=398, metadata_kv_count=42 --- gguf_reader_ext.h:225
+[V] llm: num_layers = 36, vocab_size = 151936, hidden_size = 2560, intermediate_size = 9728 --- llm.hpp:464
+[I] Conditioner model weights: 2375.91 MiB --- model_runtime.cpp:485
+[V] parse 'C:\dev\tools\sdcpp-test\models\ae.safetensors' using safetensors format, prefix = '' --- model_loader.cpp:230
+[I] using VAE for encoding / decoding --- component_builders.cpp:187
+[V] vae decoder: ch = 128 --- auto_encoder_kl.hpp:529
+[I] VAE weights: 160.00 MiB --- model_runtime.cpp:485
+[V] auto-fit plan: 3 models, 3 phases, 9452.43 MiB RAM for weights --- run_plan.cpp:77
+[V]   CUDA0: available weight/compute budget 4616.00 MiB --- run_plan.cpp:79
+[V]   load_dit: 5019.39 MiB params, compute CUDA0, params CPU --- run_plan.cpp:85
+[V]   load_text_encoder: 2375.91 MiB params, compute CUDA0, params CPU --- run_plan.cpp:85
+[V]   load_vae: 160.00 MiB params, compute CUDA0, params CPU --- run_plan.cpp:85
+[V]   phase encode_prompt: load_text_encoder --- run_plan.cpp:98
+[V]   phase sample: load_dit --- run_plan.cpp:98
+[V]   phase vae_decode: load_vae --- run_plan.cpp:98
+[V] parse '<|im_start|>user\nYoung Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp (⚡️), bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda (西安大雁塔), blurred colorful distant lights.<|im_end|>\n<|im_start|>assistant\n' to [['<|im_start|>user\n', 1], ['Young Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp ', 1], ['⚡️', 1.1], [', bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda ', 1], ['西安大雁塔', 1.1], [', blurred colorful distant lights.', 1], ['<|im_end|>\n<|im_start|>assistant\n', 1], ] --- llm_conditioner.cpp:344
+[V] split prompt "<|im_start|>user\n" to 3 tokens ["<|im_start|>", "user", "Ċ", ] --- bpe_tokenizer.cpp:245
+[V] split prompt "Young Chinese woman in red Hanfu, intricate embroidery. Impeccable makeup, red floral forehead pattern. Elaborate high bun, golden phoenix headdress, red flowers, beads. Holds round folding fan with lady, trees, bird. Neon lightning-bolt lamp " to 55 tokens ["Young", "ĠChinese", "Ġwoman", "Ġin", "Ġred", "ĠHan", "fu", ",", "Ġintricate", "Ġembroidery", ".", "ĠIm", "pe", "cc", "able", "Ġmakeup", ",", "Ġred", "Ġfloral", "Ġforehead", "Ġpattern", ".", "ĠEl", "abor", "ate", "Ġhigh", "Ġbun", ",", "Ġgolden", "Ġphoenix", "Ġhe", "address", ",", "Ġred", "Ġflowers", ",", "Ġbeads", ".", "ĠHolds", "Ġround", "Ġfolding", "Ġfan", "Ġwith", "Ġlady", ",", "Ġtrees", ",", "Ġbird", ".", "ĠNeon", "Ġlightning", "-b", "olt", "Ġlamp", "Ġ", ] --- bpe_tokenizer.cpp:245
+[V] split prompt "⚡️" to 2 tokens ["âļ¡", "ï¸ı", ] --- bpe_tokenizer.cpp:245
+[V] split prompt ", bright yellow glow, above extended left palm. Soft-lit outdoor night background, silhouetted tiered pagoda " to 26 tokens [",", "Ġbright", "Ġyellow", "Ġglow", ",", "Ġabove", "Ġextended", "Ġleft", "Ġpalm", ".", "ĠSoft", "-l", "it", "Ġoutdoor", "Ġnight", "Ġbackground", ",", "Ġsil", "hou", "et", "ted", "Ġtier", "ed", "Ġpag", "oda", "Ġ", ] --- bpe_tokenizer.cpp:245
+[V] split prompt "西安大雁塔" to 4 tokens ["è¥¿å®ī", "å¤§", "éĽģ", "å¡Ķ", ] --- bpe_tokenizer.cpp:245
+[V] split prompt ", blurred colorful distant lights." to 6 tokens [",", "Ġblurred", "Ġcolorful", "Ġdistant", "Ġlights", ".", ] --- bpe_tokenizer.cpp:245
+[V] split prompt "<|im_end|>\n<|im_start|>assistant\n" to 5 tokens ["<|im_end|>", "Ċ", "<|im_start|>", "assistant", "Ċ", ] --- bpe_tokenizer.cpp:245
+[V] qwen3 build cached graph cut plan done (taking 3 ms) --- ggml_graph_cut.cpp:1034
+[I] loading 386/398 tensors from C:\dev\tools\sdcpp-test\models\Qwen3-4B-Instruct-2507-Q4_K_M.gguf --- model_loader.cpp:1212
+  |######                                            |  45/386 - 936.08MB/s
+  |#############                                     |  96/386 -   1.10GB/s
+  |###################                               | 140/386 -   1.09GB/s
+  |#########################                         | 186/386 -   1.44GB/s
+  |################################                  | 247/386 -   1.44GB/s
+  |########################################          | 303/386 -   1.43GB/s
+  |###############################################   | 362/386 -   1.44GB/s
+  |##################################################| 386/386 -   1.38GB/s
+[I] loading tensors completed, taking 1.64s (read: 1.55s, memcpy: 0.00s, convert: 0.00s, copy_to_backend: 0.00s) --- model_loader.cpp:1476
+[V] model manager prepared params backend buffers (2314.97 MB, 386 tensors, 1 blocks, RAM) on CUDA_Host --- model_manager.cpp:756
+[V] model manager staged compute params (2314.97 MB, 386 tensors, 3 blocks) to CUDA0, taking 0.51s --- model_manager.cpp:1191
+[V] qwen3 compute buffer size: 0.04 MB(RAM) on CPU (peak across 1 segment) --- execution_engine.cpp:817
+[V] qwen3 compute buffer size: 14.83 MB(VRAM) on CUDA0 (peak across 1 segment) --- execution_engine.cpp:817
+[V] conditioning cache stored (1/4) --- conditioning_cache.h:131
+[V] free compute buffer: 14.83 MB(VRAM) on CUDA0 --- compute_workspace.cpp:383
+[V] free compute buffer: 0.04 MB(RAM) on CPU --- compute_workspace.cpp:383
+[I] encode_prompt completed in 2.61 s --- executor.cpp:249
+[I] running in FLOW mode --- denoising_parameterization.cpp:67
+[I] get_sigmas with discrete scheduler --- denoiser.hpp:1132
+[I] sampling started: method=euler, steps=8 --- sampling.cpp:59
+[V] z_image build cached graph cut plan done (taking 4 ms) --- ggml_graph_cut.cpp:1034
+[V] z_image compute buffer size: 754.74 MB(VRAM) on CUDA0 (peak across 36 segments) --- execution_engine.cpp:817
+[V] z_image compute buffer size: 6.11 MB(RAM) on CPU (peak across 36 segments) --- execution_engine.cpp:817
+[V] z_image segmented execution (first graph, 36 segments), 5019.37 MiB read from model files, 5019.37 MiB uploaded --- run_events.cpp:61
+  |======>                                           | 1/8 -  12.01s/it - ETA 01:24
+  |============>                                     | 2/8 -   2.88s/it - ETA 00:44
+  |==================>                               | 3/8 -   2.88s/it - ETA 00:29
+  |=========================>                        | 4/8 -   2.88s/it - ETA 00:20
+  |===============================>                  | 5/8 -   2.90s/it - ETA 00:14
+  |=====================================>            | 6/8 -   2.96s/it - ETA 00:08
+  |===========================================>      | 7/8 -   2.90s/it - ETA 00:04
+  |==================================================| 8/8 -   2.90s/it
+[V] free compute buffer: 677.22 MB(VRAM) on CUDA0 --- compute_workspace.cpp:383
+[V] free compute buffer: 6.11 MB(RAM) on CPU --- compute_workspace.cpp:383
+[I] sample completed in 32.34 s --- executor.cpp:249
+[V] vae build cached graph cut plan done (taking 1 ms) --- ggml_graph_cut.cpp:1034
+[I] loading 138/244 tensors from C:\dev\tools\sdcpp-test\models\ae.safetensors --- model_loader.cpp:1212
+  |##################################################| 138/138 - 887.33MB/s
+[I] loading tensors completed, taking 0.21s (read: 0.14s, memcpy: 0.00s, convert: 0.03s, copy_to_backend: 0.00s) --- model_loader.cpp:1476
+[V] model manager prepared params backend buffers ( 94.57 MB, 138 tensors, 1 blocks, RAM) on CUDA_Host --- model_manager.cpp:756
+[V] model manager staged compute params ( 94.57 MB, 138 tensors, 1 blocks) to CUDA0, taking 0.02s --- model_manager.cpp:1191
+[V] vae compute buffer size: 1.00 MB(RAM) on CPU (peak across 1 segment) --- execution_engine.cpp:817
+[V] vae compute buffer size: 2816.00 MB(VRAM) on CUDA0 (peak across 1 segment) --- execution_engine.cpp:817
+[V] free compute buffer: 2816.00 MB(VRAM) on CUDA0 --- compute_workspace.cpp:383
+[V] free compute buffer: 1.00 MB(RAM) on CPU --- compute_workspace.cpp:383
+[I] vae_decode completed in 1.78 s --- executor.cpp:249
+[I] save result image 0 to 'C:/dev/tools/z-image-consumer/logs/int8/sdcpp/run-sage.png' (success) --- main.cpp:480
+[I] 1/1 images saved --- main.cpp:556
+exit 0 wall 38568 ms
