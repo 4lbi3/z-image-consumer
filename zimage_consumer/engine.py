@@ -12,6 +12,10 @@ tensors:
 3. the unmodified diffusers ``ZImagePipeline`` runs on it with the original's
    settings (bf16, 8 steps, guidance 0, a CUDA generator seeded per image).
 
+Several images of the same size and budgets can run as a group
+(``generate_group``, docs/multi-image.md): each streamed weight block is read once
+per step for all of them, and every image is still the one it would be alone.
+
 In the exact mode the image is bit for bit the original pipeline's on the same
 GPU, whatever the budgets. ``Result.pixels_sha256`` is the SHA-256 of the RGB
 bytes, the ``image.rgb8`` signature of ``tools/capture.py``: it can be compared
@@ -45,6 +49,11 @@ BF16 = {"dit": "bf16", "text": "bf16"}
 
 class Cancelled(Exception):
     """The image was stopped between two denoising steps."""
+
+
+def generator(seed):
+    """The CUDA generator of one image, seeded with its own seed (a group has one per image)."""
+    return torch.Generator("cuda").manual_seed(seed)
 
 
 @dataclass
@@ -272,7 +281,23 @@ class Engine:
     def plan(self, request):
         """The plan for ``request`` from the runtime's state now (weights, caches).
         Raises ``budget.Infeasible`` when it does not fit."""
-        request.check()
+        return self.plan_group([request])
+
+    def _same_kind(self, requests):
+        """The requests' common size, mode and budgets; ValueError when they differ."""
+        if not requests:
+            raise ValueError("no request")
+        for request in requests:
+            request.check()
+        kinds = {(r.width, r.height, r.mode, r.vram_gib, r.ram_gib) for r in requests}
+        if len(kinds) > 1:
+            raise ValueError("the images of a group must have the same size, mode and budgets")
+        return requests[0]
+
+    def plan_group(self, requests):
+        """The plan of ``requests`` run as one group (one request: the plan of one image).
+        They must share size, mode and budgets; prompts and seeds may differ."""
+        request = self._same_kind(requests)
         free_now = self.vram_free_gib()
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
@@ -281,16 +306,36 @@ class Engine:
         # A new runtime: none yet, or the exact mode after FP8 weights. (In the
         # performance mode the planner prices a switch of weights itself.)
         fresh = self.runtime is None or (not performance and self.loaded != BF16)
-        prompt_cached = not fresh and request.prompt in self.encoded and self.prompt_cache[0] > 0
         result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
-                             request.ram_gib, mode=request.mode, prompt_cached=prompt_cached,
-                             caption_tokens=self.caption_tokens(request.prompt), first_image=fresh,
-                             cached_now=set(self.cached_now), fp8=self.fp8 if performance else None,
-                             loaded=None if fresh else self.loaded, prompt_cache_entries=self.prompt_cache[0])
+                             request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
         if fresh:  # building the runtime costs what a rebuild does
             result["seconds"]["rebuild"] = self.machine.rebuild_s
             result["seconds"]["total"] = round(result["seconds"]["total"] + self.machine.rebuild_s, 2)
+            result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
+
+    def _plan_options(self, requests, fresh):
+        performance = requests[0].mode == "performance"
+        prompt_cached = (not fresh and self.prompt_cache[0] > 0
+                         and all(request.prompt in self.encoded for request in requests))
+        return {"mode": requests[0].mode, "prompt_cached": prompt_cached,
+                "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
+                "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
+                "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0]}
+
+    def group_size(self, requests, max_group=budget.MAX_GROUP):
+        """How many of ``requests`` (same size, mode and budgets) to run together: the
+        planner's choice (``budget.plan_group``). Raises ``budget.Infeasible`` when not
+        even one fits."""
+        request = self._same_kind(requests)
+        if len(requests) == 1 or max_group <= 1:
+            return 1
+        performance = request.mode == "performance"
+        fresh = self.runtime is None or (not performance and self.loaded != BF16)
+        chosen = budget.plan_group(self.inventory, self.machine, request.width, request.height, request.vram_gib,
+                                   request.ram_gib, len(requests), max_group=max_group,
+                                   **self._plan_options(requests, fresh))
+        return chosen["group"]
 
     def vram_others_bytes(self):
         """Device memory that other programs hold now: all that is used, less this process's
@@ -400,11 +445,10 @@ class Engine:
         handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
         torch.cuda.reset_peak_memory_stats()
-        generator = torch.Generator("cuda").manual_seed(request.seed)
         try:
             with torch.inference_mode():
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
-                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator,
+                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),
                               callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
             torch.cuda.synchronize()
         except Cancelled:
@@ -437,6 +481,105 @@ class Engine:
                   "process_rss_GiB": round(_rss_gib(), 2)}
         return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
                       exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
+
+    def generate_group(self, requests, progress=None, cancel=None):
+        """Plan and run ``requests`` as one group (docs/multi-image.md): the same size,
+        mode and budgets, any prompts and seeds. Each streamed weight block is read once
+        per step for all of them; every image is computed as alone, with its own
+        generator. Returns one ``Result`` per request, in order. ``progress`` receives
+        what ``generate`` sends, the ``step`` events with ``image`` (its index) and
+        ``images``; ``cancel()`` stops the whole group (``Cancelled``)."""
+        if len(requests) == 1:
+            return [self.generate(requests[0], progress, cancel)]
+        self._same_kind(requests)
+        progress = progress or (lambda event: None)
+        with self.lock:
+            self.busy = True
+            try:
+                return self._generate_group(list(requests), progress, cancel)
+            finally:
+                self.busy = False
+
+    def _generate_group(self, requests, progress, cancel):
+        started = time.monotonic()
+        plan = self.plan_group(requests)
+        progress({"phase": "plan", "plan": plan})
+        progress({"phase": "load"})
+        load = self._runtime_for(plan, requests[0])
+        runtime = self.runtime
+        count = len(requests)
+        marks = {"start": started, "loaded": time.monotonic(), "done": [None] * count}
+
+        def on_text(module, args, kwargs):
+            if "encode" not in marks:
+                marks["encode"] = time.monotonic()
+                progress({"phase": "encode"})
+
+        def on_transformer(module, args, kwargs):
+            if "denoise" not in marks:
+                marks["denoise"] = time.monotonic()
+                progress({"phase": "step", "step": 0, "steps": STEPS, "image": 0, "images": count})
+
+        def job(index):
+            request = requests[index]
+
+            def on_step_end(pipeline, step, timestep, tensors):
+                progress({"phase": "step", "step": step + 1, "steps": STEPS, "image": index, "images": count})
+                if step + 1 < STEPS and cancel is not None and cancel():
+                    raise Cancelled()
+                if step + 1 == STEPS and index == count - 1:
+                    marks["decode"] = time.monotonic()
+                    progress({"phase": "decode"})
+                return tensors
+
+            def run(pipe):
+                output = pipe(prompt=request.prompt, height=request.height, width=request.width,
+                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),
+                              callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
+                torch.cuda.synchronize()
+                marks["done"][index] = time.monotonic()
+                return output.images[0]
+            return run
+
+        handles = [runtime.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
+                   runtime.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
+        torch.cuda.reset_peak_memory_stats()
+        try:
+            with torch.inference_mode():
+                images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
+        except Cancelled:
+            runtime.abort()
+            raise
+        except BaseException:
+            self.drop_runtime()
+            raise
+        finally:
+            for handle in handles:
+                handle.remove()
+        finished = time.monotonic()
+        for request in requests:
+            self.encoded[request.prompt] = True
+            self.encoded.move_to_end(request.prompt)
+        while len(self.encoded) > max(1, self.prompt_cache[0]):
+            self.encoded.popitem(last=False)
+        self.cached_now = runtime.cached_units()
+        report = runtime.take_report()
+        encode_start = marks.get("encode", marks["loaded"])
+        seconds = {"load": round(load, 2),
+                   "encode": round(marks.get("denoise", finished) - encode_start, 2),
+                   "denoise": round(marks.get("decode", finished) - marks.get("denoise", finished), 2),
+                   "decode": round(finished - marks.get("decode", finished), 2),
+                   "total": round(finished - started, 2), "images": count,
+                   "per_image": round((finished - started) / count, 2)}
+        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
+                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
+                  "process_rss_GiB": round(_rss_gib(), 2)}
+        created = datetime.now().isoformat(timespec="seconds")
+        return [Result(request=request, image=image, plan=plan,
+                       seconds={**seconds, "image": index, "ready": round(marks["done"][index] - started, 2)},
+                       pixels_sha256=pixels_sha256(image), exact=plan["exact"], memory=memory, created=created)
+                for index, (request, image) in enumerate(zip(requests, images))]
 
     def drop_runtime(self):
         if self.runtime is not None:
