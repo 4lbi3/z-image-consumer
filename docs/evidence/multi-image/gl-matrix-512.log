@@ -1,0 +1,30 @@
+== 512, group 1, VRAM 5.5 GiB, RAM 4 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+portrait-512-s42: ok (image) 109/109
+landscape-512-s42: ok (image) 109/109
+anime-512-s42: ok (image) 109/109
+food-512-s42: ok (image) 109/109
+8/8 expected outcomes in runs/gl-512-g1 against runs/reference-group
+== 512, group 2, VRAM 5.5 GiB, RAM 4 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+portrait-512-s42: ok (image) 109/109
+landscape-512-s42: ok (image) 109/109
+anime-512-s42: ok (image) 109/109
+food-512-s42: ok (image) 109/109
+8/8 expected outcomes in runs/gl-512-g2 against runs/reference-group
+== 512, group 4, VRAM 5.5 GiB, RAM 4 GiB
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+portrait-512-s42: ok (image) 109/109
+landscape-512-s42: ok (image) 109/109
+anime-512-s42: ok (image) 109/109
+food-512-s42: ok (image) 109/109
+8/8 expected outcomes in runs/gl-512-g4 against runs/reference-group

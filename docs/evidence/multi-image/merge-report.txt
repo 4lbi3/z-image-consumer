@@ -1,0 +1,52 @@
+== runs/mg-512-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      19.9      20.7     19.90    2.27   1.79       11      4.52     3.58
+     1      18.5      19.6     18.48    2.06   1.80       11      4.54     3.61
+     1      18.5      19.6     18.48    2.06   1.80       11      4.53     3.61
+     1      19.1      19.6     19.09    2.06   1.89       11      4.53     3.61
+     1      18.4      19.6     18.43    2.06   1.79       11      4.53     3.61
+     1      18.4      19.6     18.42    2.06   1.79       11      4.53     3.61
+     1      18.4      19.6     18.43    2.06   1.79       11      4.53     3.61
+     1      18.4      19.6     18.42    2.06   1.79       11      4.53     3.61
+all 8 images: 149.6 s (18.71 s per image), predicted 158.1 s
+warm, after the first group: 7 images in 129.7 s (18.53 s per image)
+== runs/mg-512-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      21.1      22.7     10.54    2.29   1.89       10      4.55     3.52
+     2      19.5      21.6      9.76    2.05   1.89       10      4.55     3.56
+     2      19.5      21.6      9.76    2.05   1.89       10      4.55     3.58
+     2      19.5      21.6      9.76    2.05   1.89       10      4.55     3.60
+all 8 images: 79.6 s (9.96 s per image), predicted 87.5 s
+warm, after the first group: 6 images in 58.6 s (9.76 s per image)
+== runs/mg-512-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      28.6      31.3      7.15    2.30   2.67       10      4.59     3.57
+     4      27.2      29.1      6.80    2.06   2.67       10      4.59     3.63
+all 8 images: 55.8 s (6.97 s per image), predicted 60.5 s
+warm, after the first group: 4 images in 27.2 s (6.80 s per image)
+== runs/mg8-1024-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      53.5      53.9     26.74    4.59   5.35        9      4.62     7.61
+     2      48.2      49.2     24.12    1.19   5.35        9      4.62     7.70
+     2      48.2      48.5     24.08    1.19   5.34        9      4.61     7.81
+     2      48.2      48.5     24.12    1.19   5.35        9      4.61     7.92
+all 8 images: 198.1 s (24.77 s per image), predicted 200.0 s
+warm, after the first group: 6 images in 144.6 s (24.11 s per image)
+== runs/mg8-1024-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      99.3     100.2     24.82    4.55  10.71        8      4.42     7.68
+     4      93.9      94.1     23.47    1.19  10.67        8      4.41     7.90
+all 8 images: 193.2 s (24.14 s per image), predicted 194.3 s
+warm, after the first group: 4 images in 93.9 s (23.47 s per image)
+== runs/mp-512-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      26.9      31.3      6.73    2.31   2.65       10      4.59     3.59
+     4      25.8      29.1      6.45    2.06   2.69       10      4.59     3.64
+all 8 images: 52.7 s (6.59 s per image), predicted 60.5 s
+warm, after the first group: 4 images in 25.8 s (6.45 s per image)
+mg-512-g1: planner slots [2]
+mg-512-g2: planner slots [3]
+mg-512-g4: planner slots [3]
+mg8-1024-g2: planner slots [3]
+mg8-1024-g4: planner slots [3]
+mp-512-g4: planner slots [3]

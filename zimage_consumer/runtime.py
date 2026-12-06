@@ -15,6 +15,10 @@ hold the exact checkpoint bytes. What the runtime changes:
 - VAE: only the decoder is loaded, for the duration of the decode.
 - Phases are sequential: text encoder, then transformer, then VAE, and each frees
   its GPU memory before the next begins.
+- Groups of images (``generate_group``, docs/multi-image.md): every streamed block
+  runs for each image of the group, one image after the other, before the next
+  block, so its weights are read once for all of them. Each image runs the
+  unmodified pipeline in its own thread (``group.py``); nothing is batched.
 
 Caches, all of exact bytes: a pinned RAM copy of chosen weight units (the
 transformer blocks streamed at every step first), and the text encoder output per
@@ -23,6 +27,7 @@ tokenized prompt, in memory and optionally on disk.
 
 import collections
 from contextlib import contextmanager
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -38,6 +43,7 @@ from transformers.modeling_outputs import BaseModelOutputWithPast
 from safetensors.torch import load_file, save_file
 
 from . import budget, compress
+from . import group
 from .decode import PlannedDecode, combine_reports
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
@@ -164,6 +170,15 @@ def prompt_cache_identity(refs, snapshot):
                                      sort_keys=True, default=str).encode()).hexdigest()
 
 
+def tokens_key(identity, input_ids, attention_mask):
+    digest = hashlib.sha256(identity.encode())
+    for tensor in (input_ids, attention_mask):
+        cpu = tensor.detach().to("cpu").contiguous()
+        digest.update(f"{cpu.dtype}{tuple(cpu.shape)}".encode())
+        digest.update(cpu.view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
 class PromptCache:
     """Layer-34 output of the text encoder per (input_ids, attention_mask), exact bytes."""
 
@@ -174,12 +189,7 @@ class PromptCache:
         self.memory = collections.OrderedDict()
 
     def key(self, input_ids, attention_mask):
-        digest = hashlib.sha256(self.identity.encode())
-        for tensor in (input_ids, attention_mask):
-            cpu = tensor.detach().to("cpu").contiguous()
-            digest.update(f"{cpu.dtype}{tuple(cpu.shape)}".encode())
-            digest.update(cpu.view(torch.uint8).numpy().tobytes())
-        return digest.hexdigest()
+        return tokens_key(self.identity, input_ids, attention_mask)
 
     def get(self, key):
         """(tensor on CPU, where) or (None, None)."""
@@ -221,6 +231,9 @@ class StreamedTextEncoder(torch.nn.Module):
         self.runtime = runtime
         self.model = model
         self.prompt_cache = prompt_cache
+        # During a group: the outputs of its prompts, encoded in one pass before the
+        # images run (exact bytes, as the prompt cache keeps them), by tokens_key.
+        self.memo = None
 
     @property
     def dtype(self):
@@ -229,10 +242,15 @@ class StreamedTextEncoder(torch.nn.Module):
     def forward(self, input_ids=None, attention_mask=None, output_hidden_states=None, **kwargs):
         # The original returns 37 states and the pipeline takes [-2], the output of
         # layer 34. The final, normalized state is never used and is not computed.
-        cache, key = self.prompt_cache, None
-        if cache is not None and not kwargs:
-            key = cache.key(input_ids, attention_mask)
-            hidden, where = cache.get(key)
+        cache, memo, key = self.prompt_cache, self.memo, None
+        if (cache is not None or memo is not None) and not kwargs:
+            key = tokens_key(cache.identity if cache is not None else "", input_ids, attention_mask)
+            if memo is not None and key in memo:
+                hidden, where = memo[key], "group"
+            else:
+                hidden, where = cache.get(key) if cache is not None else (None, None)
+                if hidden is not None and memo is not None:
+                    memo[key] = hidden
             if hidden is not None:
                 self.runtime.plans.append({"phase": "text", "prompt_cache": where, "seconds": 0.0})
                 hidden = hidden.to(input_ids.device)
@@ -242,38 +260,44 @@ class StreamedTextEncoder(torch.nn.Module):
         with self.runtime.text_phase():
             output = self.model(input_ids=input_ids, attention_mask=attention_mask,
                                 output_hidden_states=True, **kwargs)
-        if key is not None:
+        if key is not None and cache is not None:
             cache.put(key, output.hidden_states[-1])
-            self.runtime.plans[-1]["prompt_cache"] = "miss"
+            if group.current() is None:
+                self.runtime.plans[-1]["prompt_cache"] = "miss"
+        if key is not None and memo is not None:
+            memo[key] = output.hidden_states[-1].detach().to("cpu").contiguous()
         return BaseModelOutputWithPast(last_hidden_state=output.hidden_states[-1],
                                        hidden_states=tuple(output.hidden_states) + (None,))
 
 
 class CachedRefiner(torch.nn.Module):
-    """A context-refiner block that reuses its output for bitwise identical inputs."""
+    """A context-refiner block that reuses its output for bitwise identical inputs.
+
+    In a group each image keeps its own inputs and output (keyed by its index)."""
 
     def __init__(self, block):
         super().__init__()
         self.block = block
-        self.inputs = None
-        self.output = None
+        self.saved = {}  # image of a group (None alone) -> (inputs, output)
         self.allow_reuse = False
         self.hits = 0
 
     def forward(self, x, attn_mask, freqs_cis, *args):
         if args:
             raise NotImplementedError("context refiner called with modulation inputs")
-        if (self.allow_reuse and self.output is not None
-                and all(_bitwise_equal(a, b) for a, b in zip(self.inputs, (x, attn_mask, freqs_cis)))):
+        worker = group.current()
+        image = None if worker is None else worker.index
+        inputs, output = self.saved.get(image, (None, None))
+        if (self.allow_reuse and output is not None
+                and all(_bitwise_equal(a, b) for a, b in zip(inputs, (x, attn_mask, freqs_cis)))):
             self.hits += 1
-            return self.output
+            return output
         output = self.block(x, attn_mask, freqs_cis)
-        self.inputs = tuple(None if t is None else t.clone() for t in (x, attn_mask, freqs_cis))
-        self.output = output
+        self.saved[image] = (tuple(None if t is None else t.clone() for t in (x, attn_mask, freqs_cis)), output)
         return output
 
     def clear(self):
-        self.inputs = self.output = None
+        self.saved = {}
 
 
 class StreamedAutoencoderKL(AutoencoderKL):
@@ -408,6 +432,7 @@ class ConsumerRuntime:
         self.reserve = (reserve_mib_per_token, reserve_base_mib)
         self.text = None
         self.dit = None
+        self.group = None  # during generate_group: {"images", "caption_tokens", "text_pass"}
         self.plans = []
 
         tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
@@ -562,11 +587,22 @@ class ConsumerRuntime:
             torch.cuda.empty_cache()
 
     def _hook(self, unit, phase):
+        # In a group (docs/multi-image.md) each image hands the turn on before every
+        # unit, so a unit runs for all the images before the next one runs for any: a
+        # streamed unit is acquired by the first image that runs it and released
+        # after the last ("held" counts the images still to run it).
         def pre(module, args):
             current = phase()
             if current is None:
                 return
-            if unit not in current["resident"]:
+            if group.current() is not None and "held" in current:
+                group.current().pass_turn()
+                if unit not in current["resident"]:
+                    if unit not in current["held"]:
+                        current["stream"].acquire(unit)
+                        current["held"][unit] = current["participants"]
+                    return
+            elif unit not in current["resident"]:
                 current["stream"].acquire(unit)
                 return
             if current.get("timing_unit") is unit and current["step"] == 1:
@@ -579,6 +615,11 @@ class ConsumerRuntime:
             if current is None:
                 return
             if unit not in current["resident"]:
+                if group.current() is not None and "held" in current:
+                    current["held"][unit] -= 1
+                    if current["held"][unit]:
+                        return
+                    del current["held"][unit]
                 current["stream"].release(unit)
                 return
             if unit.quantized:
@@ -593,26 +634,54 @@ class ConsumerRuntime:
 
     @contextmanager
     def text_phase(self):
+        worker = group.current()
+        if worker is not None and self.group is not None:
+            # A group's prompts: one pass over the layers, each layer runs every prompt
+            # that is not cached yet, in turn (docs/multi-image.md).
+            if not self.group.get("text_pass"):
+                raise RuntimeError("a prompt of the group was not encoded before its images")
+            participants = worker.barrier("text")
+            if self.text is None:
+                self._open_text(len(participants))
+                self.text.update(held={}, participants=len(participants), remaining=len(participants))
+            try:
+                yield
+            finally:
+                self.text["remaining"] -= 1
+                if not self.text["remaining"]:
+                    self._close_text()
+            return
+        self._open_text()
+        try:
+            yield
+        finally:
+            self._close_text()
+
+    def _open_text(self, prompts=1):
         started = time.monotonic()
         unit_bytes = max(u.slot_bytes for u in self.text_units)  # no resident layers: all slots
         work_bytes = max(u.work_bytes for u in self.text_units) + max(u.dequant_temp_bytes for u in self.text_units)
-        slots = budget.text_slots(self.allocator_cap - torch.cuda.memory_allocated(), unit_bytes, work_bytes,
-                                  self.slots)
+        slots = budget.text_slots(self.allocator_cap - torch.cuda.memory_allocated() - budget.text_group_reserve(prompts),
+                                  unit_bytes, work_bytes, self.slots)
         if slots == 0:
             raise RuntimeError(f"the VRAM budget leaves {self.allocator_cap // MiB} MiB, too little for one "
                                f"text encoder layer ({unit_bytes // MiB} MiB)")
         work = _work_buffer(self.text_units)  # before the loader thread starts: it may run out of memory
         stream = StreamPhase(self.engine, self.text_units, slots)
         stream.work = work
-        self.text = {"stream": stream, "resident": set()}
+        self.text = {"stream": stream, "resident": set(), "started": started, "prompts": prompts}
+        stream.extend(self.text_units)
+
+    def _close_text(self):
+        text, self.text = self.text, None
         try:
-            stream.extend(self.text_units)
-            yield
+            text["stream"].close()
         finally:
-            stream.close()
-            self.text = None
             self._empty_cache()
-            self.plans.append({"phase": "text", "seconds": round(time.monotonic() - started, 3)})
+            record = {"phase": "text", "seconds": round(time.monotonic() - text["started"], 3)}
+            if text["prompts"] > 1:
+                record["prompts"] = text["prompts"]
+            self.plans.append(record)
 
     def activation_reserve(self, tokens):
         per_token, base = self.reserve
@@ -630,6 +699,11 @@ class ConsumerRuntime:
             first = [u for u in self.dit["order"] if u not in self.dit["resident"]]
             self.dit["stream"].extend(first)
         else:
+            # A group calls the transformer once per image and step, the images of a
+            # step one after the other: the first call of each step plans its loads.
+            self.dit["calls"] += 1
+            if self.dit["calls"] % self.dit["participants"]:
+                return
             self.dit["step"] += 1
         # Prefetch the next step: the same blocks, without the context refiner.
         self.dit["stream"].extend(self.dit["streamed"])
@@ -643,6 +717,12 @@ class ConsumerRuntime:
         # Padded as diffusers pads them (budget.dit_tokens): 272x272 is 289 patches, 320 tokens.
         image_tokens = sum(-(-(int(xi.shape[-1] * xi.shape[-2]) // 4) // 32) * 32 for xi in x)
         caption_tokens = sum(-(-len(c) // 32) * 32 for c in captions)
+        images = 1
+        if self.group is not None and group.current() is not None:
+            # The longest caption of the group; the other images wait between blocks
+            # with their state (budget.group_reserve).
+            images = self.group["images"]
+            caption_tokens = max(caption_tokens, self.group["caption_tokens"])
         tokens = image_tokens + caption_tokens
         units = self.dit_step_units + self.refiner_units
         unit_bytes = max(u.device_bytes for u in units)
@@ -655,7 +735,7 @@ class ConsumerRuntime:
         count = len(self.dit_step_units)
         layout = budget.transformer_layout(self.allocator_cap, tokens, self.dit_base.device_bytes, unit_bytes,
                                            work_bytes, count, slots=self.dit_slots, resident=self.resident_override,
-                                           reserve=self.activation_reserve)
+                                           reserve=lambda t: self.activation_reserve(t) + budget.group_reserve(t, images))
         slots, resident_count = layout["slots"], layout["resident"]
         # Spread the resident blocks so streamed loads overlap resident computation.
         # The order is fixed, so fewer residents are always a subset of more.
@@ -686,37 +766,47 @@ class ConsumerRuntime:
         self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
                     "resident_buffers": resident_buffers,
                     "order": order, "started": started, "step": 0, "tokens": tokens,
-                    "timing_unit": timing_unit,
+                    "timing_unit": timing_unit, "calls": 0, "participants": images,
                     "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
+        if images > 1:
+            self.dit["held"] = {}
         self.plans.append({"phase": "transformer", "tokens": tokens, "slots": slots, "resident_blocks": len(resident),
                            "resident_names": sorted(u.name for u in resident),
                            "allocator_cap_MiB": self.allocator_cap // MiB,
                            "activation_reserve_MiB": self.activation_reserve(tokens) // MiB,
                            "load_seconds": round(time.monotonic() - started, 3),
-                           "cache_estimate": cache_estimate, "dit_cache_need": self.dit_cache_need})
+                           "cache_estimate": cache_estimate, "dit_cache_need": self.dit_cache_need,
+                           **({"images": images} if images > 1 else {})})
+        self.dit["record"] = self.plans[-1]
 
     def _end_transformer(self):
         if self.dit is None:
             return
         self.dit["stream"].close()  # synchronizes
+        record = self.dit["record"]  # in a group, other images' records may follow it
         if self.dit["timing_unit"] is not None and self.dit["step"] >= 1:
             start, end = self.dit["timing"]
             self.block_seconds[self.dit["tokens"]] = start.elapsed_time(end) / 1000
-            self.plans[-1]["block_ms_measured"] = round(start.elapsed_time(end), 2)
+            record["block_ms_measured"] = round(start.elapsed_time(end), 2)
         for unit in self.dit["resident"]:
             unit.unbind()
         self.dit_base.unbind()
         for refiner in self.refiners:
-            self.plans[-1].setdefault("refiner_hits", 0)
-            self.plans[-1]["refiner_hits"] += refiner.hits
+            record.setdefault("refiner_hits", 0)
+            record["refiner_hits"] += refiner.hits
             refiner.hits = 0
             refiner.clear()
-        self.plans[-1]["seconds"] = round(time.monotonic() - self.dit["started"], 3)
+        record["seconds"] = round(time.monotonic() - self.dit["started"], 3)
         self.dit = None
         self._empty_cache()
 
     @contextmanager
     def decode_phase(self, latents):
+        worker = group.current()
+        if worker is not None and self.group is not None:
+            # The transformer phase ends when every image of the group is done with it;
+            # then the images decode one after the other.
+            worker.barrier("decode")
         self._end_transformer()
         started = time.monotonic()
         pixels = latents.shape[0] * latents.shape[-2] * latents.shape[-1] * 64
@@ -782,6 +872,65 @@ class ConsumerRuntime:
         record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
                        for key, value in combine_reports(reports).items()})
         return result
+
+    def image_pipeline(self):
+        """A pipeline of its own for one image of a group: the same modules, its own
+        scheduler (the pipeline keeps the state of its denoising loop)."""
+        pipe = ConsumerZImagePipeline(scheduler=copy.deepcopy(self.pipeline.scheduler), vae=self.vae,
+                                      text_encoder=self.text_encoder, tokenizer=self.pipeline.tokenizer,
+                                      transformer=self.transformer)
+        pipe.set_progress_bar_config(**getattr(self.pipeline, "_progress_bar_config", {}))
+        return pipe
+
+    def generate_group(self, prompts, jobs):
+        """Run ``jobs`` as one group of images of the same size (docs/multi-image.md).
+
+        ``jobs[i](pipeline)`` makes one image of ``prompts[i]`` by calling the
+        pipeline it is given exactly as it would call ``self.pipeline`` (one prompt,
+        its own generator); returns the jobs' results in order. The distinct prompts
+        are first encoded in one pass over the text encoder (each layer runs every
+        prompt not cached, in turn); then every image runs in its own thread, block by
+        block one image after the other (``group.py``): each streamed block is read
+        once per step for the whole group. Nothing is batched, so every image is the
+        one its job makes alone. A failure or a cancel in one image stops the group;
+        the first error is raised and the runtime is ready for the next image."""
+        if len(prompts) != len(jobs):
+            raise ValueError("one prompt per job")
+        if len(jobs) == 1:
+            return [jobs[0](self.pipeline)]
+        captions = max(self.caption_tokens(prompt) for prompt in prompts)
+        self.group = {"images": len(jobs), "caption_tokens": captions, "text_pass": True}
+        self.text_encoder.memo = {}
+        try:
+            distinct = list(dict.fromkeys(prompts))
+
+            def encode(prompt):
+                return lambda: self.pipeline.encode_prompt(prompt=prompt, device=torch.device("cuda"),
+                                                           do_classifier_free_guidance=False)
+
+            group.run([encode(prompt) for prompt in distinct], tags=[("prompt", p) for p in distinct],
+                      wrap=torch.inference_mode)
+            self.group["text_pass"] = False
+            pipelines = [self.image_pipeline() for _ in jobs]
+            return group.run([lambda job=job, pipe=pipe: job(pipe) for job, pipe in zip(jobs, pipelines)],
+                             wrap=torch.inference_mode)
+        except BaseException:
+            self._end_group_phases()
+            raise
+        finally:
+            self.group = None
+            self.text_encoder.memo = None
+
+    def _end_group_phases(self):
+        """After a failed group: close the phase it stopped in."""
+        if self.text is not None:
+            self.text["remaining"] = 1
+            try:
+                self._close_text()
+            except Exception:
+                self.text = None
+        if self.dit is not None:
+            self._end_transformer()
 
     def abort(self):
         """After an image stopped by an exception in the denoising loop (a cancel from
