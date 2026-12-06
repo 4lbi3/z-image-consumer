@@ -6,11 +6,17 @@ provenance of every result. This is the record.
 
 ## CPU tests and negative controls
 
-- `uv run python -m unittest discover -s tests`: 95 tests, all pass (Windows and Linux).
+- `uv run python -m unittest discover -s tests`: on `ffd11ee`, 95 tests, all pass (Linux, and
+  Windows in the working copy). The laptop's clone of `ca5dcd0` ran the 92 tests of that
+  commit, 2 skipped ([unittest.txt](laptop/unittest.txt)).
 - `uv run python tools/negative_controls.py`: each of 35 regressions is put back alone in a
   copy of the tree (the code before the fix, or its essence), and the tests that guard it
   must fail; all 35 are caught, and the restored copy passes. The first run of this tool
-  found 6 regressions the tests missed; tests were added until each was caught.
+  found 6 regressions the tests missed; tests were added until each was caught. With the
+  weights and the laptop's profile present: without them one test was skipped and its
+  regression went unnoticed (the second review found it; see below).
+
+The second review (on `de61e84`) and what was done about it are at the end of this page.
 
 ## Laptop: RTX 3060 Laptop 6 GB, Windows 11
 
@@ -61,3 +67,50 @@ wrote its `.done` marker ([results.txt](vast/results.txt)).
 | `budget_matrix.sh`: six VRAM/RAM budgets, the planner in charge | 27/27 identical; the 3 refusals expected (2048² at 5.5/4, 4.0/6, 3.5/10 GiB) recorded as refusals; at 3.0/12 GiB the 2048² decode puts its workspace in host RAM and is identical |
 | `perf_matrix.sh`: the same budgets, performance mode | every image with the exact profile identical; the others as chosen: FP8 at 512² with little RAM (23 dB), tiled decode at 2048² (41.9 dB) and at 1536² with 3 GiB (44 dB); no RAM over budget |
 | `decode_matrix.sh`: the decoder from saved latents | 97/97 identical: 84 planned decodes (0.3–6 GiB) and 13 control decodes; 41 of the planned ones put cuDNN scratch in mapped host RAM |
+
+## Second review (on `de61e84`)
+
+The second review asked to hold the tag for two fixes and listed residual defects. All were
+fixed in `a7457f9` and `5d69a7a`; the GPU acceptance below ran on `5d69a7a` (clean tree).
+
+| Finding | Fix | Check |
+|---|---|---|
+| `phase1_pilot.sh`, `phase1_corpus.sh` went on after a failed `cd` and deleted `runs/pilot` in the caller's directory | they work in their own checkout (the script's path), stop on any failure (`set -euo pipefail`) and need their interpreter | `tests/test_gate.py` `ResearchScripts`: run from another directory with a sentinel there, without and with an interpreter, and with a failing comparison; the old scripts fail it |
+| `budget_matrix.sh` approved a run over its RAM budget | `budget_report.py` runs for every budget before `.done` | `Matrices.test_budget_matrix_ram_over_budget_fails`: a fake capture with the right pixels and 9 GiB of peak RSS at 4 GiB fails, 3 GiB passes |
+| `phase3_campaign.sh` compared without `--expect` and wrote `.done` with the runner missing | strict mode, `--expect`, RSS gate on every capture | the same `ResearchScripts` tests |
+| Archived acceptance wrappers deleted a fixed directory and did not propagate failures | kept as text records (`*.sh.txt`); the new wrapper exits 1 on any failed step | [vast-accept-r2.sh.txt](r2/vast/vast-accept-r2.sh.txt) |
+| The oracle's stage could be lost when the swap failed twice | an interrupted swap is restored before anything is deleted; group files checked by SHA-256 | `tests/test_oracle.py` |
+| A damaged download came back identical from the Hub client's local record | the file and its record are removed when the digest differs | `test_a_file_damaged_in_transit_is_downloaded_again` |
+| Pinned RAM not released after a failed read or pin | released on every path; `Engine.close` unpins cache and staging | `tests/test_recovery.py` `PinnedRelease` |
+| Windows: the two device counts could be of different GPUs | the base is taken only when both are of the GPU CUDA opened, else 0 (the safe side) | `tests/test_vram_contract.py` |
+| The persistent prompt cache trusted a stale recorded digest | the key also has the file's size, times and file id | `tests/test_p2.py` |
+| Linux calibration counted other programs as the context | the driver's count after the context less before, on the same GPU | `tests/test_calibrate.py`; VAST: 112 MiB, "driver count after the context less before" ([calibrate.log](r2/vast/calibrate.log)) |
+| A negative control escaped without the weights | the planner tests use the snapshot's unit sizes and the laptop's profile from `tests/data/` | 50/50 regressions caught with `--no-weights` on Windows ([output](r2/negative-controls-windows-no-weights.txt)) and Linux ([output](r2/vast/negative-controls.txt)) |
+| README: "the workspace always stays in VRAM" | corrected: in mapped host RAM when even alone it does not fit | |
+
+**The minimum with the encoder cold found a real defect.** `shared_gpu_check.py` now runs with
+the prompt cache off, so every image runs the text encoder, and also at 256x256. On `a7457f9`,
+1024x1024 at the announced minimum (2.3 GiB) ran out of memory in the first transformer block:
+the text phase empties the allocator's cache while the encoder's outputs are still alive, and
+once they are freed 190 MiB stay reserved and fragmented, which the transformer cannot spare at
+the minimum. The earlier check passed only because the prompt was already cached. `5d69a7a`
+empties the cache at the start of the transformer phase.
+
+| Laptop (`5d69a7a`, another process holding 1 GiB) | Result |
+|---|---|
+| Default budget 4.5 GiB, 1024x1024 | the oracle's pixels, caps 3210 = 3210 MiB |
+| Announced minimum 2.3 GiB, 1024x1024, encoder cold | the oracle's pixels, caps 957 = 957 MiB |
+| Announced minimum 1.8 GiB, 256x256, encoder cold | the pixels of the same request at 4.5 GiB, caps 445 = 445 MiB |
+| 0.2 GiB under each minimum; more than is free | refused, with the minimum ([shared-gpu-cold.json](r2/shared-gpu-cold.json)) |
+| Recovery after a transformer error and a write error | two images and two jobs with the oracle's pixels ([recovery.json](r2/recovery.json)) |
+
+| VAST (`5d69a7a`, [provenance](r2/vast/provenance.txt), [results](r2/vast/results.txt)) | Result |
+|---|---|
+| RSS check on the 27 runs of the first campaign (`ffd11ee`) | all within their budget, the closest 0.2 GiB under ([bm-rss-ffd11ee.txt](r2/vast/bm-rss-ffd11ee.txt)) |
+| CPU tests | 113, pass (1 skipped: it needs the FP8 weights) |
+| Negative controls without weights | 50/50 caught |
+| `budget_matrix.sh` with its RAM check | 27/27 identical, the 3 expected refusals, every peak RSS within its budget (the closest 0.24 GiB under), `.done` written ([bm-matrix.log](r2/vast/bm-matrix.log)) |
+
+The other matrices (exact, performance, decoder) were not run again: since `ffd11ee` the
+runtime changed only in when the allocator's cache is emptied and in how pinned buffers are
+released, which the budget matrix and the laptop checks exercise.

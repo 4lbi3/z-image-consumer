@@ -1,0 +1,48 @@
+{
+ "item": "hanfu-1024-s42",
+ "expected_pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+ "steps": [
+  {
+   "step": "transformer error",
+   "error": "induced transformer error",
+   "runtime_dropped": true,
+   "threads_after": 2,
+   "threads_before": 1
+  },
+  {
+   "step": "image 1 after the transformer error",
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true,
+   "seconds": 45.3
+  },
+  {
+   "step": "image 2 after the transformer error",
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true,
+   "seconds": 33.7
+  },
+  {
+   "step": "write error",
+   "status": "failed",
+   "error": "OSError: [Errno 28] No space left on device (induced)",
+   "files": [
+    "20261206-055500-42.png",
+    "20261206-055532-42.png"
+   ]
+  },
+  {
+   "step": "job 1 after the write error",
+   "status": "done",
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true
+  },
+  {
+   "step": "job 2 after the write error",
+   "status": "done",
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": true
+  }
+ ],
+ "problems": [],
+ "ok": true
+}

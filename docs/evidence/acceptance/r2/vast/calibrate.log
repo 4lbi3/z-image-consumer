@@ -1,0 +1,8 @@
+device NVIDIA GeForce RTX 3060: 11.63 GiB, CUDA context 112 MiB
+FP8 dequantization 69 GB/s of bf16
+host to device 13.2 GB/s, pinning 0.77 s/GiB
+disk (unbuffered) 3.68 GB/s
+transformer block: 1056 tokens 21 ms, 2080 tokens 41 ms, 4128 tokens 82 ms, 6176 tokens 130 ms, 9344 tokens 213 ms, 12416 tokens 303 ms, 16512 tokens 444 ms
+VAE decode: 512² 0.15 s, 768² 0.34 s, 1024² 0.61 s, 1280² 1.00 s
+exact decode transfers: copies 7.0 GB/s, kernels reading host RAM 13.2 GB/s, writing 2.7 GB/s, workspace in host RAM 2.4 s/GiB; exact decodes 1024² in 1.2 and 1 GiB of VRAM 2.5 and 7.3 s: copies and host writes 1.3x slower inside the decode, workspace in host RAM 3.6 s/GiB
+profile written to accept-r2/calibrated-quick.json

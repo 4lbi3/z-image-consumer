@@ -1,0 +1,112 @@
+{
+ "item": "hanfu-1024-s42",
+ "others_GiB": 1.0,
+ "steps": [
+  {
+   "step": "defaults",
+   "vram_gib": 4.5,
+   "ram_gib": 9.5,
+   "others_seen_GiB": 1.3,
+   "free_now_GiB": 4.7
+  },
+  {
+   "step": "default budget",
+   "vram_gib": 4.5,
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt_cached": false,
+   "planned_cap_MiB": 3210,
+   "runtime_cap_MiB": 3210,
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "expected": true,
+   "peak_vram_MiB": 3036,
+   "seconds": 41.6
+  },
+  {
+   "step": "256x256 at the default budget",
+   "vram_gib": 4.5,
+   "size": [
+    256,
+    256
+   ],
+   "prompt_cached": false,
+   "planned_cap_MiB": 3210,
+   "runtime_cap_MiB": 3210,
+   "pixels": "6733039f9c08e4c3a3f6281c08fecf4e94fbc31a1fec8793e3ed44d9fabf2ad1",
+   "expected": false,
+   "peak_vram_MiB": 2850,
+   "seconds": 29.6
+  },
+  {
+   "step": "announced minimum",
+   "minimum_gib": 2.24,
+   "announced_gib": 2.3
+  },
+  {
+   "step": "at the announced minimum",
+   "vram_gib": 2.3,
+   "size": [
+    1024,
+    1024
+   ],
+   "prompt_cached": false,
+   "planned_cap_MiB": 957,
+   "runtime_cap_MiB": 957,
+   "pixels": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "expected": true,
+   "peak_vram_MiB": 1136,
+   "seconds": 63.7
+  },
+  {
+   "step": "256x256 announced minimum",
+   "minimum_gib": 1.77,
+   "announced_gib": 1.8
+  },
+  {
+   "step": "256x256 at the announced minimum",
+   "vram_gib": 1.8,
+   "size": [
+    256,
+    256
+   ],
+   "prompt_cached": false,
+   "planned_cap_MiB": 445,
+   "runtime_cap_MiB": 445,
+   "pixels": "6733039f9c08e4c3a3f6281c08fecf4e94fbc31a1fec8793e3ed44d9fabf2ad1",
+   "expected": true,
+   "peak_vram_MiB": 430,
+   "seconds": 39.5
+  },
+  {
+   "step": "above what is free",
+   "vram_gib": 5.0,
+   "refused": true,
+   "reason": "VRAM: 5 GiB asked, 4.7 GiB of the GPU are free for this process now (other programs hold the rest)",
+   "needs": {
+    "vram_GiB": 4.65
+   }
+  },
+  {
+   "step": "under the minimum",
+   "vram_gib": 2.1,
+   "refused": true,
+   "reason": "VRAM: 1024x1024 needs at least 2.3 GiB (one streamed transformer block plus the activations)",
+   "needs": {
+    "vram_GiB": 2.24
+   }
+  },
+  {
+   "step": "256x256 under the minimum",
+   "vram_gib": 1.6,
+   "refused": true,
+   "reason": "VRAM: 256x256 needs at least 1.8 GiB (one streamed transformer block plus the activations)",
+   "needs": {
+    "vram_GiB": 1.77
+   }
+  }
+ ],
+ "problems": [],
+ "ok": true
+}

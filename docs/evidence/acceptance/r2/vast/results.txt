@@ -1,0 +1,12 @@
+04:47:44 RSS within the budget, ffd11ee manifests, 5.5/4: exit 0
+04:47:44 RSS within the budget, ffd11ee manifests, 5.5/8: exit 0
+04:47:44 RSS within the budget, ffd11ee manifests, 5.5/12: exit 0
+04:47:44 RSS within the budget, ffd11ee manifests, 4.0/6: exit 0
+04:47:44 RSS within the budget, ffd11ee manifests, 3.5/10: exit 0
+04:47:44 RSS within the budget, ffd11ee manifests, 3.0/12: exit 0
+04:47:56 unit tests: exit 0
+04:58:03 negative controls (no weights): exit 0
+04:59:01 calibrate --quick: exit 0
+05:22:29 budget_matrix: exit 0
+logs/bm-matrix.done
+finished, failed=0

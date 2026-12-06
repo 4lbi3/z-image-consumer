@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# VAST acceptance of the second review's fixes, in the clone /workspace/zic-accept moved
+# to the commit under test (from a git bundle). Every step's exit status is recorded and
+# the script exits 1 if any step failed; accept-r2/accept.done is written only when all
+# passed.
+set -uo pipefail
+cd /workspace/zic-accept
+A=accept-r2
+LOCK=/workspace/LOCK.zimage-accept-r2
+release() { mv $LOCK /workspace/LOCK.released.zimage-accept-r2.$(date -u +%Y%m%d%H%M); }
+trap release EXIT
+rm -rf $A && mkdir -p $A
+FAILED=0
+result() { echo "$(date -u +%H:%M:%S) $1: exit $2" | tee -a $A/results.txt; [ "$2" -eq 0 ] || FAILED=1; }
+{ echo "commit $(git rev-parse HEAD)"; echo "tree state:"; git status --porcelain --untracked-files=no; echo "(end)";
+  nvidia-smi --query-gpu=name,uuid,driver_version,memory.total,memory.used --format=csv,noheader;
+  .venv/bin/python -c "import torch,diffusers,transformers;print('torch',torch.__version__,'cuda',torch.version.cuda,'cudnn',torch.backends.cudnn.version(),'diffusers',diffusers.__version__,'transformers',transformers.__version__)";
+  .venv/bin/python -c "import sys,json;sys.path.insert(0,'.');from zimage_consumer import provenance;print(json.dumps({'code':provenance.code(),'model':provenance.snapshot('models/Z-Image-Turbo')}))"; } > $A/provenance.txt 2>&1
+
+# 1. The RAM check on the real manifests of the first campaign (ffd11ee), before the rerun replaces them.
+for config in 5.5:4 5.5:8 5.5:12 4.0:6 3.5:10 3.0:12; do
+    IFS=: read -r vram ram <<< "$config"
+    echo "== VRAM $vram GiB, RAM $ram GiB" >> $A/bm-rss-ffd11ee.txt
+    .venv/bin/python tools/budget_report.py runs/bm-v$vram-r$ram runs/bm-v$vram-r$ram-hr >> $A/bm-rss-ffd11ee.txt 2>&1
+    result "RSS within the budget, ffd11ee manifests, $vram/$ram" $?
+done
+
+# 2. CPU tests; negative controls as from a fresh clone (no weights, no profiles).
+.venv/bin/python -m unittest discover -s tests > $A/unittest.log 2>&1; result "unit tests" $?
+.venv/bin/python tools/negative_controls.py --no-weights > $A/negative-controls.txt 2>&1; result "negative controls (no weights)" $?
+
+# 3. Calibration: the context of this process alone (Linux: driver count after less before).
+.venv/bin/python tools/calibrate.py models/Z-Image-Turbo $A/calibrated-quick.json --quick --name vast > $A/calibrate.log 2>&1
+result "calibrate --quick" $?
+
+# 4. The budget matrix on this commit, with its RAM check.
+tools/budget_matrix.sh logs/vast-calibrated5.json; result "budget_matrix" $?
+cp logs/bm-matrix.log $A/
+ls logs/bm-matrix.done >> $A/results.txt 2>&1
+
+[ $FAILED -eq 0 ] && echo done > $A/accept.done
+echo "finished, failed=$FAILED" >> $A/results.txt
+exit $FAILED

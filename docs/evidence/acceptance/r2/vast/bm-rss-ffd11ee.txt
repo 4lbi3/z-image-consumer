@@ -1,0 +1,39 @@
+== VRAM 5.5 GiB, RAM 4 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v5.5-r4         cat-512-s42            |     20.5               21 |    3.58   3.6    4.0 |       1.1 | 10r 3s 3dit 0txt | exact
+bm-v5.5-r4         hanfu-1024-s42         |     26.6               27 |    3.66   3.6    4.0 |       1.1 | 9r 3s 3dit 0txt | exact
+bm-v5.5-r4         neon_sign-wide-s42     |     26.0               26 |    3.67   3.6    4.0 |       1.1 | 9r 3s 3dit 0txt | exact
+bm-v5.5-r4-hr      hanfu-1536-s42         |     63.6               61 |    3.59   3.6    4.0 |       1.1 | 7r 3s 2dit 0txt | exact
+== VRAM 5.5 GiB, RAM 8 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v5.5-r8         cat-512-s42            |     15.3               16 |    7.63   7.6    8.0 |       5.2 | 10r 3s 15dit 0txt | exact
+bm-v5.5-r8         hanfu-1024-s42         |     26.6               27 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt | exact
+bm-v5.5-r8         neon_sign-wide-s42     |     26.0               26 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt | exact
+bm-v5.5-r8-hr      hanfu-1536-s42         |     66.5               64 |    7.60   7.6    8.0 |       5.1 | 7r 3s 4dit 16txt | exact
+bm-v5.5-r8-hr      hanfu-2048-s42         |    134.4    127 (126-128) |    7.60   7.6    8.0 |       1.1 | 4r 3s 0dit 2txt | exact
+== VRAM 5.5 GiB, RAM 12 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v5.5-r12        cat-512-s42            |     18.4               19 |   11.59  11.6   12.0 |       9.1 | 10r 3s 17dit 14txt | exact
+bm-v5.5-r12        hanfu-1024-s42         |     25.5               26 |   11.67  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt | exact
+bm-v5.5-r12        neon_sign-wide-s42     |     24.9               25 |   11.70  11.6   12.0 |       9.1 | 9r 3s 17dit 14txt | exact
+bm-v5.5-r12-hr     hanfu-1536-s42         |     69.4               67 |   11.54  11.5   12.0 |       9.0 | 7r 3s 5dit 35txt | exact
+bm-v5.5-r12-hr     hanfu-2048-s42         |    133.2    126 (125-127) |   11.80  11.7   12.0 |       5.3 | 4r 3s 0dit 24txt | exact
+== VRAM 4.0 GiB, RAM 6 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v4.0-r6         cat-512-s42            |     20.6               22 |    5.61   5.6    6.0 |       3.1 | 6r 3s 9dit 0txt | exact
+bm-v4.0-r6         hanfu-1024-s42         |     26.4               27 |    5.68   5.6    6.0 |       3.1 | 5r 3s 9dit 0txt | exact
+bm-v4.0-r6         neon_sign-wide-s42     |     25.7               26 |    5.68   5.6    6.0 |       3.1 | 5r 3s 9dit 0txt | exact
+bm-v4.0-r6-hr      hanfu-1536-s42         |     67.5               64 |    5.63   5.7    6.0 |       1.0 | 3r 3s 0dit 1txt | exact
+== VRAM 3.5 GiB, RAM 10 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v3.5-r10        cat-512-s42            |     17.5               18 |    9.65   9.6   10.0 |       7.2 | 4r 3s 21dit 0txt | exact
+bm-v3.5-r10        hanfu-1024-s42         |     25.7               26 |    9.73   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt | exact
+bm-v3.5-r10        neon_sign-wide-s42     |     25.0               26 |    9.73   9.6   10.0 |       7.2 | 3r 3s 21dit 0txt | exact
+bm-v3.5-r10-hr     hanfu-1536-s42         |     69.9               67 |    9.49   9.6   10.0 |       4.9 | 1r 3s 1dit 20txt | exact
+== VRAM 3.0 GiB, RAM 12 GiB
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+bm-v3.0-r12        cat-512-s42            |     19.1               20 |   11.53  11.6   12.0 |       9.1 | 3r 3s 22dit 5txt | exact
+bm-v3.0-r12        hanfu-1024-s42         |     25.3               26 |   11.58  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt | exact
+bm-v3.0-r12        neon_sign-wide-s42     |     24.5               25 |   11.63  11.6   12.0 |       9.1 | 2r 3s 22dit 5txt | exact
+bm-v3.0-r12-hr     hanfu-1536-s42         |     72.7       70 (69-70) |   11.55  11.6   12.0 |       6.9 | 0r 3s 17dit 2txt | exact
+bm-v3.0-r12-hr     hanfu-2048-s42         |    185.6    179 (162-205) |   11.55  11.8   12.0 |       0.3 | 0r 1s 0dit 1txt | exact
