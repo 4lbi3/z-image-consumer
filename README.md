@@ -319,6 +319,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
+| [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (experimental) |
 | [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
 | [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group (experimental) |

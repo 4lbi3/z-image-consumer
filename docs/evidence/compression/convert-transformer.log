@@ -1,0 +1,4 @@
+diffusion_pytorch_model-00001-of-00003.safetensors: 4.64 GiB -> 3.12 GiB in 229 s
+diffusion_pytorch_model-00002-of-00003.safetensors: 4.64 GiB -> 3.11 GiB in 244 s
+diffusion_pytorch_model-00003-of-00003.safetensors: 2.18 GiB -> 1.47 GiB in 106 s
+{"compressed_tensors": 270, "tensors": 521, "compressed_bytes": 12284067840, "stored_bytes": 8239860452, "ratio_compressed": 0.6708, "total_bytes": 8265610084, "source_bytes": 12309873792, "seconds": 579.3}

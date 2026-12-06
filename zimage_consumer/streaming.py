@@ -15,6 +15,12 @@ Events order every reuse: a slot is overwritten only after the compute stream ha
 finished with it, and a staging buffer only after its copies completed. An
 optional pinned RAM cache keeps the bytes of chosen units to skip the disk.
 
+A compressed unit (``compress.py``, written by ``tools/convert_lossless.py``) moves
+fewer bytes along that path: its compressed tensors are copied into the end of the
+slot and decoded, on the copy stream, into their places at the start of the slot,
+the same places and bytes as the bf16 unit's. The RAM cache keeps the compressed
+bytes.
+
 Host memory is pinned with ``cudaHostRegister`` on page-aligned anonymous
 mappings rather than with torch's pinned allocator, which rounds every
 allocation up to a power of two (a 362 MiB block would hold 512 MiB of RAM).
@@ -27,7 +33,9 @@ import time
 
 import torch
 
+from . import compress
 from .fileio import PositionalFile
+from .weights import PackedRef
 
 FILE_ALIGN = 4096  # O_DIRECT offset, length and buffer alignment
 DEVICE_ALIGN = 256  # each tensor starts at a 256-byte boundary in its GPU buffer
@@ -52,6 +60,15 @@ class Unit:
     their per-row bf16 scales. Those parameters are dequantized on the GPU into a
     shared bf16 work buffer when the unit is bound; the others are bound as views
     of the raw bytes.
+
+    A parameter whose ref is a ``PackedRef`` is stored compressed. Its parts are
+    copied into a packed region and decoded into the parameter's place: the first
+    ``device_bytes`` of the buffer hold the same bytes, at the same offsets, as for
+    the bf16 unit. In a streaming slot the packed region is the slot's end, and the
+    slot is ``slot_bytes`` long: enough that each tensor, decoded in turn, ends
+    before its own parts begin (the parts of the tensors decoded before it may be
+    overwritten). A resident buffer is ``device_bytes`` long and decodes from a
+    separate scratch region.
     """
 
     def __init__(self, name, module, refs_by_parameter, partial=False, scales=None):
@@ -63,6 +80,8 @@ class Unit:
             owner, attribute = _owner(module, parameter_name)
             current = owner._parameters[attribute]
             scale = scales.get(parameter_name)
+            if scale is not None and isinstance(ref, PackedRef):
+                raise ValueError(f"{name}.{parameter_name}: compressed and quantized")
             expected = torch.float8_e4m3fn if scale is not None else current.dtype
             if tuple(current.shape) != ref.shape or ref.dtype != expected:
                 raise ValueError(f"{name}.{parameter_name}: model {tuple(current.shape)} {expected}, "
@@ -72,14 +91,32 @@ class Unit:
         if missing and not partial:
             raise ValueError(f"{name}: parameters without checkpoint tensors: {sorted(missing)}")
 
-        # Raw tensors copied verbatim: every parameter, plus the scales.
-        raw = [entry[2] for entry in self.entries] + [entry[4] for entry in self.entries if entry[4] is not None]
+        # Tensors at their places in the buffer: every parameter, plus the scales.
+        tensors = [entry[2] for entry in self.entries] + [entry[4] for entry in self.entries if entry[4] is not None]
         offset, device_offsets = 0, {}
-        for ref in raw:
+        for ref in tensors:
             offset = _round_up(offset, DEVICE_ALIGN)
             device_offsets[ref.name] = offset
             offset += ref.nbytes
         self.device_bytes = offset
+
+        # Compressed tensors: their parts in the packed region, decoded in buffer order.
+        packed = sorted((ref for ref in tensors if isinstance(ref, PackedRef)), key=lambda r: device_offsets[r.name])
+        region, part_offsets, self.decodes, reach = 0, {}, [], 0
+        for ref in packed:
+            offsets = {}
+            for part_name, part in zip(compress.PARTS, ref.parts):
+                region = _round_up(region, DEVICE_ALIGN)
+                offsets[part_name] = (region, part.nbytes)
+                part_offsets[part.name] = region
+                region += part.nbytes
+            self.decodes.append((ref, device_offsets[ref.name], offsets))
+            # Packed region of length P at slot end S: this tensor's parts start at
+            # S - P + first, after the end of its output.
+            reach = max(reach, device_offsets[ref.name] + ref.nbytes - offsets["lut"][0])
+        self.packed_bytes = _round_up(region, DEVICE_ALIGN)
+        self.slot_bytes = max(self.device_bytes, _round_up(reach + self.packed_bytes, DEVICE_ALIGN))
+        raw = [part for ref in tensors for part in (ref.parts if isinstance(ref, PackedRef) else (ref,))]
 
         # Dequantized parameters: their place in the bf16 work buffer.
         offset, self.work_offsets = 0, {}
@@ -114,16 +151,21 @@ class Unit:
                 self.span_needed.append(high - start)
                 host += length
         self.host_bytes = host
-        self.raw = []  # (ref, host offset, device offset)
+        self.raw = []  # (ref, host offset, device offset): tensors copied to their places
+        self.packed_copies = []  # (part ref, host offset, offset in the packed region)
         for ref in raw:
             for path, start, length, host_offset in self.spans:
                 if path == ref.path and start <= ref.offset and ref.offset + ref.nbytes <= start + length:
-                    self.raw.append((ref, host_offset + ref.offset - start, device_offsets[ref.name]))
+                    host_at = host_offset + ref.offset - start
+                    if ref.name in part_offsets:
+                        self.packed_copies.append((ref, host_at, part_offsets[ref.name]))
+                    else:
+                        self.raw.append((ref, host_at, device_offsets[ref.name]))
                     break
             else:
                 raise AssertionError(f"{ref.name} outside the spans of {name}")
         self.device_offsets = device_offsets
-        self.weight_bytes = sum(ref.nbytes for ref in raw)
+        self.weight_bytes = sum(ref.nbytes for ref in raw)  # bytes read and copied to the GPU
 
     def _view(self, buffer, ref, offset):
         return buffer[offset:offset + ref.nbytes].view(ref.dtype).view(ref.shape)
@@ -248,8 +290,19 @@ class Reader:
         self.files.clear()
 
 
-def copy_unit(unit, host, device):
-    """Queue the per-tensor host-to-device copies on the current stream."""
+def copy_unit(unit, host, device, packed=None):
+    """Queue the per-tensor host-to-device copies on the current stream, and the decodes
+    of the compressed tensors: from ``packed`` (at least ``unit.packed_bytes``), or by
+    default from the end of ``device``, a slot of at least ``unit.slot_bytes``."""
+    if unit.decodes:
+        if packed is None:
+            packed = device[unit.slot_bytes - unit.packed_bytes:unit.slot_bytes]
+        for ref, host_offset, offset in unit.packed_copies:
+            packed[offset:offset + ref.nbytes].copy_(host[host_offset:host_offset + ref.nbytes], non_blocking=True)
+        for ref, out, offsets in unit.decodes:
+            parts = {part: packed[at:at + size] for part, (at, size) in offsets.items()}
+            compress.decode_into(device[out:out + ref.nbytes], parts)
+    # After the decodes: in a slot, these places may overlap the packed region.
     for ref, host_offset, device_offset in unit.raw:
         device[device_offset:device_offset + ref.nbytes].copy_(host[host_offset:host_offset + ref.nbytes],
                                                                non_blocking=True)
@@ -332,9 +385,15 @@ class Engine:
         self.reader.read(unit, buffer, self.stats)
         return buffer, index
 
-    def load_resident(self, unit, work=None, bind=True):
-        """Copy a unit into its own GPU buffer, ordered before later work, and bind it."""
+    def load_resident(self, unit, work=None, bind=True, scratch=None):
+        """Copy a unit into its own GPU buffer, ordered before later work, and bind it.
+
+        A compressed unit is decoded from ``scratch`` (a GPU buffer of at least
+        ``unit.packed_bytes``, free on the copy stream), or from a temporary one."""
         buffer = torch.empty(unit.device_bytes, dtype=torch.uint8, device="cuda")
+        temporary = None
+        if unit.decodes and (scratch is None or scratch.numel() < unit.packed_bytes):
+            scratch = temporary = torch.empty(unit.packed_bytes, dtype=torch.uint8, device="cuda")
         # The copy stream must not write the new buffer before the compute stream allocated it.
         allocated = torch.cuda.Event()
         allocated.record(torch.cuda.current_stream())
@@ -342,11 +401,13 @@ class Engine:
             host, index = self.fetch(unit)
             with torch.cuda.stream(self.copy_stream):
                 self.copy_stream.wait_event(allocated)
-                copy_unit(unit, host, buffer)
+                copy_unit(unit, host, buffer, scratch if unit.decodes else None)
                 event = torch.cuda.Event()
                 event.record(self.copy_stream)
             if index is not None:
                 self.host.events[index] = event
+        if temporary is not None:
+            temporary.record_stream(self.copy_stream)  # freed only once the decodes are done
         torch.cuda.current_stream().wait_event(event)
         self.stats.h2d_bytes += unit.weight_bytes
         if bind:
@@ -381,7 +442,7 @@ class StreamPhase:
 
     def __init__(self, engine, units, slot_count):
         self.engine = engine
-        slot_bytes = max(unit.device_bytes for unit in units)
+        slot_bytes = max(unit.slot_bytes for unit in units)
         self.slots = [Slot(slot_bytes) for _ in range(slot_count)]
         self.free = collections.deque(self.slots)
         self.plan = collections.deque()

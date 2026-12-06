@@ -61,6 +61,7 @@ The inputs of the simulation:
 | Fixed costs: per step (embedder, final layer, scheduler), first step (the GPU clocks back up), outside the phases | calibration, with a real 512² image |
 | Process RAM without cache | calibration |
 | Launch of one block by the Python thread (`launch_s`) | 2.6 ms, measured once on the VAST (acquire to release of a slot); not calibrated |
+| GPU decode of the compressed weights (`decode_Bps`), and how much a decode beside a block delays it (`decode_contention`) | calibration (`tools/calibrate.py`, or `--lossless-only` to add it to a profile); 0.7, measured once on the VAST |
 
 ## Streaming slots
 
@@ -95,6 +96,17 @@ At 1536² and 2048² a slot fewer is never faster: the step is compute-bound, an
 - **Known gap.** The single-slot 2048² on the laptop, 21–25% slower than predicted in performance mode's matrix ([performance.md](performance.md#on-the-laptop)), was measured with `capture.py` and its hashes (`tools/perf_matrix.sh`) at the VRAM minimum; the model now counts the synchronizations of the runtime, not those of the harness. It was not measured again (the laptop is not used for GPU runs during this work).
 
 Reproduce: `python tools/slot_study.py --machine laptop=PROFILE --machine vast=PROFILE`; on the VAST, `capture.py ... --ram-gib R --machine PROFILE --dit-slots N --no-step-hashes`, then `python tools/slot_report.py --snapshot models/Z-Image-Turbo --machine PROFILE runs/...`.
+
+## Compressed weights
+
+When the compressed copy of the transformer is on disk (`tools/convert_lossless.py`, [compression.md](compression.md)), the planner plans each image with both weights and takes the faster: both give the original's bits, so the choice has no price but time, in the exact mode as in the performance mode (`plan(lossless=...)`; `Engine` and `capture.py --lossless-dir` pass it). What changes for a compressed unit:
+
+- **Bytes**: it is read and copied as its file bytes, two thirds of the bf16 ones; the RAM cache holds that many more blocks.
+- **Decode**: after its copy, on the copy stream, the GPU decodes it into the bf16 bytes (`Machine.lossless_seconds`: its bf16 bytes at `decode_Bps`). The next copy waits for it, and a block computing beside it is delayed by `decode_contention` of the time they overlap. A resident block is decoded once, when it is loaded. In a group the decode is paid once per load, for all the images.
+- **Slots**: a streaming slot holds the block and, at its end, the compressed parts it is decoded from (`Item.slot_bytes`, the same rule as `streaming.Unit`): about 52 MiB more per slot, charged for every slot asked for, as the runtime charges it. One slot fewer of VRAM can be a resident block fewer.
+- **Switching** to the other weights rebuilds the runtime and empties its caches: `loaded` prices it as for the FP8 weights, so the planner switches only when the gain pays for it. In `plan_group` the groups after the first find the first one's weights.
+
+The result: where the disk or the PCIe link is the limit (512², little RAM) the compressed weights win, up to a third of the time; where compute is (1024², a group of 512² images on the VAST), the decode costs a little and the bf16 weights win. The VAST check is in [compression.md](compression.md#the-planners-choice).
 
 ## Verification on the VAST
 

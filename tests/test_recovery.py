@@ -31,7 +31,7 @@ class FakeSlot:
 class FakeUnit:
     def __init__(self, name):
         self.name = name
-        self.device_bytes = 16
+        self.device_bytes = self.slot_bytes = 16
         self.host_bytes = 16
 
 

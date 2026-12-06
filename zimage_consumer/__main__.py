@@ -21,6 +21,10 @@ def _common(parser):
     parser.add_argument("--machine", type=Path, default=Path("profile.json"),
                         help="machine profile from tools/calibrate.py")
     parser.add_argument("--fp8-dir", type=Path, help="FP8 weights for the performance mode (default: SNAPSHOT-fp8)")
+    parser.add_argument("--lossless-dir", type=Path,
+                        help="compressed weights, exact (tools/convert_lossless.py; default: SNAPSHOT-lossless): "
+                             "the planner uses them for an image when they are faster")
+    parser.add_argument("--no-lossless", action="store_true", help="use the bf16 weights only")
     parser.add_argument("--out", type=Path, default=Path("outputs"), help="where the PNGs go")
     parser.add_argument("--prompt-cache-entries", type=int, default=16,
                         help="text encoder outputs kept in memory (exact; 0: off)")
@@ -40,7 +44,8 @@ def _engine(args):
                        (args.machine, "machine profile (tools/calibrate.py)")):
         if not path.exists():
             sys.exit(f"{path} not found: the {what}")
-    return Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, prompt_cache_entries=args.prompt_cache_entries)
+    return Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, prompt_cache_entries=args.prompt_cache_entries,
+                  lossless_dir=args.lossless_dir, lossless=not args.no_lossless)
 
 
 def generate(args):

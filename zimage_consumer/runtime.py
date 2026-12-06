@@ -42,7 +42,7 @@ from transformers.modeling_outputs import BaseModelOutputWithPast
 
 from safetensors.torch import load_file, save_file
 
-from . import budget
+from . import budget, compress
 from . import group
 from .decode import PlannedDecode, combine_reports
 from .streaming import Engine, StreamPhase, Unit, spread_order
@@ -361,7 +361,9 @@ class ConsumerRuntime:
         allocator when the runtime starts, which also counts other programs' memory.
 
         ``transformer_dir`` and ``text_encoder_dir`` select other weights for those
-        components, such as the FP8 copies of ``tools/convert_fp8.py`` (not exact).
+        components, such as the FP8 copies of ``tools/convert_fp8.py`` (not exact) or
+        the compressed copies of ``tools/convert_lossless.py`` (exact: decoded on the
+        GPU into the same bytes, see ``compress.py``).
 
         ``vae_tiling``: ``auto`` decodes in tiles (diffusers' tiled decode, not exact)
         only when the full-frame decode does not fit the VRAM budget: it tiles at
@@ -418,6 +420,8 @@ class ConsumerRuntime:
         self._build_transformer()
         self._build_vae()
         units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit]
+        if any(u.decodes for u in units):
+            compress.kernel()  # compiled and checked here, before any loader thread uses it
         self.dit_cache_need = len(self.dit_step_units) if cache_policy == "dit-first" else 0
         self.cache_plan = self._plan_cache()
         self.engine = Engine(max(u.host_bytes for u in units), io=io, staging_count=staging,
@@ -655,7 +659,7 @@ class ConsumerRuntime:
 
     def _open_text(self, prompts=1):
         started = time.monotonic()
-        unit_bytes = max(u.device_bytes for u in self.text_units)
+        unit_bytes = max(u.slot_bytes for u in self.text_units)  # no resident layers: all slots
         work_bytes = max(u.work_bytes for u in self.text_units) + max(u.dequant_temp_bytes for u in self.text_units)
         slots = budget.text_slots(self.allocator_cap - torch.cuda.memory_allocated() - budget.text_group_reserve(prompts),
                                   unit_bytes, work_bytes, self.slots)
@@ -724,6 +728,8 @@ class ConsumerRuntime:
         unit_bytes = max(u.device_bytes for u in units)
         # FP8 profile: the shared bf16 work buffer and the largest dequantization temporary.
         work_bytes = max(u.work_bytes for u in units) + max(u.dequant_temp_bytes for u in units)
+        # Compressed weights: each slot is longer than a resident block by its packed region.
+        work_bytes += self.dit_slots * (max(u.slot_bytes for u in units) - unit_bytes)
         # A tight budget (large images, small VRAM) streams through fewer slots and
         # keeps fewer blocks resident: slower, but the results are the same.
         count = len(self.dit_step_units)
@@ -737,14 +743,22 @@ class ConsumerRuntime:
         cache_estimate = self._update_cache_need(tokens, resident_count)
         for refiner in self.refiners:
             refiner.clear()
+        streamed = [u for u in self.dit_step_units if u not in resident]
+        stream = scratch = None
+        if any(u.decodes for u in units):
+            # Compressed weights: the residents are decoded from a streaming slot, not yet in use.
+            work = _work_buffer(units)
+            stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
+            stream.work = work
+            scratch = stream.slots[0].buffer
         buffers = [self.engine.load_resident(self.dit_base)]
         # Quantized residents keep their FP8 bytes and are dequantized at each use.
-        resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized)
+        resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized, scratch=scratch)
                             for unit in self.dit_step_units if unit in resident}
-        streamed = [u for u in self.dit_step_units if u not in resident]
-        work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
-        stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-        stream.work = work
+        if stream is None:
+            work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
+            stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
+            stream.work = work
         # First step: noise refiners, then the context refiners, then the layers.
         order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
         # One resident block is timed at step 1: pure compute, no weight transfer.

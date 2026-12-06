@@ -6,7 +6,8 @@ it does what ``tools/capture.py`` does for each corpus item, without recording
 tensors:
 
 1. ``budget.plan`` chooses the configuration for the VRAM and RAM budgets (and,
-   in the performance mode, the profile: FP8 weights, tiled decode);
+   in the performance mode, the profile: FP8 weights, tiled decode; in both modes,
+   the bf16 weights or their compressed copy when it is there, exact either way);
 2. the runtime is built, or rebuilt when the profile needs other weights, and
    given the plan's RAM cache and VRAM budget;
 3. the unmodified diffusers ``ZImagePipeline`` runs on it with the original's
@@ -243,8 +244,12 @@ def _uuid_before_cuda():
 class Engine:
     """One runtime, one image at a time; plans may be asked for from any thread."""
 
+    lossless = None  # the compressed weights' inventory (budget.lossless_inventory), when usable
+    lossless_refused = None  # why the compressed weights cannot be used here
+    _codec_ok = False  # their GPU decoder compiled and checked in this process
+
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
-                 io="direct"):
+                 io="direct", lossless_dir=None, lossless=True):
         from transformers import Qwen2Tokenizer
         from .runtime import enable_expandable_segments
         enable_expandable_segments()  # as ConsumerRuntime does, before anything touches the GPU
@@ -254,6 +259,10 @@ class Engine:
         self.inventory = budget.Inventory.from_snapshot(self.snapshot)
         self.fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(self.snapshot) + "-fp8")
         self.fp8 = budget.fp8_inventory(self.snapshot, self.fp8_dir)
+        # Compressed weights (tools/convert_lossless.py): offered when complete and when
+        # the GPU decoder compiles (checked at the first plan, see _lossless).
+        self.lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(self.snapshot) + "-lossless")
+        self.lossless = budget.lossless_inventory(self.snapshot, self.lossless_dir) if lossless else None
         self.tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
         self.prompt_cache = (prompt_cache_entries, prompt_cache_dir)
         self.io = io
@@ -302,10 +311,7 @@ class Engine:
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
                                     f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
-        performance = request.mode == "performance"
-        # A new runtime: none yet, or the exact mode after FP8 weights. (In the
-        # performance mode the planner prices a switch of weights itself.)
-        fresh = self.runtime is None or (not performance and self.loaded != BF16)
+        fresh = self._fresh(request)
         result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
         if fresh:  # building the runtime costs what a rebuild does
@@ -314,6 +320,23 @@ class Engine:
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
 
+    def _fresh(self, request):
+        """A new runtime: none yet, or the exact mode after FP8 weights. (Otherwise the
+        planner prices a switch of weights itself: bf16, compressed, FP8.)"""
+        return self.runtime is None or (request.mode != "performance" and "fp8" in self.loaded.values())
+
+    def _lossless(self):
+        """The compressed weights' inventory, once their GPU decoder compiled here."""
+        if self.lossless is not None and not self._codec_ok:
+            from . import compress
+            try:
+                compress.kernel()
+                self._codec_ok = True
+            except compress.CodecUnavailable as error:
+                self.lossless_refused = str(error)
+                self.lossless = None
+        return self.lossless
+
     def _plan_options(self, requests, fresh):
         performance = requests[0].mode == "performance"
         prompt_cached = (not fresh and self.prompt_cache[0] > 0
@@ -321,7 +344,8 @@ class Engine:
         return {"mode": requests[0].mode, "prompt_cached": prompt_cached,
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
-                "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0]}
+                "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
+                "lossless": self._lossless()}
 
     def group_size(self, requests, max_group=budget.MAX_GROUP):
         """How many of ``requests`` (same size, mode and budgets) to run together: the
@@ -330,8 +354,7 @@ class Engine:
         request = self._same_kind(requests)
         if len(requests) == 1 or max_group <= 1:
             return 1
-        performance = request.mode == "performance"
-        fresh = self.runtime is None or (not performance and self.loaded != BF16)
+        fresh = self._fresh(request)
         chosen = budget.plan_group(self.inventory, self.machine, request.width, request.height, request.vram_gib,
                                    request.ram_gib, len(requests), max_group=max_group,
                                    **self._plan_options(requests, fresh))
@@ -371,6 +394,12 @@ class Engine:
 
     # ---- generation -----------------------------------------------------------------
 
+    def _weights_dir(self, kind, component):
+        """Where ``component``'s weights of a profile are (None: the snapshot's bf16)."""
+        if kind == "bf16":
+            return None
+        return {"fp8": self.fp8_dir, "lossless": self.lossless_dir}[kind] / component
+
     def _runtime_for(self, plan, request):
         """The runtime with the plan's weights, budget and cache; seconds spent building it."""
         from .runtime import ConsumerRuntime
@@ -388,8 +417,8 @@ class Engine:
             self.runtime = ConsumerRuntime(
                 self.snapshot, vram_budget_gib=request.vram_gib, io=self.io, ram_cache_gib=0.0,
                 cache_policy="planned", prompt_cache_entries=entries, prompt_cache_dir=directory,
-                transformer_dir=self.fp8_dir / "transformer" if profile["dit"] == "fp8" else None,
-                text_encoder_dir=self.fp8_dir / "text_encoder" if profile["text"] == "fp8" else None,
+                transformer_dir=self._weights_dir(profile["dit"], "transformer"),
+                text_encoder_dir=self._weights_dir(profile["text"], "text_encoder"),
                 vae_tiling=profile["decode"], context_bytes=self.machine.context_bytes)
             self.runtime.pipeline.set_progress_bar_config(disable=True)
             self.loaded = weights

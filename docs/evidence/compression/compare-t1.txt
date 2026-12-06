@@ -1,0 +1,92 @@
+== a5.5r6 bf16 VRAM 5.5 RAM 6 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-a5.5r6-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== a5.5r6 lossless VRAM 5.5 RAM 6 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-a5.5r6-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== e5.5r4 bf16 VRAM 5.5 RAM 4 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-e5.5r4-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== e5.5r4 lossless VRAM 5.5 RAM 4 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-e5.5r4-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== b4.5r8 bf16 VRAM 4.5 RAM 8 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-b4.5r8-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== b4.5r8 lossless VRAM 4.5 RAM 8 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-b4.5r8-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== d5.5r12 bf16 VRAM 5.5 RAM 12 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-d5.5r12-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== d5.5r12 lossless VRAM 5.5 RAM 12 --no-step-hashes: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/t1-d5.5r12-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== c5.5r8 bf16 VRAM 5.5 RAM 8 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-c5.5r8-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== c5.5r8 lossless VRAM 5.5 RAM 8 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-c5.5r8-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== g4.0r6 bf16 VRAM 4.0 RAM 6 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-g4.0r6-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== g4.0r6 lossless VRAM 4.0 RAM 6 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-g4.0r6-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+== h5.5r12 bf16 VRAM 5.5 RAM 12 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-h5.5r12-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== h5.5r12 lossless VRAM 5.5 RAM 12 --no-step-hashes: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/t1-h5.5r12-lossless against /workspace/z-image-consumer/runs/reference-group
+done

@@ -10,8 +10,8 @@ GB = 10**9
 BUILD = ["sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"]  # torch 2.15+cu132
 
 
-def gpu(capability, total=6 * GiB, name="GPU", disk=100 * GB, present=False, downloaded=0):
-    return assess(True, capability, BUILD, total, name, "13.2", disk, present, downloaded)
+def gpu(capability, total=6 * GiB, name="GPU", disk=100 * GB, present=False, downloaded=0, lossless=None):
+    return assess(True, capability, BUILD, total, name, "13.2", disk, present, downloaded, lossless)
 
 
 class Check(unittest.TestCase):
@@ -46,6 +46,29 @@ class Check(unittest.TestCase):
         self.assertFalse(gpu((8, 6), disk=21 * GB).ok)
         self.assertTrue(gpu((8, 6), disk=23 * GB).ok)  # the download's peak is about 21 GB (22 with margin)
         self.assertTrue(gpu((8, 6), disk=1 * GB, present=True).ok)
+
+    def test_compressed_copy_is_counted(self):
+        from zimage_consumer.check import LOSSLESS_BYTES
+        # Present: said, nothing more needed.
+        found = assess(False, free_disk_bytes=1 * GB, weights_present=True,
+                       lossless_present=["transformer", "text_encoder"])
+        self.assertEqual(found.facts["compressed_weights"], "text_encoder, transformer")
+        self.assertFalse(any("compressed" in w for w in found.warnings))
+        # Missing, and the disk cannot take the transformer's: a note, not a problem.
+        found = gpu((8, 6), disk=5 * GB, present=True, lossless=[])
+        self.assertTrue(found.ok)
+        self.assertTrue(any("convert_lossless" in w for w in found.warnings))
+        # Before the download: what the snapshot leaves counts (23 GB free: 2.5 GB after it).
+        found = gpu((8, 6), disk=23 * GB, lossless=[])
+        self.assertTrue(found.ok)
+        self.assertTrue(any("will have 2.5 GB" in w for w in found.warnings))
+        # Room for both.
+        found = gpu((8, 6), disk=40 * GB, lossless=[])
+        self.assertEqual(found.facts["compressed_weights_room"], "transformer, text_encoder")
+        self.assertFalse(any("compressed" in w for w in found.warnings))
+        # Room for the transformer only.
+        room = 20.5 * GB + LOSSLESS_BYTES["transformer"] + 2 * GB
+        self.assertEqual(gpu((8, 6), disk=room, lossless=[]).facts["compressed_weights_room"], "transformer")
 
     def test_interrupted_download_counts_what_it_holds(self):
         # 31 GB free, 2 GB of the first shard downloaded, then run again with 29 GB free.

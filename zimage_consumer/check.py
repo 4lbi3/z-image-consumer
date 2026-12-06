@@ -10,7 +10,10 @@
   bits match the original only on the same GPU, and nobody has checked them yet.
 - **Disk.** The weights take 20.5 GB; while downloading, the disk holds at most about 21 GB
   (the float32 shards are converted one at a time). An interrupted download counts what
-  it already holds.
+  it already holds. The compressed copy of the weights (``tools/convert_lossless.py``,
+  optional and exact, docs/compression.md) takes 8.3 GB more for the transformer and
+  5.7 GB for the text encoder, beside the bf16 snapshot: said when the disk cannot
+  hold it after the download.
 
 ``python -m zimage_consumer check`` prints the findings; exit status 1 when a problem
 stops it from running.
@@ -27,7 +30,13 @@ GiB = 2**30
 # disk holds the first in bf16 (5 GB), the second in float32 (10 GB) and in bf16 (5 GB). The
 # complete snapshot, 20.5 GB, is the largest moment.
 DOWNLOAD_PEAK_BYTES = 22 * GB
+SNAPSHOT_BYTES = int(20.5 * GB)  # the complete snapshot, what stays after the download
 VALIDATED = "RTX 3060 Laptop 6 GB (Windows 11) and RTX 3060 12 GB (Linux), both sm_86"
+# The compressed copy of each component (SNAPSHOT-lossless/<component>), with its headers:
+# measured 8.27 GB for the transformer; the text encoder's layers 4.93 GB plus its
+# embeddings and norms, which stay bf16 (0.78 GB).
+LOSSLESS_BYTES = {"transformer": int(8.3 * GB), "text_encoder": int(5.75 * GB)}
+LOSSLESS_KEEP_FREE = 2**30  # tools/convert_lossless.py --keep-free-gib default
 
 
 @dataclass
@@ -42,12 +51,14 @@ class Findings:
 
 
 def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name="", cuda_version=None,
-           free_disk_bytes=None, weights_present=False, downloaded_bytes=0):
+           free_disk_bytes=None, weights_present=False, downloaded_bytes=0, lossless_present=None):
     """The findings for a GPU and a disk, without touching either (testable).
 
     ``weights_present``: the download is complete. ``downloaded_bytes``: what an
     interrupted download already holds (the snapshot and the staging area): it counts
-    toward what the download needs."""
+    toward what the download needs. ``lossless_present``: the components whose
+    compressed copy is complete (None: not looked at); the others are optional and
+    need ``LOSSLESS_BYTES`` more on the same disk."""
     found = Findings(facts={"gpu": name or None, "capability": f"sm_{capability[0]}{capability[1]}" if capability else None,
                             "cuda": cuda_version, "vram_GiB": round(total_bytes / GiB, 1) if total_bytes else None,
                             "kernels_for": list(arch_list)})
@@ -84,6 +95,24 @@ def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name=""
                                   f"needs about {need / GB:.1f} GB more"
                                   + (f" ({downloaded_bytes / GB:.1f} GB already downloaded)" if downloaded_bytes
                                      else ""))
+        if lossless_present is not None:
+            found.facts["compressed_weights"] = ", ".join(sorted(lossless_present)) or "none"
+            missing = [c for c in LOSSLESS_BYTES if c not in lossless_present]
+            # What the download leaves (a download that does not fit is the problem above)
+            after = free_disk_bytes - (0 if weights_present else max(0, SNAPSHOT_BYTES - downloaded_bytes))
+            if missing and free_disk_bytes >= need:
+                fits, left = [], after  # the transformer first: it gains the most
+                for component in missing:
+                    if LOSSLESS_BYTES[component] + LOSSLESS_KEEP_FREE <= left:
+                        fits.append(component)
+                        left -= LOSSLESS_BYTES[component]
+                if "transformer" in missing and "transformer" not in fits:
+                    found.warnings.append(
+                        f"the compressed copy of the transformer (optional, exact, faster from a slow disk: "
+                        f"tools/convert_lossless.py) needs {LOSSLESS_BYTES['transformer'] / GB:.1f} GB more; the "
+                        f"disk {'will have' if need else 'has'} {max(0, after) / GB:.1f} GB free")
+                else:
+                    found.facts["compressed_weights_room"] = ", ".join(fits) or "none"
     return found
 
 
@@ -126,6 +155,17 @@ def download_state(snapshot, staging=None):
     return complete, held
 
 
+def lossless_state(snapshot):
+    """The components whose compressed copy (SNAPSHOT-lossless) is complete."""
+    from pathlib import Path
+    from .budget import lossless_component
+    snapshot = Path(snapshot)
+    if not snapshot.is_dir():
+        return []
+    directory = Path(str(snapshot) + "-lossless")
+    return [c for c in LOSSLESS_BYTES if lossless_component(snapshot, directory, c) is not None]
+
+
 def run(snapshot="models/Z-Image-Turbo", staging=None):
     """The findings for this computer: its GPU through PyTorch, the disk of ``snapshot``."""
     from pathlib import Path
@@ -134,12 +174,13 @@ def run(snapshot="models/Z-Image-Turbo", staging=None):
     existing = _existing(snapshot)
     free = shutil.disk_usage(existing if existing.exists() else ".").free
     complete, held = download_state(snapshot, staging)
+    lossless = lossless_state(snapshot) if complete else []
     if not torch.cuda.is_available():
         return assess(False, cuda_version=torch.version.cuda, free_disk_bytes=free, weights_present=complete,
-                      downloaded_bytes=held)
+                      downloaded_bytes=held, lossless_present=lossless)
     properties = torch.cuda.get_device_properties(0)
     return assess(True, (properties.major, properties.minor), torch.cuda.get_arch_list(), properties.total_memory,
-                  properties.name, torch.version.cuda, free, complete, held)
+                  properties.name, torch.version.cuda, free, complete, held, lossless)
 
 
 def report(found):

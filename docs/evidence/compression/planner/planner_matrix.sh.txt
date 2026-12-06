@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The planner chooses bf16 or compressed weights (capture.py --lossless-dir) on the VAST; each
+# run compared with the original's references. Every capture holds the GPU lock (gpu.sh).
+# usage: planner_matrix.sh TAG WEIGHTS(auto|bf16|lossless) "label:vram:ram:group:item,item ..."
+set -uo pipefail
+set -f
+cd /workspace/zic-df11
+PY=.venv/bin/python
+MACHINE=/workspace/zic-df11/out/vast-calibrated5.json
+TAG=$1; WEIGHTS=$2
+case $WEIGHTS in
+    auto) DIT="--lossless-dir lossless/Z-Image-Turbo-lossless" ;;
+    lossless) DIT="--transformer-dir lossless/Z-Image-Turbo-lossless/transformer" ;;
+    *) DIT="" ;;
+esac
+mkdir -p logs runs
+for config in $3; do
+    IFS=: read -r label vram ram group items <<< "$config"
+    items=${items//,/ }
+    run=runs/$TAG-$label-$WEIGHTS
+    rm -rf $run
+    echo "== $label $WEIGHTS VRAM $vram RAM $ram group $group: $items" >> logs/$TAG.log
+    ./gpu.sh "planner matrix $TAG $label $WEIGHTS" $PY tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json $run \
+        --runtime consumer --vram-budget-gib $vram --ram-gib $ram --machine $MACHINE --vae-tiling exact $DIT \
+        --group $group --no-step-hashes --items $items > logs/$TAG-$label-$WEIGHTS.log 2>&1 || echo "FAILED $run" >> logs/$TAG.log
+    $PY tools/compare_runs.py /workspace/z-image-consumer/runs/reference-group $run --expect $items \
+        --allow-missing 'step*' 'prompt_embeds.*' >> logs/$TAG.log 2>&1 || echo "COMPARE FAILED $run" >> logs/$TAG.log
+done
+echo done >> logs/$TAG.log

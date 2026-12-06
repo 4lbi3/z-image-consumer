@@ -257,6 +257,15 @@ def main():
     save_manifest()
     remove_staging(staging)
     print("complete", flush=True)
+    # The compressed copy of the weights is optional (exact, faster from a slow disk;
+    # docs/compression.md) and lives beside the snapshot, on the same disk.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from zimage_consumer.check import LOSSLESS_BYTES, LOSSLESS_KEEP_FREE
+    free = shutil.disk_usage(output).free
+    need = LOSSLESS_BYTES["transformer"]
+    print(f"optional: the compressed transformer takes {need / 1e9:.1f} GB more ({free / 1e9:.1f} GB free"
+          + ("" if free >= need + LOSSLESS_KEEP_FREE else ", not enough") + "): python tools/convert_lossless.py "
+          f"{output} --component transformer", flush=True)
 
 
 if __name__ == "__main__":

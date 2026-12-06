@@ -527,6 +527,9 @@ def main():
                         help="consumer with --ram-gib: performance lets the planner choose FP8 weights and the "
                              "tiled decode (not exact) when they save time")
     parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
+    parser.add_argument("--lossless-dir", type=Path,
+                        help="consumer with --ram-gib: the planner chooses, for each image, between the bf16 "
+                             "weights and these compressed ones (tools/convert_lossless.py; exact either way)")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
     parser.add_argument("--dit-slots", type=int,
                         help="consumer: GPU buffers for streamed transformer blocks (default: --slots, or with "
@@ -571,6 +574,8 @@ def main():
         parser.error("--group N needs N >= 1, and --runtime consumer above 1")
     if args.mode == "performance" and (args.ram_gib is None or args.transformer_dir or args.text_encoder_dir):
         parser.error("--mode performance needs --ram-gib, and chooses the weights itself")
+    if args.lossless_dir and (args.ram_gib is None or args.transformer_dir or args.text_encoder_dir):
+        parser.error("--lossless-dir needs --ram-gib, and chooses the weights itself")
     corpus = expand_corpus(json.loads(args.corpus.read_text(encoding="utf-8")))
     if args.items:
         by_id = {item["id"]: item for item in corpus}
@@ -592,14 +597,20 @@ def main():
     load_seconds = time.monotonic() - load_start
     env = environment(args)
     planner = None
-    fp8 = loaded = None
+    fp8 = loaded = lossless = None
+    directories = {}
     if args.ram_gib is not None:
         from zimage_consumer import budget
         planner = (budget.Inventory.from_snapshot(args.snapshot, args.transformer_dir, args.text_encoder_dir),
                    budget.Machine.load(args.machine))
         if args.mode == "performance":
             fp8 = budget.fp8_inventory(args.snapshot, args.fp8_dir)
-            fp8_dir = args.fp8_dir or Path(str(args.snapshot) + "-fp8")
+            directories["fp8"] = args.fp8_dir or Path(str(args.snapshot) + "-fp8")
+        if args.lossless_dir:
+            lossless = budget.lossless_inventory(args.snapshot, args.lossless_dir)
+            if lossless is None:
+                sys.exit(f"{args.lossless_dir}: no complete compressed component (tools/convert_lossless.py)")
+            directories["lossless"] = args.lossless_dir
     try:
         chunks = [corpus[i:i + args.group] for i in range(0, len(corpus), args.group)]
         position = 0
@@ -616,7 +627,7 @@ def main():
                     plan = budget.plan(*planner, first["width"], first["height"], args.vram_budget_gib, args.ram_gib,
                                        caption_tokens=caption, cached_now=runtime.cached_units(), mode=args.mode,
                                        fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries,
-                                       slots=args.dit_slots, images=len(chunk))
+                                       slots=args.dit_slots, images=len(chunk), lossless=lossless)
                 except budget.Infeasible as error:
                     # Recorded, so that a gate can tell an expected refusal from a missing run.
                     for item, out in zip(chunk, outs):
@@ -627,7 +638,7 @@ def main():
                              "group": len(chunk)}, indent=1), encoding="utf-8")
                         print(f"{item['id']}: refused, does not fit: {error.reason}", flush=True)
                     continue
-                if args.mode == "performance":
+                if args.mode == "performance" or lossless is not None:
                     profile = plan["profile"]
                     weights = {"dit": profile["dit"], "text": profile["text"]}
                     if weights != (loaded or {"dit": "bf16", "text": "bf16"}):
@@ -636,8 +647,10 @@ def main():
                         runtime.close()
                         runtime = pipe = None
                         gc.collect()
-                        args.transformer_dir = fp8_dir / "transformer" if profile["dit"] == "fp8" else None
-                        args.text_encoder_dir = fp8_dir / "text_encoder" if profile["text"] == "fp8" else None
+                        args.transformer_dir = (directories[profile["dit"]] / "transformer"
+                                                if profile["dit"] != "bf16" else None)
+                        args.text_encoder_dir = (directories[profile["text"]] / "text_encoder"
+                                                 if profile["text"] != "bf16" else None)
                         runtime = load_consumer(args.snapshot, args)
                         pipe = runtime.pipeline
                         args.transformer_dir = args.text_encoder_dir = None

@@ -96,6 +96,28 @@ def measure_dequant(rows=10240, columns=3840):
     return rows * columns * 2 / seconds
 
 
+def measure_lossless(rows=3840, columns=10240):
+    """Compressed weights (docs/compression.md): bf16 bytes per second written by the GPU
+    decode of ``compress.py``, on a matrix the size of a transformer feed-forward weight
+    with the spread of trained weights. None when the decoder does not compile here."""
+    from zimage_consumer import compress
+    try:
+        compress.kernel()
+    except compress.CodecUnavailable as error:
+        print(f"compressed weights: {error}", flush=True)
+        return None
+    generator = torch.Generator().manual_seed(0)
+    source = (torch.randn(rows, columns, generator=generator) * 0.02).to(torch.bfloat16)
+    parts = compress.to_device(compress.encode(source))
+    out = torch.empty(rows, columns, device="cuda", dtype=torch.bfloat16)
+    seconds = _best(lambda: compress.decode_into(out, parts), repeat=5)
+    if not torch.equal(out.cpu().view(torch.int16), source.view(torch.int16)):
+        raise RuntimeError("the GPU decode differs from its source")
+    del parts, out
+    torch.cuda.empty_cache()
+    return rows * columns * 2 / seconds
+
+
 def measure_copies():
     size = GiB
     started = time.perf_counter()
@@ -332,7 +354,19 @@ def main():
     parser.add_argument("--name", default=platform.node())
     parser.add_argument("--quick", action="store_true", help="skip the real image")
     parser.add_argument("--workdir", type=Path, default=Path("runs"))
+    parser.add_argument("--lossless-only", action="store_true",
+                        help="measure only the decode of the compressed weights and update PROFILE (which must exist)")
     args = parser.parse_args()
+    if args.lossless_only:
+        machine = budget.Machine.load(args.profile)
+        lossless = measure_lossless()
+        if lossless is None:
+            raise SystemExit("the GPU decoder of the compressed weights does not compile here")
+        machine.decode_Bps = lossless
+        machine.measured["lossless_decode_Bps"] = lossless
+        machine.save(args.profile)
+        print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16, saved in {args.profile}", flush=True)
+        return
 
     before = device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
     machine = budget.Machine(name=args.name)
@@ -346,6 +380,10 @@ def main():
     machine.pin_s_per_GiB = pin
     machine.dequant_Bps = measure_dequant()
     print(f"FP8 dequantization {machine.dequant_Bps / 1e9:.0f} GB/s of bf16", flush=True)
+    lossless = measure_lossless()
+    if lossless is not None:
+        machine.decode_Bps = lossless
+        print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16", flush=True)
     print(f"host to device {machine.h2d_Bps / 1e9:.1f} GB/s, pinning {pin:.2f} s/GiB", flush=True)
 
     machine.disk_Bps = measure_disk(args.snapshot)

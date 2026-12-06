@@ -1,0 +1,63 @@
+== a512 auto VRAM 5.5 RAM 6 group 1: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+4/4 expected outcomes in runs/p1-a512-auto against /workspace/z-image-consumer/runs/reference-group
+== a512g2 auto VRAM 5.5 RAM 6 group 2: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42 food-512-s42 macro-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+food-512-s42: ok (image) 42/42
+macro-512-s42: ok (image) 42/42
+6/6 expected outcomes in runs/p1-a512g2-auto against /workspace/z-image-consumer/runs/reference-group
+== a512g4 auto VRAM 5.5 RAM 6 group 4: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42 food-512-s42 macro-512-s42 hanfu-512-s42 interior-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+food-512-s42: ok (image) 42/42
+macro-512-s42: ok (image) 42/42
+hanfu-512-s42: ok (image) 42/42
+interior-512-s42: ok (image) 42/42
+8/8 expected outcomes in runs/p1-a512g4-auto against /workspace/z-image-consumer/runs/reference-group
+== c1024 auto VRAM 5.5 RAM 8 group 1: hanfu-1024-s42 cat-1024-s42 anime-1024-s42
+hanfu-1024-s42: ok (image) 42/42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+3/3 expected outcomes in runs/p1-c1024-auto against /workspace/z-image-consumer/runs/reference-group
+== c1024g2 auto VRAM 5.5 RAM 8 group 2: cat-1024-s42 anime-1024-s42 portrait-1024-s42 landscape-1024-s42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+portrait-1024-s42: ok (image) 42/42
+landscape-1024-s42: ok (image) 42/42
+4/4 expected outcomes in runs/p1-c1024g2-auto against /workspace/z-image-consumer/runs/reference-group
+done
+== a512g2 bf16 VRAM 5.5 RAM 6 group 2: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42 food-512-s42 macro-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+food-512-s42: ok (image) 42/42
+macro-512-s42: ok (image) 42/42
+6/6 expected outcomes in runs/p1-a512g2-bf16 against /workspace/z-image-consumer/runs/reference-group
+done
+== a512g4 lossless VRAM 5.5 RAM 6 group 4: cat-512-s42 portrait-512-s42 landscape-512-s42 anime-512-s42 food-512-s42 macro-512-s42 hanfu-512-s42 interior-512-s42
+cat-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+food-512-s42: ok (image) 42/42
+macro-512-s42: ok (image) 42/42
+hanfu-512-s42: ok (image) 42/42
+interior-512-s42: ok (image) 42/42
+8/8 expected outcomes in runs/p1-a512g4-lossless against /workspace/z-image-consumer/runs/reference-group
+== c1024g2 lossless VRAM 5.5 RAM 8 group 2: cat-1024-s42 anime-1024-s42 portrait-1024-s42 landscape-1024-s42
+cat-1024-s42: ok (image) 42/42
+anime-1024-s42: ok (image) 42/42
+portrait-1024-s42: ok (image) 42/42
+landscape-1024-s42: ok (image) 42/42
+4/4 expected outcomes in runs/p1-c1024g2-lossless against /workspace/z-image-consumer/runs/reference-group
+done
+ALLDONE
