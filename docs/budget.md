@@ -108,6 +108,17 @@ When the compressed copy of the transformer is on disk (`tools/convert_lossless.
 
 The result: where the disk or the PCIe link is the limit (512², little RAM) the compressed weights win, up to a third of the time; where compute is (1024², a group of 512² images on the VAST), the decode costs a little and the bf16 weights win. The VAST check is in [compression.md](compression.md#the-planners-choice).
 
+**On the laptop** ([compression.md](compression.md#on-the-laptop)) the decode measured 87 GB/s (`calibrate.py --lossless-only`), close to the 90 GB/s assumed. Warm seconds per image at 5.5 GiB of VRAM, measured (predicted):
+
+| Size, RAM, group | bf16 | Compressed |
+|---|---:|---:|
+| 512², 6 GiB, 1 | 31.8 (22.7) | 17.4 (15.8) |
+| 512², 6 GiB, 4 | 9.68 (8.38) | 7.86 (8.13) |
+| 1024², 8 GiB, 1 | 33.1–35.5 (30.3) | 31.8 (28.9) |
+| 1024², 8 GiB, 2 | 28.0–30.1 (27.2) | 28.4–31.5 (27.3) |
+
+The planner's choice was right in all four configurations, but the bf16 time at 512² is 40% too low. There the runtime read the bf16 blocks at about 1.55 GB/s against the profile's 2.39, and the compressed blocks at 2.2 GB/s. This is not explained yet, and the profile's disk speed should be measured again. The 1024² runs drifted by 7% over the session.
+
 ## Verification on the VAST
 
 The experiments of the previous phases left 291 images with the full configuration and the measured times (corpus, cache sweep, exact-mode budget matrix, high resolution). [`tools/collect_runs.py`](../tools/collect_runs.py) collects them, [`tools/model_check.py`](../tools/model_check.py) derives the VAST profile and then replays every image in the model with the configuration it was run with.

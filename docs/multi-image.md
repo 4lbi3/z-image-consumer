@@ -152,6 +152,19 @@ the whole group, with the time per image:
   pass, the resident loads and the step's disk stalls, 15–30%.
 - **2048²** is compute-bound and its state is large: no gain, the planner stays at one.
 
+### Measured on the laptop
+
+December 6, 2026, with the compressed weights' test ([compression.md](compression.md#on-the-laptop)). Exact mode, 5.5 GiB of VRAM, the acceptance profile. Warm seconds per image, measured (predicted):
+
+| Size, RAM | 1 at a time, bf16 | Group, bf16 | Group, compressed |
+|---|---:|---:|---:|
+| 512², 6 GiB, groups of 4 | 31.8 (22.7) | 9.68 (8.38) | **7.86** (8.13) |
+| 1024², 8 GiB, groups of 2 | 33.1 (30.3) | 28.0 (27.2) | 31.5 (27.3); repeat 28.4 |
+
+- **At 512² a group of 4 gives 3.3 times more images per hour** with bf16 weights, and 4 times more with the compressed weights, which the planner chooses there.
+- **A group of 4 still reads 16 GB per image** from the SSD with bf16 weights, against 50 GB for one image at a time.
+- **Every image has the same PNG in a group as alone**, with each of the three weights: 18/18 ([identity.txt](evidence/compression/laptop/identity.txt)).
+
 ## Using it
 
 ```sh

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The laptop test of the compressed weights (run from the main checkout, Git Bash), one GPU job
+# at a time: every capture without tensor hashes, under tools/io_run.py (disk I/O of the process
+# and of each disk); then LO with the tensor hashes against the laptop's oracle.
+# usage: laptop_matrix.sh WORKTREE   (the worktree holding tools/io_run.py)
+set -uo pipefail
+W=$1
+PY=.venv/Scripts/python.exe
+L=logs/df11-laptop
+PROFILE=$L/profile.json
+LOSSLESS=models/Z-Image-Turbo-lossless
+I4="chinese_poster-512-s42 cat-512-s42 portrait-512-s42 landscape-512-s42"
+I8="$I4 anime-512-s42 food-512-s42 macro-512-s42 hanfu-512-s42"
+J3="hanfu-1024-s42 cat-1024-s42 anime-1024-s42"
+J4="cat-1024-s42 anime-1024-s42 portrait-1024-s42 landscape-1024-s42"
+
+run() {  # NAME VARIANT ARGS...
+    local name=$1-$2; shift 2
+    local extra=""
+    case ${name##*-} in
+        lossless) extra="--transformer-dir $LOSSLESS/transformer" ;;
+        auto) extra="--lossless-dir $LOSSLESS" ;;
+    esac
+    rm -rf runs/df11-$name
+    echo "== $name $(date -u +%H:%M:%S)" >> $L/matrix.log
+    $PY $W/tools/io_run.py $L/io-$name.json -- tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json \
+        runs/df11-$name --runtime consumer --machine $PROFILE --vae-tiling exact --no-step-hashes $extra "$@" \
+        > $L/$name.log 2>&1 || echo "FAILED $name" >> $L/matrix.log
+}
+
+$PY $W/tools/io_run.py $L/io-idle.json --idle 180
+for variant in bf16 lossless auto; do
+    run LA $variant --vram-budget-gib 5.5 --ram-gib 6 --items $I4
+    run LG $variant --vram-budget-gib 5.5 --ram-gib 6 --group 4 --items $I8
+    run LC $variant --vram-budget-gib 5.5 --ram-gib 8 --items $J3
+    run LH $variant --vram-budget-gib 5.5 --ram-gib 8 --group 2 --items $J4
+done
+# Every tensor against the laptop's oracle, compressed weights forced
+rm -rf runs/df11-LO-lossless
+echo "== LO-lossless $(date -u +%H:%M:%S)" >> $L/matrix.log
+$PY $W/tools/io_run.py $L/io-LO-lossless.json -- tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json \
+    runs/df11-LO-lossless --runtime consumer --machine $PROFILE --vae-tiling exact \
+    --transformer-dir $LOSSLESS/transformer --vram-budget-gib 5.5 --ram-gib 8 \
+    --items chinese_poster-512-s42 cat-1024-s42 hanfu-1024-s42 > $L/LO-lossless.log 2>&1 || echo "FAILED LO" >> $L/matrix.log
+$PY tools/compare_runs.py runs/oracle-laptop runs/df11-LO-lossless \
+    --expect chinese_poster-512-s42 cat-1024-s42 hanfu-1024-s42 > $L/compare-LO.txt 2>&1 || echo "COMPARE FAILED LO" >> $L/matrix.log
+echo ALLDONE >> $L/matrix.log
