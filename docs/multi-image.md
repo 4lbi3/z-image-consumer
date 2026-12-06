@@ -194,7 +194,7 @@ image), its pixels and its PNG bytes against the reference.
 | 1024², RAM 8 GiB, groups of 1, 2, 4 (`gm-1024-g*`) | 3 × 8 | 24 / 24 |
 | 512², RAM 4 GiB, groups of 1, 2, 4 (`gl-512-g*`) | 3 × 8 | 24 / 24 |
 | 1024², RAM 4 GiB, groups of 1, 2, 4 (`gl-1024-g*`) | 3 × 8 | 24 / 24 |
-| 1024², RAM 8 GiB, group of 1 again (`gr-1024-g1`) | 8 | 8 / 8 |
+| 1024², RAM 8 GiB, groups of 1 and 2 again (`gr-1024-g1`, `gr2-1024-g2`) | 2 × 8 | 16 / 16 |
 | CLI `generate "a cat" "<hanfu>" --seed 42 7 --size 512x512` (a group of 4) | 4 | the two seed-42 images: pixels equal to the references (`31a4c834…`, `c6bfd417…`) |
 
 The 1024² items include two groups of four that share prompts (hanfu with three seeds, cat
@@ -217,7 +217,7 @@ first group of the process (the clock ramp and the first loads). Times in second
 | | 2 | 65.5 | 71.0 | 8.19 | 7.51 | 1.36 | 4.55 GiB |
 | | 4 | 57.8 | 62.6 | 7.23 | 6.57 | 2.66 | 4.59 GiB |
 | 1024², 8 GiB | 1 | 210.1 | 210.8 | 26.27 | 25.60 | 2.71 | 4.55 GiB |
-| | 2 | 199.2 | 200.0 | 24.90 | 24.14 | 5.36 | 4.62 GiB |
+| | 2 | 197.6 | 200.0 | 24.70 | 24.06 | 5.33 | 4.62 GiB |
 | | 4 | 193.3 | 194.3 | 24.16 | 23.49 | 10.70 | 4.42 GiB |
 | 512², 4 GiB | 1 | 153.0 | 163.2 | 19.12 | 18.93 | 1.88 | 4.53 GiB |
 | | 2 | 79.7 | 87.5 | 9.96 | 9.77 | 1.89 | 4.55 GiB |
@@ -226,18 +226,18 @@ first group of the process (the clock ramp and the first loads). Times in second
 | | 2 | 197.7 | 199.6 | 24.71 | 24.54 | 5.35 | 4.62 GiB |
 | | 4 | 191.2 | 192.2 | 23.90 | 23.69 | 10.70 | 4.42 GiB |
 
-The 1024², RAM 8 GiB, group-of-1 row is the second run (`gr-1024-g1`). In the first one
-(`gm-1024-g1`, 259.8 s, all eight images still identical) the steps of its last three
-images slowed from 2.7 s to 3.7–5.0 s, with no change in the plan or the loads; the
-same configuration run again 25 minutes later matched the prediction to 0.3%. The GPU lock
-was held for the whole of both runs, so the cause was outside this code (the VAST
-machine is shared hardware).
+The two 1024², RAM 8 GiB rows of groups of 1 and 2 are second runs (`gr-1024-g1`,
+`gr2-1024-g2`). During the first group-of-1 run (`gm-1024-g1`, 259.8 s, all eight images
+still identical) another job used the GPU from 10:08:03 to 10:10:33 UTC, despite the GPU
+lock; the steps of its last three images slowed from 2.7 s to 3.7–5.0 s. The first
+group-of-2 run (`gm-1024-g2`, 199.2 s) started at the end of that window; its second run
+gave 197.6 s. Every other run had the GPU to itself.
 
 - **512²: the time per image falls 2.7 times at RAM 4 GiB** (19.1 → 10.0 → 7.0 s) and
   1.5 times at RAM 8 GiB (10.7 → 8.2 → 7.2 s). Alone, a step waits for the disk (1.88 s at
   RAM 4 GiB, 0.73 s at 8); a group of two runs its two images in the same 1.89 s, and a
   group of four becomes compute-bound (2.67 s for four).
-- **1024²: 9–10% less** (26.3 → 24.9 → 24.2 s at RAM 8 GiB, 26.7 → 24.7 → 23.9 s at 4).
+- **1024²: 9–10% less** (26.3 → 24.7 → 24.2 s at RAM 8 GiB, 26.7 → 24.7 → 23.9 s at 4).
   The step is already compute-bound alone (2.7 s); a group saves the text pass, the
   resident loads and the stalls of each step, as the planner predicted.
 - **The planner's predictions** are within 0.3–10% of the measured totals, on the safe side
