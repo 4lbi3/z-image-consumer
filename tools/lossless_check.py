@@ -9,7 +9,7 @@ byte for byte the bf16 one. Then times, for one unit, the decode alone and the
 host-to-device copies of both forms.
 
 Usage: lossless_check.py SNAPSHOT [LOSSLESS] [--component transformer|text_encoder]
-       [--units all|N] [--timing layers.15] [--json out.json]
+       [--units all|N] [--timing layers.15] [--flip UNIT] [--json out.json]
 """
 
 import argparse
@@ -81,12 +81,17 @@ def main():
     parser.add_argument("--timing", default="layers.15", help="the unit timed (transformer default)")
     parser.add_argument("--repeat", type=int, default=20)
     parser.add_argument("--io", default="direct", choices=("direct", "buffered"))
+    parser.add_argument("--flip", metavar="UNIT",
+                        help="negative control: flip one bit of UNIT's compressed bytes as read, before its "
+                             "load into the slot; the check must then fail for that unit")
     parser.add_argument("--json")
     args = parser.parse_args()
     lossless = args.lossless or Path(str(args.snapshot) + "-lossless")
     plain_refs = units_of(index_directory(args.snapshot / args.component), PREFIXES[args.component])
     packed_refs = units_of(index_directory(lossless / args.component), PREFIXES[args.component])
-    names = list(plain_refs) if args.units == "all" else list(plain_refs)[:int(args.units)]
+    # The units the conversion holds whole (all of them, unless only some shards were converted).
+    names = [name for name in plain_refs if set(packed_refs.get(name, ())) == set(plain_refs[name])]
+    names = names if args.units == "all" else names[:int(args.units)]
     if args.component == "text_encoder" and args.timing == "layers.15":
         args.timing = "model.layers.15"
 
@@ -106,6 +111,9 @@ def main():
         reference = engine.load_resident(plain, bind=False)
         with engine.lock:
             host, index = engine.fetch(packed)
+            if name == args.flip:  # one bit in the middle of the first compressed tensor's streams
+                ref, host_offset, _ = next(c for c in packed.packed_copies if c[0].name.endswith(".words"))
+                host[host_offset + ref.nbytes // 2] ^= 1
             with torch.cuda.stream(engine.copy_stream):
                 engine.copy_stream.wait_stream(torch.cuda.current_stream())
                 copy_unit(packed, host, slot)

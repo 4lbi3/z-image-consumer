@@ -1,0 +1,17 @@
+context_refiner.0         13 tensors  ratio 0.6673  slot + 50.0 MiB  IDENTICAL
+context_refiner.1         13 tensors  ratio 0.6674  slot + 50.0 MiB  IDENTICAL
+layers.0                  15 tensors  ratio 0.6711  slot + 50.1 MiB  DIFFERS ['layers.0.adaLN_modulation.0.weight']
+{
+ "component": "transformer",
+ "lossless": "lossless/Z-Image-Turbo-lossless",
+ "units": 3,
+ "differing_units": 1,
+ "bf16_bytes": 1069671936,
+ "stored_bytes": 715210916,
+ "max_slot_extra_bytes": 52561408,
+ "nvrtc_compile_and_check_s": 0.241,
+ "timing": {},
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.15.0+cu132",
+ "ratio": 0.6686
+}
