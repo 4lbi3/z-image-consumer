@@ -1,0 +1,2572 @@
+{
+ "summary": {
+  "component": "text_encoder",
+  "units": 36,
+  "raw_bytes": 7267018752,
+  "compressed_bytes": 4932835008,
+  "ratio": 0.6788,
+  "mean_exponent_entropy_bits": 2.625,
+  "mean_code_bits": 2.671,
+  "max_unit_compressed": 142511564,
+  "max_unit_raw": 201861632,
+  "seconds": 53.7
+ },
+ "units": [
+  {
+   "unit": "model.layers.0",
+   "raw": 201861632,
+   "compressed": 136503148,
+   "ratio": 0.6762,
+   "tensors": {
+    "model.layers.0.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.676,
+     "entropy": 2.576,
+     "code_bits": 2.628
+    },
+    "model.layers.0.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.575,
+     "code_bits": 2.621
+    },
+    "model.layers.0.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.571,
+     "code_bits": 2.626
+    },
+    "model.layers.0.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.589,
+     "code_bits": 2.63
+    },
+    "model.layers.0.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.606,
+     "code_bits": 2.647
+    },
+    "model.layers.0.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.591,
+     "code_bits": 2.644
+    },
+    "model.layers.0.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.565,
+     "code_bits": 2.616
+    }
+   }
+  },
+  {
+   "unit": "model.layers.1",
+   "raw": 201861632,
+   "compressed": 142116856,
+   "ratio": 0.704,
+   "tensors": {
+    "model.layers.1.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.7056,
+     "entropy": 3.033,
+     "code_bits": 3.101
+    },
+    "model.layers.1.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.7197,
+     "entropy": 3.286,
+     "code_bits": 3.326
+    },
+    "model.layers.1.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.7152,
+     "entropy": 3.199,
+     "code_bits": 3.253
+    },
+    "model.layers.1.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6785,
+     "entropy": 2.597,
+     "code_bits": 2.646
+    },
+    "model.layers.1.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.583,
+     "code_bits": 2.632
+    },
+    "model.layers.1.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.594,
+     "code_bits": 2.637
+    },
+    "model.layers.1.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.597,
+     "code_bits": 2.647
+    }
+   }
+  },
+  {
+   "unit": "model.layers.2",
+   "raw": 201861632,
+   "compressed": 142511564,
+   "ratio": 0.706,
+   "tensors": {
+    "model.layers.2.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.7089,
+     "entropy": 3.107,
+     "code_bits": 3.154
+    },
+    "model.layers.2.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.7241,
+     "entropy": 3.363,
+     "code_bits": 3.397
+    },
+    "model.layers.2.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.7154,
+     "entropy": 3.204,
+     "code_bits": 3.257
+    },
+    "model.layers.2.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6793,
+     "entropy": 2.61,
+     "code_bits": 2.658
+    },
+    "model.layers.2.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.57,
+     "code_bits": 2.627
+    },
+    "model.layers.2.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.596,
+     "code_bits": 2.644
+    },
+    "model.layers.2.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.589,
+     "code_bits": 2.628
+    }
+   }
+  },
+  {
+   "unit": "model.layers.3",
+   "raw": 201861632,
+   "compressed": 140379916,
+   "ratio": 0.6954,
+   "tensors": {
+    "model.layers.3.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6938,
+     "entropy": 2.876,
+     "code_bits": 2.912
+    },
+    "model.layers.3.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.7115,
+     "entropy": 3.149,
+     "code_bits": 3.197
+    },
+    "model.layers.3.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6996,
+     "entropy": 2.96,
+     "code_bits": 3.006
+    },
+    "model.layers.3.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.68,
+     "entropy": 2.63,
+     "code_bits": 2.67
+    },
+    "model.layers.3.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.581,
+     "code_bits": 2.634
+    },
+    "model.layers.3.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.607,
+     "code_bits": 2.654
+    },
+    "model.layers.3.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6787,
+     "entropy": 2.606,
+     "code_bits": 2.648
+    }
+   }
+  },
+  {
+   "unit": "model.layers.4",
+   "raw": 201861632,
+   "compressed": 136544860,
+   "ratio": 0.6764,
+   "tensors": {
+    "model.layers.4.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.59,
+     "code_bits": 2.631
+    },
+    "model.layers.4.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.676,
+     "entropy": 2.588,
+     "code_bits": 2.628
+    },
+    "model.layers.4.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.592,
+     "code_bits": 2.633
+    },
+    "model.layers.4.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6792,
+     "entropy": 2.609,
+     "code_bits": 2.656
+    },
+    "model.layers.4.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.676,
+     "entropy": 2.573,
+     "code_bits": 2.625
+    },
+    "model.layers.4.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.597,
+     "code_bits": 2.648
+    },
+    "model.layers.4.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.588,
+     "code_bits": 2.626
+    }
+   }
+  },
+  {
+   "unit": "model.layers.5",
+   "raw": 201861632,
+   "compressed": 136585420,
+   "ratio": 0.6766,
+   "tensors": {
+    "model.layers.5.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.572,
+     "code_bits": 2.621
+    },
+    "model.layers.5.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.614,
+     "code_bits": 2.651
+    },
+    "model.layers.5.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.571,
+     "code_bits": 2.623
+    },
+    "model.layers.5.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.636,
+     "code_bits": 2.676
+    },
+    "model.layers.5.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.584,
+     "code_bits": 2.635
+    },
+    "model.layers.5.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.611,
+     "code_bits": 2.657
+    },
+    "model.layers.5.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.597,
+     "code_bits": 2.638
+    }
+   }
+  },
+  {
+   "unit": "model.layers.6",
+   "raw": 201861632,
+   "compressed": 136529504,
+   "ratio": 0.6764,
+   "tensors": {
+    "model.layers.6.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.676,
+     "entropy": 2.574,
+     "code_bits": 2.628
+    },
+    "model.layers.6.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.59,
+     "code_bits": 2.627
+    },
+    "model.layers.6.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.565,
+     "code_bits": 2.622
+    },
+    "model.layers.6.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.678,
+     "entropy": 2.584,
+     "code_bits": 2.638
+    },
+    "model.layers.6.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.594,
+     "code_bits": 2.646
+    },
+    "model.layers.6.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6778,
+     "entropy": 2.598,
+     "code_bits": 2.652
+    },
+    "model.layers.6.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6789,
+     "entropy": 2.608,
+     "code_bits": 2.652
+    }
+   }
+  },
+  {
+   "unit": "model.layers.7",
+   "raw": 201861632,
+   "compressed": 136529604,
+   "ratio": 0.6764,
+   "tensors": {
+    "model.layers.7.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.571,
+     "code_bits": 2.627
+    },
+    "model.layers.7.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.585,
+     "code_bits": 2.62
+    },
+    "model.layers.7.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.566,
+     "code_bits": 2.623
+    },
+    "model.layers.7.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.68,
+     "entropy": 2.627,
+     "code_bits": 2.67
+    },
+    "model.layers.7.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.591,
+     "code_bits": 2.643
+    },
+    "model.layers.7.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6783,
+     "entropy": 2.615,
+     "code_bits": 2.66
+    },
+    "model.layers.7.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.612,
+     "code_bits": 2.646
+    }
+   }
+  },
+  {
+   "unit": "model.layers.8",
+   "raw": 201861632,
+   "compressed": 136449848,
+   "ratio": 0.676,
+   "tensors": {
+    "model.layers.8.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.58,
+     "code_bits": 2.632
+    },
+    "model.layers.8.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.568,
+     "code_bits": 2.606
+    },
+    "model.layers.8.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.567,
+     "code_bits": 2.619
+    },
+    "model.layers.8.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6796,
+     "entropy": 2.615,
+     "code_bits": 2.662
+    },
+    "model.layers.8.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.581,
+     "code_bits": 2.631
+    },
+    "model.layers.8.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.601,
+     "code_bits": 2.651
+    },
+    "model.layers.8.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.59,
+     "code_bits": 2.623
+    }
+   }
+  },
+  {
+   "unit": "model.layers.9",
+   "raw": 201861632,
+   "compressed": 136636108,
+   "ratio": 0.6769,
+   "tensors": {
+    "model.layers.9.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.589,
+     "code_bits": 2.636
+    },
+    "model.layers.9.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.595,
+     "code_bits": 2.633
+    },
+    "model.layers.9.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.572,
+     "code_bits": 2.625
+    },
+    "model.layers.9.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6812,
+     "entropy": 2.654,
+     "code_bits": 2.688
+    },
+    "model.layers.9.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.678,
+     "entropy": 2.605,
+     "code_bits": 2.656
+    },
+    "model.layers.9.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.625,
+     "code_bits": 2.666
+    },
+    "model.layers.9.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.639,
+     "code_bits": 2.677
+    }
+   }
+  },
+  {
+   "unit": "model.layers.10",
+   "raw": 201861632,
+   "compressed": 136593668,
+   "ratio": 0.6767,
+   "tensors": {
+    "model.layers.10.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.584,
+     "code_bits": 2.636
+    },
+    "model.layers.10.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.587,
+     "code_bits": 2.622
+    },
+    "model.layers.10.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.569,
+     "code_bits": 2.626
+    },
+    "model.layers.10.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6796,
+     "entropy": 2.617,
+     "code_bits": 2.664
+    },
+    "model.layers.10.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6783,
+     "entropy": 2.608,
+     "code_bits": 2.661
+    },
+    "model.layers.10.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.612,
+     "code_bits": 2.66
+    },
+    "model.layers.10.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6793,
+     "entropy": 2.622,
+     "code_bits": 2.658
+    }
+   }
+  },
+  {
+   "unit": "model.layers.11",
+   "raw": 201861632,
+   "compressed": 136571248,
+   "ratio": 0.6766,
+   "tensors": {
+    "model.layers.11.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.582,
+     "code_bits": 2.637
+    },
+    "model.layers.11.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6751,
+     "entropy": 2.577,
+     "code_bits": 2.614
+    },
+    "model.layers.11.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.569,
+     "code_bits": 2.621
+    },
+    "model.layers.11.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.634,
+     "code_bits": 2.677
+    },
+    "model.layers.11.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.606,
+     "code_bits": 2.658
+    },
+    "model.layers.11.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6787,
+     "entropy": 2.622,
+     "code_bits": 2.667
+    },
+    "model.layers.11.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6798,
+     "entropy": 2.63,
+     "code_bits": 2.666
+    }
+   }
+  },
+  {
+   "unit": "model.layers.12",
+   "raw": 201861632,
+   "compressed": 136612916,
+   "ratio": 0.6768,
+   "tensors": {
+    "model.layers.12.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.585,
+     "code_bits": 2.636
+    },
+    "model.layers.12.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.584,
+     "code_bits": 2.624
+    },
+    "model.layers.12.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.577,
+     "code_bits": 2.624
+    },
+    "model.layers.12.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6802,
+     "entropy": 2.632,
+     "code_bits": 2.672
+    },
+    "model.layers.12.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.611,
+     "code_bits": 2.659
+    },
+    "model.layers.12.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.625,
+     "code_bits": 2.669
+    },
+    "model.layers.12.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.636,
+     "code_bits": 2.675
+    }
+   }
+  },
+  {
+   "unit": "model.layers.13",
+   "raw": 201861632,
+   "compressed": 136681804,
+   "ratio": 0.6771,
+   "tensors": {
+    "model.layers.13.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.677,
+     "entropy": 2.59,
+     "code_bits": 2.643
+    },
+    "model.layers.13.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.588,
+     "code_bits": 2.632
+    },
+    "model.layers.13.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.676,
+     "entropy": 2.581,
+     "code_bits": 2.628
+    },
+    "model.layers.13.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6824,
+     "entropy": 2.675,
+     "code_bits": 2.708
+    },
+    "model.layers.13.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.601,
+     "code_bits": 2.649
+    },
+    "model.layers.13.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6798,
+     "entropy": 2.647,
+     "code_bits": 2.686
+    },
+    "model.layers.13.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.606,
+     "code_bits": 2.644
+    }
+   }
+  },
+  {
+   "unit": "model.layers.14",
+   "raw": 201861632,
+   "compressed": 136677144,
+   "ratio": 0.6771,
+   "tensors": {
+    "model.layers.14.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.591,
+     "code_bits": 2.646
+    },
+    "model.layers.14.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.591,
+     "code_bits": 2.639
+    },
+    "model.layers.14.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.582,
+     "code_bits": 2.631
+    },
+    "model.layers.14.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.622,
+     "code_bits": 2.665
+    },
+    "model.layers.14.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.607,
+     "code_bits": 2.652
+    },
+    "model.layers.14.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.61,
+     "code_bits": 2.658
+    },
+    "model.layers.14.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6789,
+     "entropy": 2.609,
+     "code_bits": 2.651
+    }
+   }
+  },
+  {
+   "unit": "model.layers.15",
+   "raw": 201861632,
+   "compressed": 136795848,
+   "ratio": 0.6777,
+   "tensors": {
+    "model.layers.15.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.595,
+     "code_bits": 2.65
+    },
+    "model.layers.15.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.584,
+     "code_bits": 2.637
+    },
+    "model.layers.15.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.682,
+     "entropy": 2.668,
+     "code_bits": 2.701
+    },
+    "model.layers.15.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.611,
+     "code_bits": 2.651
+    },
+    "model.layers.15.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.658,
+     "code_bits": 2.696
+    },
+    "model.layers.15.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6785,
+     "entropy": 2.605,
+     "code_bits": 2.646
+    },
+    "model.layers.15.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.596,
+     "code_bits": 2.648
+    }
+   }
+  },
+  {
+   "unit": "model.layers.16",
+   "raw": 201861632,
+   "compressed": 136780524,
+   "ratio": 0.6776,
+   "tensors": {
+    "model.layers.16.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.596,
+     "code_bits": 2.646
+    },
+    "model.layers.16.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.6,
+     "code_bits": 2.651
+    },
+    "model.layers.16.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.583,
+     "code_bits": 2.639
+    },
+    "model.layers.16.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6807,
+     "entropy": 2.644,
+     "code_bits": 2.681
+    },
+    "model.layers.16.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.678,
+     "entropy": 2.614,
+     "code_bits": 2.657
+    },
+    "model.layers.16.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6792,
+     "entropy": 2.636,
+     "code_bits": 2.675
+    },
+    "model.layers.16.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6799,
+     "entropy": 2.623,
+     "code_bits": 2.668
+    }
+   }
+  },
+  {
+   "unit": "model.layers.17",
+   "raw": 201861632,
+   "compressed": 136810044,
+   "ratio": 0.6777,
+   "tensors": {
+    "model.layers.17.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.677,
+     "entropy": 2.593,
+     "code_bits": 2.644
+    },
+    "model.layers.17.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.678,
+     "entropy": 2.605,
+     "code_bits": 2.659
+    },
+    "model.layers.17.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.582,
+     "code_bits": 2.636
+    },
+    "model.layers.17.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6812,
+     "entropy": 2.655,
+     "code_bits": 2.688
+    },
+    "model.layers.17.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.678,
+     "entropy": 2.615,
+     "code_bits": 2.656
+    },
+    "model.layers.17.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.657,
+     "code_bits": 2.694
+    },
+    "model.layers.17.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6792,
+     "entropy": 2.611,
+     "code_bits": 2.656
+    }
+   }
+  },
+  {
+   "unit": "model.layers.18",
+   "raw": 201861632,
+   "compressed": 136834308,
+   "ratio": 0.6779,
+   "tensors": {
+    "model.layers.18.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.597,
+     "code_bits": 2.647
+    },
+    "model.layers.18.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.678,
+     "entropy": 2.609,
+     "code_bits": 2.661
+    },
+    "model.layers.18.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.677,
+     "entropy": 2.59,
+     "code_bits": 2.644
+    },
+    "model.layers.18.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.681,
+     "entropy": 2.651,
+     "code_bits": 2.684
+    },
+    "model.layers.18.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.627,
+     "code_bits": 2.666
+    },
+    "model.layers.18.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6791,
+     "entropy": 2.635,
+     "code_bits": 2.674
+    },
+    "model.layers.18.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6787,
+     "entropy": 2.606,
+     "code_bits": 2.648
+    }
+   }
+  },
+  {
+   "unit": "model.layers.19",
+   "raw": 201861632,
+   "compressed": 136935324,
+   "ratio": 0.6784,
+   "tensors": {
+    "model.layers.19.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.599,
+     "code_bits": 2.648
+    },
+    "model.layers.19.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6783,
+     "entropy": 2.616,
+     "code_bits": 2.664
+    },
+    "model.layers.19.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.598,
+     "code_bits": 2.653
+    },
+    "model.layers.19.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6821,
+     "entropy": 2.673,
+     "code_bits": 2.703
+    },
+    "model.layers.19.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6785,
+     "entropy": 2.624,
+     "code_bits": 2.664
+    },
+    "model.layers.19.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6814,
+     "entropy": 2.678,
+     "code_bits": 2.71
+    },
+    "model.layers.19.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6808,
+     "entropy": 2.633,
+     "code_bits": 2.681
+    }
+   }
+  },
+  {
+   "unit": "model.layers.20",
+   "raw": 201861632,
+   "compressed": 136860824,
+   "ratio": 0.678,
+   "tensors": {
+    "model.layers.20.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.677,
+     "entropy": 2.592,
+     "code_bits": 2.644
+    },
+    "model.layers.20.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.605,
+     "code_bits": 2.655
+    },
+    "model.layers.20.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.677,
+     "entropy": 2.59,
+     "code_bits": 2.643
+    },
+    "model.layers.20.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6828,
+     "entropy": 2.683,
+     "code_bits": 2.714
+    },
+    "model.layers.20.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.61,
+     "code_bits": 2.651
+    },
+    "model.layers.20.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6821,
+     "entropy": 2.689,
+     "code_bits": 2.722
+    },
+    "model.layers.20.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6796,
+     "entropy": 2.617,
+     "code_bits": 2.663
+    }
+   }
+  },
+  {
+   "unit": "model.layers.21",
+   "raw": 201861632,
+   "compressed": 136855580,
+   "ratio": 0.678,
+   "tensors": {
+    "model.layers.21.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.591,
+     "code_bits": 2.645
+    },
+    "model.layers.21.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6778,
+     "entropy": 2.609,
+     "code_bits": 2.656
+    },
+    "model.layers.21.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.596,
+     "code_bits": 2.648
+    },
+    "model.layers.21.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6807,
+     "entropy": 2.649,
+     "code_bits": 2.681
+    },
+    "model.layers.21.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.612,
+     "code_bits": 2.651
+    },
+    "model.layers.21.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6812,
+     "entropy": 2.674,
+     "code_bits": 2.708
+    },
+    "model.layers.21.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6802,
+     "entropy": 2.625,
+     "code_bits": 2.673
+    }
+   }
+  },
+  {
+   "unit": "model.layers.22",
+   "raw": 201861632,
+   "compressed": 136903888,
+   "ratio": 0.6782,
+   "tensors": {
+    "model.layers.22.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.594,
+     "code_bits": 2.647
+    },
+    "model.layers.22.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6783,
+     "entropy": 2.615,
+     "code_bits": 2.664
+    },
+    "model.layers.22.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.597,
+     "code_bits": 2.646
+    },
+    "model.layers.22.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.682,
+     "entropy": 2.669,
+     "code_bits": 2.701
+    },
+    "model.layers.22.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.616,
+     "code_bits": 2.655
+    },
+    "model.layers.22.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6815,
+     "entropy": 2.681,
+     "code_bits": 2.713
+    },
+    "model.layers.22.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6809,
+     "entropy": 2.638,
+     "code_bits": 2.684
+    }
+   }
+  },
+  {
+   "unit": "model.layers.23",
+   "raw": 201861632,
+   "compressed": 136831320,
+   "ratio": 0.6778,
+   "tensors": {
+    "model.layers.23.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.59,
+     "code_bits": 2.645
+    },
+    "model.layers.23.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.678,
+     "entropy": 2.608,
+     "code_bits": 2.66
+    },
+    "model.layers.23.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.587,
+     "code_bits": 2.634
+    },
+    "model.layers.23.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6791,
+     "entropy": 2.618,
+     "code_bits": 2.656
+    },
+    "model.layers.23.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6778,
+     "entropy": 2.61,
+     "code_bits": 2.654
+    },
+    "model.layers.23.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6811,
+     "entropy": 2.666,
+     "code_bits": 2.706
+    },
+    "model.layers.23.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6822,
+     "entropy": 2.665,
+     "code_bits": 2.705
+    }
+   }
+  },
+  {
+   "unit": "model.layers.24",
+   "raw": 201861632,
+   "compressed": 136737484,
+   "ratio": 0.6774,
+   "tensors": {
+    "model.layers.24.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.582,
+     "code_bits": 2.633
+    },
+    "model.layers.24.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.592,
+     "code_bits": 2.637
+    },
+    "model.layers.24.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.577,
+     "code_bits": 2.621
+    },
+    "model.layers.24.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6811,
+     "entropy": 2.657,
+     "code_bits": 2.688
+    },
+    "model.layers.24.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.623,
+     "code_bits": 2.665
+    },
+    "model.layers.24.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6824,
+     "entropy": 2.689,
+     "code_bits": 2.726
+    },
+    "model.layers.24.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.683,
+     "entropy": 2.684,
+     "code_bits": 2.718
+    }
+   }
+  },
+  {
+   "unit": "model.layers.25",
+   "raw": 201861632,
+   "compressed": 136550256,
+   "ratio": 0.6765,
+   "tensors": {
+    "model.layers.25.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.579,
+     "code_bits": 2.629
+    },
+    "model.layers.25.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.587,
+     "code_bits": 2.63
+    },
+    "model.layers.25.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6753,
+     "entropy": 2.573,
+     "code_bits": 2.618
+    },
+    "model.layers.25.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.679,
+     "entropy": 2.613,
+     "code_bits": 2.654
+    },
+    "model.layers.25.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.576,
+     "code_bits": 2.631
+    },
+    "model.layers.25.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6792,
+     "entropy": 2.633,
+     "code_bits": 2.675
+    },
+    "model.layers.25.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.622,
+     "code_bits": 2.665
+    }
+   }
+  },
+  {
+   "unit": "model.layers.26",
+   "raw": 201861632,
+   "compressed": 136508752,
+   "ratio": 0.6762,
+   "tensors": {
+    "model.layers.26.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.578,
+     "code_bits": 2.623
+    },
+    "model.layers.26.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.577,
+     "code_bits": 2.619
+    },
+    "model.layers.26.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6749,
+     "entropy": 2.568,
+     "code_bits": 2.61
+    },
+    "model.layers.26.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6793,
+     "entropy": 2.619,
+     "code_bits": 2.658
+    },
+    "model.layers.26.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.588,
+     "code_bits": 2.643
+    },
+    "model.layers.26.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.68,
+     "entropy": 2.647,
+     "code_bits": 2.688
+    },
+    "model.layers.26.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6798,
+     "entropy": 2.622,
+     "code_bits": 2.667
+    }
+   }
+  },
+  {
+   "unit": "model.layers.27",
+   "raw": 201861632,
+   "compressed": 136498720,
+   "ratio": 0.6762,
+   "tensors": {
+    "model.layers.27.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.583,
+     "code_bits": 2.627
+    },
+    "model.layers.27.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.576,
+     "code_bits": 2.617
+    },
+    "model.layers.27.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.568,
+     "code_bits": 2.607
+    },
+    "model.layers.27.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6803,
+     "entropy": 2.642,
+     "code_bits": 2.673
+    },
+    "model.layers.27.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.583,
+     "code_bits": 2.636
+    },
+    "model.layers.27.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.643,
+     "code_bits": 2.684
+    },
+    "model.layers.27.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6802,
+     "entropy": 2.624,
+     "code_bits": 2.673
+    }
+   }
+  },
+  {
+   "unit": "model.layers.28",
+   "raw": 201861632,
+   "compressed": 136552452,
+   "ratio": 0.6765,
+   "tensors": {
+    "model.layers.28.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.591,
+     "code_bits": 2.635
+    },
+    "model.layers.28.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.576,
+     "code_bits": 2.618
+    },
+    "model.layers.28.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.569,
+     "code_bits": 2.608
+    },
+    "model.layers.28.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6807,
+     "entropy": 2.65,
+     "code_bits": 2.681
+    },
+    "model.layers.28.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.597,
+     "code_bits": 2.645
+    },
+    "model.layers.28.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.654,
+     "code_bits": 2.695
+    },
+    "model.layers.28.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6795,
+     "entropy": 2.621,
+     "code_bits": 2.662
+    }
+   }
+  },
+  {
+   "unit": "model.layers.29",
+   "raw": 201861632,
+   "compressed": 136494600,
+   "ratio": 0.6762,
+   "tensors": {
+    "model.layers.29.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.676,
+     "entropy": 2.588,
+     "code_bits": 2.628
+    },
+    "model.layers.29.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6745,
+     "entropy": 2.564,
+     "code_bits": 2.604
+    },
+    "model.layers.29.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6742,
+     "entropy": 2.562,
+     "code_bits": 2.599
+    },
+    "model.layers.29.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6816,
+     "entropy": 2.666,
+     "code_bits": 2.696
+    },
+    "model.layers.29.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.582,
+     "code_bits": 2.631
+    },
+    "model.layers.29.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6817,
+     "entropy": 2.672,
+     "code_bits": 2.715
+    },
+    "model.layers.29.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.683,
+     "entropy": 2.68,
+     "code_bits": 2.717
+    }
+   }
+  },
+  {
+   "unit": "model.layers.30",
+   "raw": 201861632,
+   "compressed": 136461184,
+   "ratio": 0.676,
+   "tensors": {
+    "model.layers.30.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.592,
+     "code_bits": 2.631
+    },
+    "model.layers.30.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6746,
+     "entropy": 2.563,
+     "code_bits": 2.605
+    },
+    "model.layers.30.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6742,
+     "entropy": 2.562,
+     "code_bits": 2.599
+    },
+    "model.layers.30.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6807,
+     "entropy": 2.645,
+     "code_bits": 2.68
+    },
+    "model.layers.30.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.591,
+     "code_bits": 2.644
+    },
+    "model.layers.30.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.679,
+     "entropy": 2.628,
+     "code_bits": 2.672
+    },
+    "model.layers.30.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6827,
+     "entropy": 2.664,
+     "code_bits": 2.713
+    }
+   }
+  },
+  {
+   "unit": "model.layers.31",
+   "raw": 201861632,
+   "compressed": 136477140,
+   "ratio": 0.6761,
+   "tensors": {
+    "model.layers.31.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.596,
+     "code_bits": 2.634
+    },
+    "model.layers.31.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6745,
+     "entropy": 2.561,
+     "code_bits": 2.604
+    },
+    "model.layers.31.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6741,
+     "entropy": 2.561,
+     "code_bits": 2.597
+    },
+    "model.layers.31.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6825,
+     "entropy": 2.681,
+     "code_bits": 2.71
+    },
+    "model.layers.31.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.59,
+     "code_bits": 2.636
+    },
+    "model.layers.31.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.68,
+     "entropy": 2.648,
+     "code_bits": 2.689
+    },
+    "model.layers.31.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6824,
+     "entropy": 2.665,
+     "code_bits": 2.707
+    }
+   }
+  },
+  {
+   "unit": "model.layers.32",
+   "raw": 201861632,
+   "compressed": 136497224,
+   "ratio": 0.6762,
+   "tensors": {
+    "model.layers.32.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.592,
+     "code_bits": 2.629
+    },
+    "model.layers.32.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.564,
+     "code_bits": 2.608
+    },
+    "model.layers.32.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6741,
+     "entropy": 2.562,
+     "code_bits": 2.598
+    },
+    "model.layers.32.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.683,
+     "entropy": 2.689,
+     "code_bits": 2.718
+    },
+    "model.layers.32.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.593,
+     "code_bits": 2.642
+    },
+    "model.layers.32.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6806,
+     "entropy": 2.662,
+     "code_bits": 2.698
+    },
+    "model.layers.32.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6819,
+     "entropy": 2.657,
+     "code_bits": 2.699
+    }
+   }
+  },
+  {
+   "unit": "model.layers.33",
+   "raw": 201861632,
+   "compressed": 136521032,
+   "ratio": 0.6763,
+   "tensors": {
+    "model.layers.33.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.675,
+     "entropy": 2.575,
+     "code_bits": 2.613
+    },
+    "model.layers.33.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.57,
+     "code_bits": 2.618
+    },
+    "model.layers.33.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6742,
+     "entropy": 2.565,
+     "code_bits": 2.599
+    },
+    "model.layers.33.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6857,
+     "entropy": 2.719,
+     "code_bits": 2.76
+    },
+    "model.layers.33.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.583,
+     "code_bits": 2.623
+    },
+    "model.layers.33.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6827,
+     "entropy": 2.7,
+     "code_bits": 2.731
+    },
+    "model.layers.33.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6835,
+     "entropy": 2.68,
+     "code_bits": 2.725
+    }
+   }
+  },
+  {
+   "unit": "model.layers.34",
+   "raw": 201861632,
+   "compressed": 136635664,
+   "ratio": 0.6769,
+   "tensors": {
+    "model.layers.34.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.579,
+     "code_bits": 2.627
+    },
+    "model.layers.34.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.583,
+     "code_bits": 2.631
+    },
+    "model.layers.34.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6749,
+     "entropy": 2.573,
+     "code_bits": 2.609
+    },
+    "model.layers.34.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6853,
+     "entropy": 2.729,
+     "code_bits": 2.755
+    },
+    "model.layers.34.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.677,
+     "entropy": 2.594,
+     "code_bits": 2.64
+    },
+    "model.layers.34.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.6814,
+     "entropy": 2.679,
+     "code_bits": 2.711
+    },
+    "model.layers.34.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6839,
+     "entropy": 2.687,
+     "code_bits": 2.732
+    }
+   }
+  },
+  {
+   "unit": "model.layers.35",
+   "raw": 201861632,
+   "compressed": 135369232,
+   "ratio": 0.6706,
+   "tensors": {
+    "model.layers.35.mlp.gate_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.589,
+     "code_bits": 2.631
+    },
+    "model.layers.35.self_attn.k_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.605,
+     "code_bits": 2.647
+    },
+    "model.layers.35.self_attn.o_proj.weight": {
+     "shape": [
+      2560,
+      4096
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.593,
+     "code_bits": 2.648
+    },
+    "model.layers.35.self_attn.q_proj.weight": {
+     "shape": [
+      4096,
+      2560
+     ],
+     "ratio": 0.678,
+     "entropy": 2.611,
+     "code_bits": 2.657
+    },
+    "model.layers.35.self_attn.v_proj.weight": {
+     "shape": [
+      1024,
+      2560
+     ],
+     "ratio": 0.6798,
+     "entropy": 2.63,
+     "code_bits": 2.667
+    },
+    "model.layers.35.mlp.down_proj.weight": {
+     "shape": [
+      2560,
+      9728
+     ],
+     "ratio": 0.6894,
+     "entropy": 2.829,
+     "code_bits": 2.852
+    },
+    "model.layers.35.mlp.up_proj.weight": {
+     "shape": [
+      9728,
+      2560
+     ],
+     "ratio": 0.6383,
+     "entropy": 2.019,
+     "code_bits": 2.06
+    }
+   }
+  }
+ ]
+}

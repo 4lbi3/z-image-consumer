@@ -1,0 +1,93 @@
+{
+ "block": "layers.15",
+ "tensors": 15,
+ "compressed_tensors": 8,
+ "slot_bytes": 361820672,
+ "compressed_bytes": 244858092,
+ "ratio": 0.6767,
+ "identical": true,
+ "mismatched": [],
+ "nvrtc_compile_s": 0.253,
+ "decode_ms": 4.716,
+ "decode_GBps_out": 76.7,
+ "device_copy_ms": 2.176,
+ "cpu_encode_MBps": 35.6,
+ "in_slot_slack_bytes": 53195008,
+ "separate_staging_bytes": 244858880,
+ "per_tensor": [
+  {
+   "name": "layers.15.adaLN_modulation.0.weight",
+   "shape": [
+    15360,
+    256
+   ],
+   "ms": 0.127,
+   "GBps_out": 61.8
+  },
+  {
+   "name": "layers.15.attention.to_k.weight",
+   "shape": [
+    3840,
+    3840
+   ],
+   "ms": 0.403,
+   "GBps_out": 73.2
+  },
+  {
+   "name": "layers.15.attention.to_out.0.weight",
+   "shape": [
+    3840,
+    3840
+   ],
+   "ms": 0.403,
+   "GBps_out": 73.2
+  },
+  {
+   "name": "layers.15.attention.to_q.weight",
+   "shape": [
+    3840,
+    3840
+   ],
+   "ms": 0.403,
+   "GBps_out": 73.2
+  },
+  {
+   "name": "layers.15.attention.to_v.weight",
+   "shape": [
+    3840,
+    3840
+   ],
+   "ms": 0.408,
+   "GBps_out": 72.2
+  },
+  {
+   "name": "layers.15.feed_forward.w1.weight",
+   "shape": [
+    10240,
+    3840
+   ],
+   "ms": 0.991,
+   "GBps_out": 79.3
+  },
+  {
+   "name": "layers.15.feed_forward.w2.weight",
+   "shape": [
+    3840,
+    10240
+   ],
+   "ms": 0.993,
+   "GBps_out": 79.2
+  },
+  {
+   "name": "layers.15.feed_forward.w3.weight",
+   "shape": [
+    10240,
+    3840
+   ],
+   "ms": 0.988,
+   "GBps_out": 79.6
+  }
+ ],
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.15.0+cu132"
+}
