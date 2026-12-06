@@ -221,6 +221,36 @@ MUTATIONS = [
     ("R5 the engine is built before the port is held", "zimage_consumer/server.py",
      "    local = host in (\"127.0.0.1\", \"localhost\", \"::1\")\n",
      "    make_engine()\n    local = host in (\"127.0.0.1\", \"localhost\", \"::1\")\n", "tests.test_requests"),
+    # groups of images (docs/multi-image.md)
+    ("M1 no turn before a unit: one image runs ahead", "zimage_consumer/runtime.py",
+     "                group.current().pass_turn()\n", "", "tests.test_group"),
+    ("M1 a streamed unit released after the first image", "zimage_consumer/runtime.py",
+     "                        current[\"held\"][unit] = current[\"participants\"]",
+     "                        current[\"held\"][unit] = 1", "tests.test_group"),
+    ("M1 one context refiner state for the whole group", "zimage_consumer/runtime.py",
+     "        image = None if worker is None else worker.index", "        image = None", "tests.test_group"),
+    ("M1 the group's images share one seed", "zimage_consumer/engine.py",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE,"
+     " generator=generator(requests[0].seed),", "tests.test_group"),
+    ("M1 the group's images batched in one call", "zimage_consumer/engine.py",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=[r.prompt for r in requests], height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE,"
+     " generator=[generator(r.seed) for r in requests],", "tests.test_group"),
+    ("M1 the other images' state not reserved", "zimage_consumer/budget.py",
+     "    return (images - 1) * IMAGE_STATE_BYTES_PER_TOKEN * tokens + images * IMAGE_THREAD_BYTES",
+     "    return 0", "tests.test_group"),
+    ("M1 a barrier that does not wait", "zimage_consumer/group.py",
+     "                if group is None and all(i in arrived or not self.alive[i] for i in range(self.count)):",
+     "                if group is None:", "tests.test_group"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

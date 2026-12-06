@@ -856,7 +856,7 @@ def table(inventory, machine, width, height, vrams, rams, **options):
         for ram in rams:
             try:
                 result = plan(inventory, machine, width, height, vram, ram, **options)
-                row.append((result["seconds"]["total"], result["profile"]))
+                row.append((result["seconds"]["per_image"], result["profile"]))
             except Infeasible:
                 row.append(None)
         rows.append(row)
@@ -878,12 +878,15 @@ def main(argv=None):
     parser.add_argument("--table", action="store_true", help="seconds over a grid of VRAM and RAM budgets")
     parser.add_argument("--mode", choices=["exact", "performance"], default="exact")
     parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
+    parser.add_argument("--images", type=int, default=1,
+                        help="a group of this many images run together (docs/multi-image.md)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     width, height = (int(v) for v in args.size.lower().split("x"))
     inventory = Inventory.from_snapshot(args.snapshot)
     machine = Machine.load(args.machine)
-    options = {"prompt_cached": args.same_prompt, "first_image": args.first_image, "mode": args.mode}
+    options = {"prompt_cached": args.same_prompt, "first_image": args.first_image, "mode": args.mode,
+               "images": args.images}
     if args.mode == "performance":
         options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
     if args.table:
