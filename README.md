@@ -33,7 +33,8 @@ fox's, the first image of its process (39 s planned, 44 s taken). The copies her
 <tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072036-42.jpg" width="100%" alt=""><br><sub><i>A surreal editorial photograph of a glass greenhouse floating…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.7 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072059-42.jpg" width="100%" alt=""><br><sub><i>A cozy editorial gouache illustration of a small alpine cabin…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>12.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072251-42.jpg" width="100%" alt=""><br><sub><i>A high-quality studio photograph of a pug intently playing…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072317-42.jpg" width="100%" alt=""><br><sub><i>A professional-grade action shot of a penguin riding a roller…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.9 s</b></sub></td></tr>
 </table>
 
-Exact images are the original pipeline's bits ([how that is checked](#how-exact-is-verified));
+The exact images come from the exact mode, the one checked bit for bit against the original
+([how](#how-exact-is-verified)); these images themselves were not compared one by one. The
 performance images are a close variant ([exact against performance](#exact-against-performance)).
 
 ## Requirements
@@ -159,8 +160,8 @@ The planner's panel for the same 1024² prompt under four budgets:
 1. Exact with VRAM / RAM 5.5 / 7.5 GiB: about 39 s, bit-exact.
 2. Performance, the same budget: the planner takes the FP8 weights, which save time here,
    and says so (*Approximate*, *Transformer: FP8*, *Text encoder: FP8*).
-3. Exact with the VRAM at the least this size needs (2.5 GiB): still bit-exact, about 68 s,
-   most of it reading weights from the disk.
+3. Exact with the VRAM at the slider's lowest value, 2.5 GiB (this size needs at least 2.3):
+   still bit-exact, about 68 s, most of it reading weights from the disk.
 4. RAM below the least it needs: refused before running, with the minimum and a button
    that sets it.
 

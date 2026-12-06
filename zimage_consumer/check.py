@@ -8,7 +8,9 @@
 - **What was validated.** Bit-identity was verified on two RTX 3060 (Ampere, sm_86): a
   Laptop 6 GB on Windows 11 and a 12 GB card on Linux. Other GPUs should work, but their
   bits match the original only on the same GPU, and nobody has checked them yet.
-- **Disk.** The weights take 20 GB; the download needs about 10 GB more for a while.
+- **Disk.** The weights take 20.5 GB; while downloading, the disk holds at most about 21 GB
+  (the float32 shards are converted one at a time). An interrupted download counts what
+  it already holds.
 
 ``python -m zimage_consumer check`` prints the findings; exit status 1 when a problem
 stops it from running.
@@ -85,23 +87,42 @@ def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name=""
     return found
 
 
+def _existing(path):
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _device(path):
+    """The disk a path is on, or would be on."""
+    return _existing(path).stat().st_dev
+
+
 def download_state(snapshot, staging=None):
     """Whether the download into ``snapshot`` is complete, and the bytes an interrupted one
-    holds: the snapshot's files and those of the staging area (by default
-    ``.fetch-staging`` beside the snapshot, as ``tools/fetch_weights.py`` puts it)."""
+    holds on the snapshot's disk, which count toward what it needs there:
+
+    - the snapshot's files that ``CONVERSION.json`` records as done (those are kept; a file
+      it does not record is fetched again beside the old one, so it does not count);
+    - the staging area (by default ``.fetch-staging`` beside the snapshot, as
+      ``tools/fetch_weights.py`` puts it), when it is on the same disk.
+    """
     import json
     from pathlib import Path
     snapshot = Path(snapshot)
     staging = Path(staging) if staging else snapshot.parent / ".fetch-staging"
     try:
         record = json.loads((snapshot / "CONVERSION.json").read_text(encoding="utf-8"))
-        complete = bool(record.get("converted_index_sha256"))
     except (OSError, ValueError):
-        complete = False
+        record = {}
+    complete = bool(record.get("converted_index_sha256"))
     held = 0
-    for directory in (snapshot, staging):
-        if directory.is_dir():
-            held += sum(path.stat().st_size for path in directory.rglob("*") if path.is_file())
+    for name, entry in (record.get("files") or {}).items():
+        path = snapshot / name
+        if isinstance(entry, dict) and entry.get("done") and path.is_file():
+            held += path.stat().st_size
+    if staging.is_dir() and _device(staging) == _device(snapshot):
+        held += sum(path.stat().st_size for path in staging.rglob("*") if path.is_file())
     return complete, held
 
 
@@ -110,9 +131,7 @@ def run(snapshot="models/Z-Image-Turbo", staging=None):
     from pathlib import Path
     import torch
     snapshot = Path(snapshot)
-    existing = snapshot
-    while not existing.exists() and existing != existing.parent:
-        existing = existing.parent
+    existing = _existing(snapshot)
     free = shutil.disk_usage(existing if existing.exists() else ".").free
     complete, held = download_state(snapshot, staging)
     if not torch.cuda.is_available():

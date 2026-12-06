@@ -85,18 +85,40 @@ class Endpoints(unittest.TestCase):
 
 
 class BusyPort(unittest.TestCase):
+    def refused(self, taken, port):
+        make_engine = mock.Mock()
+        bound = AssertionError("the server bound a port in use")  # fail at once, never serve
+        try:
+            with mock.patch.object(server, "App"), mock.patch.object(server.Server, "serve_forever", side_effect=bound), \
+                    mock.patch.object(server.webbrowser, "open"), self.assertRaises(SystemExit) as stop:
+                server.serve(make_engine, "127.0.0.1", port, out=tempfile.gettempdir())
+        finally:
+            taken.close() if hasattr(taken, "close") else taken.server_close()
+        self.assertIn(f"--port {port + 1}", str(stop.exception.code))
+        self.assertIn("start.bat", str(stop.exception.code))
+        make_engine.assert_not_called()  # nothing built for a port it cannot have
+
     def test_a_busy_port_says_what_to_do(self):
         taken = socket.socket()
         taken.bind(("127.0.0.1", 0))
         taken.listen()
-        port = taken.getsockname()[1]
+        self.refused(taken, taken.getsockname()[1])
+
+    def test_another_python_http_server_on_the_port(self):
+        # The standard library's server sets SO_REUSEADDR: on Windows a second one with it
+        # would bind the same port without an error.
+        from http.server import BaseHTTPRequestHandler
+        taken = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        self.refused(taken, taken.server_address[1])
+
+    def test_a_running_server_keeps_its_port(self):
+        from http.server import BaseHTTPRequestHandler
+        ours = server.Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
         try:
-            with mock.patch.object(server, "App"), self.assertRaises(SystemExit) as stop:
-                server.serve(mock.Mock(), "127.0.0.1", port, out=tempfile.gettempdir())
+            with self.assertRaises(OSError):
+                ThreadingHTTPServer(("127.0.0.1", ours.server_address[1]), BaseHTTPRequestHandler).server_close()
         finally:
-            taken.close()
-        self.assertIn(f"--port {port + 1}", str(stop.exception.code))
-        self.assertIn("start.bat", str(stop.exception.code))
+            ours.server_close()
 
 
 if __name__ == "__main__":

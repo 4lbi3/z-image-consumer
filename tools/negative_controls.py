@@ -184,7 +184,8 @@ MUTATIONS = [
      "        need = 0 if weights_present else max(0, DOWNLOAD_PEAK_BYTES - downloaded_bytes)",
      "        need = 0 if weights_present else DOWNLOAD_PEAK_BYTES", "tests.test_check"),
     ("R4 the staging area is not counted", "zimage_consumer/check.py",
-     "    for directory in (snapshot, staging):", "    for directory in (snapshot,):", "tests.test_check"),
+     "        held += sum(path.stat().st_size for path in staging.rglob(\"*\") if path.is_file())\n",
+     "        held += 0\n", "tests.test_check"),
     ("R4 a complete snapshot asks the Hub again", "tools/fetch_weights.py",
      "    if complete_offline(output, manifest):", "    if False:", "tests.test_fetch_weights"),
     ("R4 offline completeness without the digests", "tools/fetch_weights.py",
@@ -205,7 +206,26 @@ MUTATIONS = [
     ("R4 a bug drops the connection", "zimage_consumer/server.py",
      "        except Exception as error:  # a bug: answer it rather than drop the connection",
      "        except ImportError as error:", "tests.test_requests"),
+    # after the final review
+    ("R5 every file of the snapshot counts as held", "zimage_consumer/check.py",
+     "    for name, entry in (record.get(\"files\") or {}).items():\n"
+     "        path = snapshot / name\n"
+     "        if isinstance(entry, dict) and entry.get(\"done\") and path.is_file():\n"
+     "            held += path.stat().st_size\n",
+     "    if snapshot.is_dir():\n"
+     "        held += sum(path.stat().st_size for path in snapshot.rglob(\"*\") if path.is_file())\n",
+     "tests.test_check"),
+    ("R5 a staging area on another disk counts", "zimage_consumer/check.py",
+     "    if staging.is_dir() and _device(staging) == _device(snapshot):",
+     "    if staging.is_dir():", "tests.test_check"),
+    ("R5 the engine is built before the port is held", "zimage_consumer/server.py",
+     "    local = host in (\"127.0.0.1\", \"localhost\", \"::1\")\n",
+     "    make_engine()\n    local = host in (\"127.0.0.1\", \"localhost\", \"::1\")\n", "tests.test_requests"),
 ]
+if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
+    MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
+                      "    allow_reuse_address = os.name != \"nt\"\n", "    allow_reuse_address = True\n",
+                      "tests.test_requests"))
 
 
 def run(copy, tests):

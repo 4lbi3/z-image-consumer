@@ -1,6 +1,7 @@
 """``python -m zimage_consumer check``: which GPUs and disks are refused before the download."""
 
 import unittest
+from unittest import mock
 
 from zimage_consumer.check import assess
 
@@ -43,7 +44,7 @@ class Check(unittest.TestCase):
 
     def test_disk(self):
         self.assertFalse(gpu((8, 6), disk=21 * GB).ok)
-        self.assertTrue(gpu((8, 6), disk=23 * GB).ok)  # the download's peak is about 21 GB
+        self.assertTrue(gpu((8, 6), disk=23 * GB).ok)  # the download's peak is about 21 GB (22 with margin)
         self.assertTrue(gpu((8, 6), disk=1 * GB, present=True).ok)
 
     def test_interrupted_download_counts_what_it_holds(self):
@@ -66,9 +67,16 @@ class Check(unittest.TestCase):
             (staging / "transformer" / "part").write_bytes(b"x" * 100)
             snapshot.mkdir()
             (snapshot / "CONVERSION.json").write_text(json.dumps({"files": {}}))
-            complete, held = download_state(snapshot)
-            self.assertFalse(complete)
-            self.assertGreater(held, 100)
+            self.assertEqual(download_state(snapshot), (False, 100))  # the staging area
+            # A file there but not recorded as done is fetched again beside it: not counted.
+            (snapshot / "a.safetensors").write_bytes(b"y" * 50)
+            self.assertEqual(download_state(snapshot), (False, 100))
+            (snapshot / "CONVERSION.json").write_text(json.dumps({"files": {"a.safetensors": {"done": True}}}))
+            self.assertEqual(download_state(snapshot), (False, 150))
+            # A staging area on another disk frees nothing on the snapshot's.
+            with mock.patch("zimage_consumer.check._device",
+                            side_effect=lambda path: 1 if "fetch-staging" in str(path) else 2):
+                self.assertEqual(download_state(snapshot), (False, 50))
             (snapshot / "CONVERSION.json").write_text(json.dumps({"converted_index_sha256": "ab"}))
             self.assertTrue(download_state(snapshot)[0])
 

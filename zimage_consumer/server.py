@@ -31,6 +31,7 @@ import threading
 import time
 import traceback
 from urllib.parse import parse_qs, urlparse
+import os
 import webbrowser
 
 from . import budget
@@ -327,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             raise ValueError("expected application/json")
         length = int(self.headers.get("Content-Length") or 0)
+        if length < 0:
+            raise ValueError("negative Content-Length")
         return json.loads(self.rfile.read(length) or b"{}")
 
     def do_GET(self):
@@ -401,19 +404,33 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
-def serve(engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False):
-    app = App(engine, out)
+class Server(ThreadingHTTPServer):
+    """Holds its port alone. On Windows, SO_REUSEADDR (which the standard library's HTTP
+    server sets) lets a second server bind a port the first is listening on, without an
+    error: two z-image-consumers would share 7860. There it is not set: the bind of a
+    port in use fails. Elsewhere it only lets a restart reuse a port in TIME_WAIT."""
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+
+def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False):
+    """The web UI. ``make_engine`` builds the engine, once the port is held: a busy port
+    is said before any CUDA work."""
     local = host in ("127.0.0.1", "localhost", "::1")
-    Handler.app = app
     Handler.hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost", "[::1]")} if local else ()
     try:
-        server = ThreadingHTTPServer((host, port), Handler)
+        server = Server((host, port), Handler)
     except OSError as error:
         raise SystemExit(f"cannot listen on {host}:{port}: {error}\n"
                          f"Another program may be using port {port} (another z-image-consumer, or a web UI "
                          f"such as AUTOMATIC1111, Forge or ComfyUI). Start on another port: --port {port + 1} "
                          f"(start.bat --port {port + 1}).") from None
-    server.daemon_threads = True
+    try:
+        app = App(make_engine(), out)
+    except BaseException:
+        server.server_close()
+        raise
+    Handler.app = app
     url = f"http://{'127.0.0.1' if local else host}:{port}/"
     print(f"z-image-consumer: {url}  (outputs in {app.out.resolve()}; Ctrl+C to stop)", flush=True)
     if open_browser:

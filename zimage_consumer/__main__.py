@@ -103,7 +103,7 @@ def check(args):
 
 def serve(args):
     from .server import serve as run
-    run(_engine(args), args.host, args.port, args.out, open_browser=args.open)
+    run(lambda: _engine(args), args.host, args.port, args.out, open_browser=args.open)
 
 
 def main(argv=None):

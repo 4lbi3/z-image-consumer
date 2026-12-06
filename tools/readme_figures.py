@@ -147,9 +147,12 @@ def ui_pairs(numbers, outputs, pairs):
         rows.append({
             "size": f"{a.shape[1]}x{a.shape[0]}", "psnr_db": round(psnr(a, b), 1),
             "exact": {"image": save(shown(a, 384), f"pair-{stem}-exact.jpg"), "seconds": ma["seconds"]["total"],
-                      "profile": ma["profile"]},
+                      "load_seconds": ma["seconds"].get("load"), "profile": ma["profile"],
+                      "vram_gib": ma["request"]["vram_gib"], "ram_gib": ma["request"]["ram_gib"]},
             "performance": {"image": save(shown(b, 384), f"pair-{stem}-performance.jpg"),
-                            "seconds": mb["seconds"]["total"], "profile": mb["profile"]},
+                            "seconds": mb["seconds"]["total"], "load_seconds": mb["seconds"].get("load"),
+                            "profile": mb["profile"],
+                            "vram_gib": mb["request"]["vram_gib"], "ram_gib": mb["request"]["ram_gib"]},
             "difference": save(shown(difference_map(a, b, 4), 384), f"pair-{stem}-difference.jpg"),
         })
     numbers["ui_pairs"] = rows

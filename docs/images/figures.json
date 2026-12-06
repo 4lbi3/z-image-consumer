@@ -95,20 +95,26 @@
    "exact": {
     "image": "docs/images/pair-20261206-065210-42-exact.jpg",
     "seconds": 32.99,
+    "load_seconds": 2.28,
     "profile": {
      "dit": "bf16",
      "text": "bf16",
      "decode": "exact"
-    }
+    },
+    "vram_gib": 5.5,
+    "ram_gib": 7.5
    },
    "performance": {
     "image": "docs/images/pair-20261206-065210-42-performance.jpg",
     "seconds": 11.39,
+    "load_seconds": 0.0,
     "profile": {
      "dit": "fp8",
      "text": "fp8",
      "decode": "exact"
-    }
+    },
+    "vram_gib": 5.5,
+    "ram_gib": 7.5
    },
    "difference": "docs/images/pair-20261206-065210-42-difference.jpg"
   },
@@ -118,20 +124,26 @@
    "exact": {
     "image": "docs/images/pair-20261206-070212-42-exact.jpg",
     "seconds": 30.06,
+    "load_seconds": 2.08,
     "profile": {
      "dit": "bf16",
      "text": "bf16",
      "decode": "exact"
-    }
+    },
+    "vram_gib": 5.5,
+    "ram_gib": 7.5
    },
    "performance": {
     "image": "docs/images/pair-20261206-070212-42-performance.jpg",
     "seconds": 11.33,
+    "load_seconds": 0.0,
     "profile": {
      "dit": "fp8",
      "text": "fp8",
      "decode": "exact"
-    }
+    },
+    "vram_gib": 5.5,
+    "ram_gib": 7.5
    },
    "difference": "docs/images/pair-20261206-070212-42-difference.jpg"
   }
