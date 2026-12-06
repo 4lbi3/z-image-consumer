@@ -1,0 +1,10 @@
+== 1024, group 1, VRAM 5.5 GiB, RAM 8 GiB
+hanfu-1024-s42: ok (image) 109/109
+hanfu-1024-s7: ok (image) 109/109
+hanfu-1024-s1234: ok (image) 109/109
+cat-1024-s42: ok (image) 109/109
+cat-1024-s7: ok (image) 109/109
+neon_sign-1024-s42: ok (image) 109/109
+neon_sign-1024-s7: ok (image) 109/109
+portrait-1024-s42: ok (image) 109/109
+8/8 expected outcomes in runs/gr-1024-g1 against runs/reference-group

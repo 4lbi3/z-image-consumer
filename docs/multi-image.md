@@ -168,7 +168,86 @@ matrix below.
 
 ## Evidence on the VAST
 
-(filled in below)
+December 6, 2026, on the VAST machine (RTX 3060 12 GB held to the laptop's budgets, with its
+own calibrated profile `logs/vast-calibrated5.json`), exact mode, VRAM budget 5.5 GiB. The
+references (`runs/reference-group`) are the original diffusers pipeline's images and
+tensors on the same GPU, one image per process; every comparison is VAST against VAST.
+The logs and the reports are in [evidence/multi-image](evidence/multi-image/README.md).
+
+```sh
+# On Vast, one configuration per process; RAM and the prefix of the runs from the environment
+tools/group_matrix.sh logs/vast-calibrated5.json                  # RAM 8 GiB (runs/gm-*)
+SIZES=512 RAM=4 PREFIX=gl tools/group_matrix.sh logs/vast-calibrated5.json
+SIZES=1024 RAM=4 PREFIX=gl tools/group_matrix.sh logs/vast-calibrated5.json
+python tools/group_report.py runs/gm-512-g1 runs/gm-512-g2 runs/gm-512-g4
+```
+
+### Bit identity
+
+`tools/compare_runs.py` checks every recorded tensor of an image (109 per image: the prompt
+embeddings, the initial latents, every step's transformer output and latents, the decoded
+image), its pixels and its PNG bytes against the reference.
+
+| Run | Images | Identical to the reference |
+|---|---:|---|
+| 512², RAM 8 GiB, groups of 1, 2, 4 (`gm-512-g*`) | 3 × 8 | 24 / 24 |
+| 1024², RAM 8 GiB, groups of 1, 2, 4 (`gm-1024-g*`) | 3 × 8 | 24 / 24 |
+| 512², RAM 4 GiB, groups of 1, 2, 4 (`gl-512-g*`) | 3 × 8 | 24 / 24 |
+| 1024², RAM 4 GiB, groups of 1, 2, 4 (`gl-1024-g*`) | 3 × 8 | 24 / 24 |
+| 1024², RAM 8 GiB, group of 1 again (`gr-1024-g1`) | 8 | 8 / 8 |
+| CLI `generate "a cat" "<hanfu>" --seed 42 7 --size 512x512` (a group of 4) | 4 | the two seed-42 images: pixels equal to the references (`31a4c834…`, `c6bfd417…`) |
+
+The 1024² items include two groups of four that share prompts (hanfu with three seeds, cat
+and neon_sign with two): the text pass encodes each distinct prompt once, and each image
+still gets its prompt's exact bytes.
+
+**Performance mode.** With the FP8 weights (`--ram-cache-gib 4`), cat and hanfu at 512² in a
+group of 2 are identical, tensors and PNG, to the same two images made one at a time
+(`runs/fp8-g2` against `runs/fp8-g1`). The performance mode has no reference of the
+original; a group only promises the images that mode makes alone.
+
+### Time
+
+Eight images per configuration, each configuration in a fresh process; "warm" excludes the
+first group of the process (the clock ramp and the first loads). Times in seconds.
+
+| Size, RAM | Group | All 8 | Predicted | Per image | Warm, per image | Step | VRAM peak (alloc) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 512², 8 GiB | 1 | 85.3 | 92.0 | 10.66 | 10.00 | 0.73 | 4.53 GiB |
+| | 2 | 65.5 | 71.0 | 8.19 | 7.51 | 1.36 | 4.55 GiB |
+| | 4 | 57.8 | 62.6 | 7.23 | 6.57 | 2.66 | 4.59 GiB |
+| 1024², 8 GiB | 1 | 210.1 | 210.8 | 26.27 | 25.60 | 2.71 | 4.55 GiB |
+| | 2 | 199.2 | 200.0 | 24.90 | 24.14 | 5.36 | 4.62 GiB |
+| | 4 | 193.3 | 194.3 | 24.16 | 23.49 | 10.70 | 4.42 GiB |
+| 512², 4 GiB | 1 | 153.0 | 163.2 | 19.12 | 18.93 | 1.88 | 4.53 GiB |
+| | 2 | 79.7 | 87.5 | 9.96 | 9.77 | 1.89 | 4.55 GiB |
+| | 4 | 55.9 | 60.5 | 6.99 | 6.80 | 2.67 | 4.59 GiB |
+| 1024², 4 GiB | 1 | 213.2 | 214.0 | 26.65 | 26.47 | 2.71 | 4.55 GiB |
+| | 2 | 197.7 | 199.6 | 24.71 | 24.54 | 5.35 | 4.62 GiB |
+| | 4 | 191.2 | 192.2 | 23.90 | 23.69 | 10.70 | 4.42 GiB |
+
+The 1024², RAM 8 GiB, group-of-1 row is the second run (`gr-1024-g1`). In the first one
+(`gm-1024-g1`, 259.8 s, all eight images still identical) the steps of its last three
+images slowed from 2.7 s to 3.7–5.0 s, with no change in the plan or the loads; the
+same configuration run again 25 minutes later matched the prediction to 0.3%. The GPU lock
+was held for the whole of both runs, so the cause was outside this code (the VAST
+machine is shared hardware).
+
+- **512²: the time per image falls 2.7 times at RAM 4 GiB** (19.1 → 10.0 → 7.0 s) and
+  1.5 times at RAM 8 GiB (10.7 → 8.2 → 7.2 s). Alone, a step waits for the disk (1.88 s at
+  RAM 4 GiB, 0.73 s at 8); a group of two runs its two images in the same 1.89 s, and a
+  group of four becomes compute-bound (2.67 s for four).
+- **1024²: 9–10% less** (26.3 → 24.9 → 24.2 s at RAM 8 GiB, 26.7 → 24.7 → 23.9 s at 4).
+  The step is already compute-bound alone (2.7 s); a group saves the text pass, the
+  resident loads and the stalls of each step, as the planner predicted.
+- **The planner's predictions** are within 0.3–10% of the measured totals, on the safe side
+  where they differ (the 512² text pass is cheaper than modelled).
+
+The text pass reads the layers once for the whole group: at 512², RAM 4 GiB, four prompts
+take 2.05 s, the same as one prompt alone (warm groups); at RAM 8 GiB, 2.06 s alone, 1.67 s for
+a group of two and 1.20 s for a group of four, whose plans keep more text layers in RAM.
+The resident memory of the process does not grow with the group: 3.5–3.9 GiB at RAM 4 GiB,
+7.5–7.9 GiB at RAM 8 GiB, whatever the group.
 
 ## The web UI's queue, later
 
