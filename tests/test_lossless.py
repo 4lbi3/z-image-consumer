@@ -12,7 +12,7 @@ from unittest import mock
 import torch
 from safetensors.torch import save_file
 
-from zimage_consumer import compress, streaming
+from zimage_consumer import budget, compress, streaming
 from zimage_consumer.streaming import Reader, Stats, Unit
 from zimage_consumer.weights import CorruptCheckpoint, PackedRef, index_directory
 
@@ -163,6 +163,38 @@ class Lossless(unittest.TestCase):
         self.assertIn("layers.0.out.lossless.lengths", raw)
         with self.assertRaises(CorruptCheckpoint):
             index_directory(target)
+
+    def test_the_planner_sizes_a_unit_as_the_runtime_does(self):
+        target = self.convert()
+        packed = index_directory(target)
+        block = Block()
+        refs = {n: packed[f"layers.0.{n}"] for n, _ in block.named_parameters()}
+        unit = Unit("dit.layers.0", block, refs)
+        item = budget._item("dit.layers.0", list(refs.values()))
+        self.assertEqual((item.host_bytes, item.device_bytes, item.slot),
+                         (unit.host_bytes, unit.device_bytes, unit.slot_bytes))
+        self.assertGreater(item.slot, item.device_bytes)
+        self.assertEqual(item.decode_bytes, sum(r.nbytes for r in refs.values() if isinstance(r, PackedRef)))
+        plain = index_directory(self.source)
+        bf16 = budget._item("dit.layers.0", [plain[f"layers.0.{n}"] for n in refs])
+        self.assertEqual((bf16.slot, bf16.decode_bytes), (bf16.device_bytes, 0))
+
+    def test_only_a_complete_copy_is_offered(self):
+        target = self.convert()
+        snapshot, copy = self.tmp / "snap", self.tmp / "snap-lossless"
+        self.assertEqual(budget.lossless_component(snapshot, copy, "transformer"), target)
+        marker = target / convert_lossless.MARKER
+        record = json.loads(marker.read_text())
+        marker.write_text(json.dumps({**record, "format": "zic-lossless-bf16/0"}))
+        self.assertIsNone(budget.lossless_component(snapshot, copy, "transformer"))  # another format
+        marker.write_text(json.dumps(record))
+        from safetensors.torch import load_file
+        tensors = load_file(str(target / "model.safetensors"))
+        del tensors["x_embedder.weight"]
+        save_file(tensors, str(target / "model.safetensors"))
+        self.assertIsNone(budget.lossless_component(snapshot, copy, "transformer"))  # a tensor missing
+        marker.unlink()
+        self.assertIsNone(budget.lossless_component(snapshot, copy, "transformer"))  # not finished
 
     def test_a_source_that_changes_is_caught(self):
         # Negative control: the converter's own check compares the decoded bytes with the source.

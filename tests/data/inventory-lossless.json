@@ -1,0 +1,321 @@
+{
+"dit": [
+{
+"name": "dit.noise_refiner.0",
+"host_bytes": 243056640,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 415565312,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.noise_refiner.1",
+"host_bytes": 245198848,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 416158464,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.0",
+"host_bytes": 242823168,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414397440,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.1",
+"host_bytes": 242581504,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414432512,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.2",
+"host_bytes": 242425856,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414495232,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.3",
+"host_bytes": 242499584,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414550528,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.4",
+"host_bytes": 242278400,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414667008,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.5",
+"host_bytes": 242335744,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414543872,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.6",
+"host_bytes": 242409472,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414510336,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.7",
+"host_bytes": 242319360,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414453504,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.8",
+"host_bytes": 242294784,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414515456,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.9",
+"host_bytes": 242262016,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414391296,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.10",
+"host_bytes": 242253824,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414405632,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.11",
+"host_bytes": 242225152,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414422528,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.12",
+"host_bytes": 242167808,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414436608,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.13",
+"host_bytes": 242233344,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414445312,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.14",
+"host_bytes": 242188288,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414439680,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.15",
+"host_bytes": 242102272,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414416640,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.16",
+"host_bytes": 242425856,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414457600,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.17",
+"host_bytes": 242196480,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414422016,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.18",
+"host_bytes": 242233344,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414394624,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.19",
+"host_bytes": 242339840,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414396672,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.20",
+"host_bytes": 242282496,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414384384,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.21",
+"host_bytes": 242311168,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414406400,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.22",
+"host_bytes": 242364416,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414462720,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.23",
+"host_bytes": 242642944,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414535936,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.24",
+"host_bytes": 242888704,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414559744,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.25",
+"host_bytes": 243388416,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414594048,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.26",
+"host_bytes": 243920896,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414556928,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.27",
+"host_bytes": 244740096,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414556672,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.28",
+"host_bytes": 245411840,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414549760,
+"decode_bytes": 361758720
+},
+{
+"name": "dit.layers.29",
+"host_bytes": 244850688,
+"device_bytes": 361820672,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 414600192,
+"decode_bytes": 361758720
+}
+],
+"refiners": [
+{
+"name": "dit.context_refiner.0",
+"host_bytes": 236167168,
+"device_bytes": 353925632,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 406371328,
+"decode_bytes": 353894400
+},
+{
+"name": "dit.context_refiner.1",
+"host_bytes": 236232704,
+"device_bytes": 353925632,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 406390528,
+"decode_bytes": 353894400
+}
+],
+"base": {
+"name": "dit.base",
+"host_bytes": 23711744,
+"device_bytes": 23704832,
+"work_bytes": 0,
+"dequant_bytes": 0,
+"slot_bytes": 0,
+"decode_bytes": 0
+}
+}

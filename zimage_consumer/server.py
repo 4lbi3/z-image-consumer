@@ -67,6 +67,7 @@ def summarize(plan):
 
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+WEIGHTS = ("bf16", "lossless", "fp8")  # a profile's weights (budget.profile_of)
 
 
 def request_view(request):
@@ -85,7 +86,7 @@ def public_metadata(raw):
         request = Request.from_dict({k: r[k] for k in ("prompt", "width", "height", "seed", "vram_gib", "ram_gib",
                                                        "mode")})
         clean_profile = {"dit": profile["dit"], "text": profile["text"], "decode": profile["decode"]}
-        if clean_profile["dit"] not in ("bf16", "fp8") or clean_profile["text"] not in ("bf16", "fp8")                 or clean_profile["decode"] not in ("exact", "tiles"):
+        if clean_profile["dit"] not in WEIGHTS or clean_profile["text"] not in WEIGHTS                 or clean_profile["decode"] not in ("exact", "tiles"):
             return None
         sha = raw["pixels_sha256"]
         if not isinstance(sha, str) or not HEX64.match(sha) or not isinstance(raw["exact"], bool):
@@ -158,6 +159,7 @@ class App:
         self.defaults = engine.defaults()  # what is free now, not at start
         return {"device": torch.cuda.get_device_name(0), "machine": engine.machine.name,
                 "defaults": self.defaults, "fp8_available": engine.fp8 is not None,
+                "lossless_available": engine.lossless is not None,
                 "sizes": [{"label": label, "width": w, "height": h} for label, w, h in SIZES],
                 "steps": STEPS, "out": str(self.out.resolve())}
 
@@ -197,7 +199,7 @@ class App:
                     budget.plan(engine.inventory, engine.machine, trial.width, trial.height, trial.vram_gib,
                                 trial.ram_gib, mode=trial.mode, caption_tokens=engine.caption_tokens(trial.prompt),
                                 fp8=engine.fp8 if trial.mode == "performance" else None,
-                                prompt_cache_entries=engine.prompt_cache[0])
+                                prompt_cache_entries=engine.prompt_cache[0], lossless=engine.lossless)
                 except budget.Infeasible as error:
                     if f"{key}_GiB" in error.needs:
                         least[key] = error.needs[f"{key}_GiB"]

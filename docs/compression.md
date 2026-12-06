@@ -10,7 +10,7 @@ Work of December 6, 2026, on the VAST (RTX 3060 12 GB, torch 2.15.0+cu132). Evid
 - **The same images.** 81/81 images are identical to the original's references (51 with compressed weights, 30 bf16 controls), at 512² (4 budgets) and 1024² (3 budgets).
 - **Speed.** Decoding a block costs 4.0 ms on the GPU. Copying it to the GPU costs a third less: 18.4 ms instead of 27.5 ms.
 - **Time per image.** Even on the VAST, whose disk is 50% faster than the laptop's, a 512² takes 9–32% less. At 1024², where the step is limited by compute, it takes between 0.2% less and 2.9% more.
-- **Opt-in.** The runtime uses it when given the converted directory. The planner's choice per image is the next step.
+- **Chosen by the planner.** When both are on disk, the planner plans each image (or group of images) with the bf16 and with the compressed transformer and takes the faster; both are exact. On the VAST it chose right in all 5 configurations tested, 43/43 images identical to the references ([below](#the-planners-choice)).
 
 ## The idea
 
@@ -95,17 +95,24 @@ The decode runs on the copy stream, but it competes with the compute for the GPU
 
 ## Using it
 
-For now the compressed weights are opt-in, given to the runtime as other weights for a component, like the FP8 copies:
+Nothing to configure: when `SNAPSHOT-lossless/transformer` holds a complete conversion (its `CONVERSION_LOSSLESS.json` in this format, every tensor of the bf16 transformer there), `python -m zimage_consumer generate` and `serve` offer it to the planner, which chooses for each image between it and the bf16 weights (below). `--lossless-dir` points elsewhere, `--no-lossless` keeps the bf16 weights only. The GPU decoder is compiled and checked at the first plan; if it cannot be (no NVRTC), the engine plans with the bf16 weights and keeps the reason (`Engine.lossless_refused`).
+
+The other tools:
 
 ```bash
+# the planner's choice, from the inventory and a machine profile (no GPU)
+.venv/bin/python -m zimage_consumer.budget --machine profile.json --size 512x512 --vram 5.5 --ram 6
+# images with the planner's choice of weights, image by image (or group by group)
 .venv/bin/python tools/capture.py models/Z-Image-Turbo benchmarks/corpus.json runs/x --runtime consumer \
-    --vram-budget-gib 5.5 --ram-gib 6 --vae-tiling exact \
-    --transformer-dir models/Z-Image-Turbo-lossless/transformer --items cat-512-s42
+    --vram-budget-gib 5.5 --ram-gib 6 --machine profile.json --vae-tiling exact \
+    --lossless-dir models/Z-Image-Turbo-lossless --items cat-512-s42
+# the compressed weights forced, as other weights for a component (like the FP8 copies)
+    ... --transformer-dir models/Z-Image-Turbo-lossless/transformer
+# the decode speed of this GPU, added to an existing profile
+.venv/bin/python tools/calibrate.py models/Z-Image-Turbo profile.json --lossless-only
 ```
 
-`ConsumerRuntime(transformer_dir=..., text_encoder_dir=...)` accepts them; the runtime recognizes the compressed tensors in the files. Still to come:
-- the planner learns the smaller bytes, the decode time and the longer slots, and chooses per image between the bf16 and the compressed transformer when both are on disk (both exact);
-- the interface and `check` know about the extra snapshot on disk.
+`ConsumerRuntime(transformer_dir=..., text_encoder_dir=...)` accepts them; the runtime recognizes the compressed tensors in the files. `python -m zimage_consumer check` says which compressed copies are complete and, when the transformer's would not fit on the disk after the download, how much it needs; `tools/fetch_weights.py` ends with the command and the space it takes.
 
 ## Verification
 
@@ -146,10 +153,40 @@ How to read it:
 - **At 1024² the step is limited by compute.** The decode adds about 0.07 s per step (3 ms for each of the 23 streamed blocks) and is not hidden. Where the longer slots cost a resident block (4.0 GiB: 4 instead of 5), the step loses a little more. The encode gains a little: the smaller blocks leave room in the RAM cache for more text encoder layers (22 instead of 16 at 5.5 / 8 GiB).
 - **At 512² with 12 GiB** almost every block is already in RAM. The step is slower (0.74 s instead of 0.66 s) because of the decode, but the image is faster: the cache holds 24 text encoder layers instead of 5, and the encode takes 0.8 s instead of 1.8 s.
 - **The laptop should gain more.** Its disk (2.4 GB/s) and its PCIe link (5.3 GB/s) are slower than the VAST's (3.7 and 13 GB/s). With the laptop's profile, the planner's model estimated 23–44% less at 512² and 10–27% less at 1024² with up to 6–8 GiB of RAM ([est-2.39.txt](evidence/compression/est-2.39.txt); estimated with the earlier 0.679 ratio). The laptop test is still to be done.
-- **The planner does not know the decode yet.** Here it planned both runs with the same model (the compressed run's cache was sized with the smaller bytes). Once it knows the decode cost and the longer slots, it can avoid the compressed weights where they lose, and choose the bf16 ones if they are on disk.
+- **These runs were planned without the decode.** The planner then knew only the smaller bytes; it now knows the decode and the longer slots too, and chooses ([below](#the-planners-choice)).
+
+## The planner's choice
+
+With both snapshots on disk the planner (`budget.plan(lossless=...)`, [budget.md](budget.md#compressed-weights)) plans every image both ways and keeps the faster. What it counts for the compressed transformer:
+
+- its blocks' file bytes for the disk, the RAM cache and the copy (two thirds);
+- the GPU decode of every streamed block after its copy, on the copy stream (`Machine.decode_Bps`, 90 GB/s of bf16 here; `tools/calibrate.py` measures it), and the delay of the block that computes beside it (`decode_contention`, 0.7 of the overlap: the 1024² step grew by 0.07 s for 23 decodes of 4 ms); a resident block is decoded once, when loaded;
+- slots 52 MiB longer, as the runtime sizes them (the planner's slot is within 15 KiB of the runtime's, above it);
+- a switch of weights: a new runtime and empty caches, so it switches only when that pays.
+
+**Predicted against measured** on the earlier timing runs (above, VAST profile): the change from bf16 to compressed is predicted −29% / −29% / −19% / −5% at 512² (measured −32 / −30 / −21 / −9) and +0.5 to +1.1% at 1024² (measured −0.2 to +2.9). The planner takes the compressed weights at 512² and the bf16 ones at 1024².
+
+**Groups** ([multi-image.md](multi-image.md)) run each loaded block for every image of the group, so the bytes per image fall and a 512² group becomes compute-bound: the compressed weights then save less, and the decode costs as much. The planner chooses the weights for each group size, and `plan_group` the size with them.
+
+**Checked on the VAST** (`capture.py --lossless-dir`, the planner's choice per image or group; 5.5 GiB of VRAM; no tensor hashes, so the times are the engine's; [planner-p1.txt](evidence/compression/planner/planner-p1.txt)). The other weights forced in the same budget give their measured time. Seconds per image, after the first group of the process:
+
+| Size, RAM, group | Planner chose | Its time | The other weights | Predicted (chosen / other) |
+|---|---|---:|---:|---|
+| 512², 6 GiB, 1 | compressed | 9.32 | bf16 13.77 (timing runs above) | 10.3 / 15.0 |
+| 512², 6 GiB, 2 | compressed | 7.32 | bf16 7.48 | 8.2 / 8.5 |
+| 512², 6 GiB, 4 | bf16 | 6.34 | compressed 6.38 | 7.48 / 7.50 |
+| 1024², 8 GiB, 1 | bf16 | 24.48 | compressed 24.47 (timing runs above) | 25.6 / 25.8 |
+| 1024², 8 GiB, 2 | bf16 | 23.33 | compressed 23.73 | 24.3 / 24.7 |
+
+- **Every choice is the faster one or within 0.6% of it** (the two ties: a 512² group of 4, and 1024² alone).
+- **All 43 images are identical to the original's references**: 22 compressed, 21 bf16, including the groups of 2 and 4 with compressed weights ([compare-p1.txt](evidence/compression/planner/compare-p1.txt)). A group holds a streamed block for all its images and decodes it once per load.
+- **The absolute times** are predicted 4–18% too high, for both weights alike: the VAST profile's first step and fixed costs were calibrated with `capture.py`'s hashes ([budget.md](budget.md#streaming-slots)). The choice depends on the difference, which is predicted within 1.5 points.
+
+**On the laptop** (still to run; the planner's model with the laptop's acceptance profile and a decode of 90 GB/s, to be calibrated there): 512² at 5.5 / 6 GiB 22.7 → 15.8 s per image (−30%), at 4.0 / 6 GiB 27.9 → 17.2 s (−38%); a group of 4 at 512², 8.3 → 8.1 s per image; 1024² at 5.5 / 8 GiB 29.8 → 29.4 s alone, and in a group of 2 the bf16 weights (27.5 against 27.7 s per image).
 
 ## Limits
 
-- When the step is limited by compute, not by the weights (1024² with a large RAM cache), the compressed weights are slightly slower (estimated +1–4%). With both snapshots on disk the planner will be able to choose the bf16 one for those images; both are exact.
+- When the step is limited by compute, not by the weights (1024², or a 512² group on the VAST), the compressed weights are slightly slower (+1–2% measured); with both snapshots on disk the planner keeps the bf16 ones there. With only the compressed snapshot, those images take that much longer.
+- The text encoder's compressed copy is supported by the runtime and the planner (`text: lossless`), but only its first shard was checked, for lack of disk on the VAST.
 - A GPU is needed to use the conversion, not to make it.
 - Bits differ between GPUs, as always: the equivalence is checked against references made on the same GPU.

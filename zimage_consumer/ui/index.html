@@ -412,7 +412,7 @@ function renderPlan() {
     for (const [name, value, lossy] of [["Transformer", p.dit, p.dit === "fp8"], ["Text encoder", p.text, p.text === "fp8"],
                                         ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]]) {
       const span = document.createElement("span"); span.className = lossy ? "lossy" : "";
-      span.textContent = `${name}: ${value.toUpperCase ? (value === "fp8" || value === "bf16" ? value.toUpperCase() : value) : value}`;
+      span.textContent = `${name}: ${value.toUpperCase ? (value === "fp8" || value === "bf16" ? value.toUpperCase() : value === "lossless" ? "BF16 compressed" : value) : value}`;
       prof.append(span);
     }
     box.append(prof);

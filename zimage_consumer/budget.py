@@ -25,6 +25,12 @@ encoder in bf16 or in FP8 (``tools/convert_fp8.py``), the VAE decode full frame 
 in tiles. These change the image. A profile that loses more is taken only when it
 saves enough time (``LOSS_PRICE``) or when nothing else fits.
 
+Both modes also choose between the bf16 weights and their compressed copy
+(``tools/convert_lossless.py``, docs/compression.md) when it is there: exact, so the
+choice costs nothing but time. Compressed units are read and copied in about two
+thirds of the bytes, are decoded on the GPU after their copy, and need a longer
+streaming slot (``Item.slot_bytes``).
+
 Times come from a simulation of the streaming pipeline (``simulate``), event by
 event: a loader thread reading units from disk or from the RAM cache into two
 pinned staging buffers, a copy stream filling a few GPU slots, the compute stream
@@ -41,7 +47,7 @@ from pathlib import Path
 import torch
 
 from .streaming import DEVICE_ALIGN, FILE_ALIGN, MERGE_GAP, spread_order
-from .weights import index_directory
+from .weights import gather_packed, index_directory
 
 GiB = 2**30
 MiB = 2**20
@@ -185,13 +191,33 @@ class Item:
     device_bytes: int  # GPU buffer holding it
     work_bytes: int = 0  # FP8 profile: bf16 buffer for its dequantized weights
     dequant_bytes: int = 0  # FP8 profile: largest temporary of a dequantization
+    slot_bytes: int = 0  # compressed: a streaming slot holding it and its parts (0: device_bytes)
+    decode_bytes: int = 0  # compressed: bf16 bytes its GPU decode writes at every load
+
+    @property
+    def slot(self):
+        return max(self.device_bytes, self.slot_bytes)
 
 
 def _item(name, refs):
     """Sizes of a unit made of ``refs``, computed as ``streaming.Unit`` does."""
-    device = 0
+    device, places = 0, {}
     for ref in refs:
-        device = _round_up(device, DEVICE_ALIGN) + ref.nbytes
+        device = _round_up(device, DEVICE_ALIGN)
+        places[ref.name] = device
+        device += ref.nbytes
+    # Compressed tensors: their parts at the slot's end, each tensor decoded before
+    # its parts are overwritten (streaming.Unit).
+    region = reach = decoded = 0
+    for ref in sorted((r for r in refs if hasattr(r, "parts")), key=lambda r: places[r.name]):
+        first = None
+        for part in ref.parts:
+            region = _round_up(region, DEVICE_ALIGN)
+            first = region if first is None else first
+            region += part.nbytes
+        reach = max(reach, places[ref.name] + ref.nbytes - first)
+        decoded += ref.nbytes
+    slot = max(device, _round_up(reach + _round_up(region, DEVICE_ALIGN), DEVICE_ALIGN)) if decoded else 0
     by_file = {}
     for ref in refs:  # a compressed tensor (weights.PackedRef) is read as its parts
         for stored in getattr(ref, "parts", (ref,)):
@@ -211,7 +237,7 @@ def _item(name, refs):
     work = 0
     for ref in quantized:
         work = _round_up(work, DEVICE_ALIGN) + ref.nbytes * 2
-    return Item(name, host, device, work, max((ref.nbytes * 2 for ref in quantized), default=0))
+    return Item(name, host, device, work, max((ref.nbytes * 2 for ref in quantized), default=0), slot, decoded)
 
 
 @dataclass
@@ -269,6 +295,19 @@ class Inventory:
     @property
     def text_fp8(self):
         return any(u.work_bytes for u in self.text)
+
+    @property
+    def dit_lossless(self):
+        return any(u.decode_bytes for u in self.dit)
+
+    @property
+    def text_lossless(self):
+        return any(u.decode_bytes for u in self.text)
+
+    def weights(self, component):
+        """``bf16``, ``fp8`` or ``lossless`` (compressed): the kind of ``component``'s weights."""
+        fp8, lossless = (self.dit_fp8, self.dit_lossless) if component == "dit" else (self.text_fp8, self.text_lossless)
+        return "fp8" if fp8 else "lossless" if lossless else "bf16"
 
     @property
     def tile_latent(self):
@@ -331,6 +370,12 @@ class Machine:
     # FP8 profile: every use of a quantized unit first writes its weights in bf16 (the
     # unit's work_bytes) into a work buffer; bytes written per second.
     dequant_Bps: float = 60e9
+    # Compressed weights (docs/compression.md): bf16 bytes the GPU decode writes per
+    # second, on the copy stream after the unit's copy (90 GB/s on the VAST's RTX 3060),
+    # and how much of a decode that runs beside a transformer block delays it (the
+    # two share the GPU: at 1024², compute-bound, the step grew by 0.7 of the decodes).
+    decode_Bps: float = 90e9
+    decode_contention: float = 0.7
     rebuild_s: float = 3.0  # performance mode: building the runtime again with other weights
     measured: dict = field(default_factory=dict)  # raw calibration results
 
@@ -346,6 +391,10 @@ class Machine:
 
     def dequant_seconds(self, item):
         return item.work_bytes / self.dequant_Bps
+
+    def lossless_seconds(self, item):
+        """GPU decode of a compressed unit, at every load."""
+        return item.decode_bytes / self.decode_Bps
 
     def save(self, path):
         Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
@@ -376,8 +425,12 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
     Python thread runs ahead of the GPU except at a sync, so a sync is where few slots
     cost: the loader stops after filling them, the disk idles until the GPU catches up.
     ``launch``: seconds the Python thread takes to launch one unit's kernels; with one
-    slot the loader waits that long after every streamed unit before its next read."""
+    slot the loader waits that long after every streamed unit before its next read.
+    A fifth element, ``decode``: seconds of the GPU decode of a compressed unit, on the
+    copy stream after its copy; the computation it runs beside is delayed by
+    ``machine.decode_contention`` of the time they overlap."""
     disk_free = 0.0  # the loader thread: reads one unit at a time
+    busy = []  # the last compute intervals, which a decode may slow down
     copy_free = 0.0  # the copy stream
     compute_free = 0.0
     cpu = 0.0  # the Python thread: launches the blocks, waits for streamed units and syncs
@@ -390,6 +443,7 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
         for unit in units:
             where, nbytes, seconds = unit[:3]
             if where == "resident":
+                busy = busy[-4:] + [(compute_free, compute_free + seconds)]
                 compute_free += seconds
                 cpu += launch
             else:
@@ -405,7 +459,14 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
                 copy_free = copy_start + nbytes / machine.h2d_Bps
                 if where == "disk":
                     staging_free[buffer] = copy_free
-                compute_free = max(compute_free, copy_free) + seconds
+                decode = unit[4] if len(unit) > 4 else 0.0
+                if decode:
+                    low, copy_free = copy_free, copy_free + decode
+                    overlap = sum(max(0.0, min(copy_free, end) - max(low, start)) for start, end in busy)
+                    compute_free += machine.decode_contention * overlap
+                start = max(compute_free, copy_free)
+                compute_free = start + seconds
+                busy = busy[-4:] + [(start, compute_free)]
                 slot_free[slot] = compute_free
                 cpu = slot_released[slot] = max(cpu, ready) + launch  # acquired once loaded, released once launched
             if len(unit) > 3 and unit[3]:
@@ -419,7 +480,9 @@ def _sequential_loads(items, cached, machine):
     total = 0.0
     for item in items:
         read = 0.0 if item.name in cached else item.host_bytes / machine.disk_Bps
-        total += max(read, item.device_bytes / machine.h2d_Bps)
+        # A compressed unit copies its parts (its file bytes), then decodes them.
+        copied = item.host_bytes if item.decode_bytes else item.device_bytes
+        total += max(read, copied / machine.h2d_Bps) + machine.lossless_seconds(item)
     return total
 
 
@@ -501,6 +564,9 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     blocks = inventory.dit + inventory.refiners
     unit_bytes = max(u.device_bytes for u in blocks)
     work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
+    # Compressed weights: each slot is longer than a resident block by its packed region
+    # (counted for every slot asked for, as the runtime does).
+    work += slots * (max(u.slot for u in blocks) - unit_bytes)
     layout = transformer_layout(cap, tokens, inventory.base.device_bytes, unit_bytes, work, len(inventory.dit),
                                 slots=slots, resident=resident,
                                 reserve=lambda t: activation_reserve(t) + group_reserve(t, images))
@@ -525,7 +591,7 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                     "slots": layout["slots"], "staging": staging, "images": images},
         "layout": {"allocator_cap_MiB": cap // MiB, "tokens": tokens, "slots": layout["slots"],
                    "text_slots": text_slots(cap - text_group_reserve(images),
-                                            max(u.device_bytes for u in inventory.text), _text_work(inventory)),
+                                            max(u.slot for u in inventory.text), _text_work(inventory)),
                    "resident_blocks": layout["resident"], "available_MiB": layout["available"] // MiB,
                    "cached_dit_blocks": sum(u in cached for u in inventory.dit),
                    "cached_text_layers": sum(u in cached for u in inventory.text),
@@ -564,19 +630,25 @@ def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_T
     slot and nothing resident, the text encoder with one slot (for a group of
     ``images``, with the other images' state beside)."""
     blocks = inventory.dit + inventory.refiners
-    unit_bytes = max(u.device_bytes for u in blocks)
+    unit_bytes = max(u.slot for u in blocks)
     work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
     tokens = dit_tokens(width, height, caption_tokens)
     transformer = (inventory.base.device_bytes + unit_bytes + work + machine.activation_bytes(tokens)
                    + group_reserve(tokens, images))
-    text = max(u.device_bytes for u in inventory.text) + _text_work(inventory) + TEXT_RESERVE + text_group_reserve(images)
+    text = max(u.slot for u in inventory.text) + _text_work(inventory) + TEXT_RESERVE + text_group_reserve(images)
     need = max(transformer, text) + machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB
     return need / GiB
 
 
 def profile_of(inventory, vae_tiling):
-    return {"dit": "fp8" if inventory.dit_fp8 else "bf16", "text": "fp8" if inventory.text_fp8 else "bf16",
-            "decode": vae_tiling}
+    """The weights of the transformer and of the text encoder (``bf16``, ``lossless``: their
+    compressed copy, exact; ``fp8``) and the decode (``exact``, ``tiles``)."""
+    return {"dit": inventory.weights("dit"), "text": inventory.weights("text"), "decode": vae_tiling}
+
+
+def is_exact(profile):
+    """The original's bits: bf16 weights or their compressed copy, the full-frame decode."""
+    return profile["dit"] != "fp8" and profile["text"] != "fp8" and profile["decode"] == "exact"
 
 
 def loss_of(profile):
@@ -593,7 +665,7 @@ def score(result):
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
          caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
-         prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1):
+         prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1, lossless=None):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``images``: a group of that many images at this size, run together
@@ -613,19 +685,29 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     prompt cache); another one costs a rebuild and starts with empty caches.
     ``slots``: the transformer's streaming slots; None lets the planner choose from 1 to
     ``SLOTS`` (``result["runtime"]["slots"]``, for ``ConsumerRuntime.configure_slots``).
-    ``staging``: the runtime's pinned staging buffers."""
-    if mode == "exact":
+    ``staging``: the runtime's pinned staging buffers.
+
+    ``lossless``: an inventory of the compressed weights (``lossless_inventory``; None:
+    there are none). In both modes each component whose compressed copy is complete
+    is planned with either weights, and the faster wins: both give the original's
+    bits, so the choice has no loss (``result["profile"]`` says ``lossless``). With
+    ``loaded``, the other weights cost a rebuild, as in the performance mode."""
+    if mode not in ("exact", "performance"):
+        raise ValueError(mode)
+    weights = {"bf16": inventory}
+    if lossless is not None:
+        weights["lossless"] = lossless
+    if mode == "performance" and fp8 is not None:
+        weights["fp8"] = fp8
+    dits = [k for k, w in weights.items() if k == "bf16" or w.weights("dit") == k]
+    texts = [k for k, w in weights.items() if k == "bf16" or w.weights("text") == k]
+    if mode == "exact" and dits == texts == ["bf16"]:
         result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
                                caption_tokens, first_image, cached_now, prompt_cache_entries, slots, staging,
                                images)
         result["request"]["mode"] = mode
         return result
-    if mode != "performance":
-        raise ValueError(mode)
-    weights = {"bf16": inventory, "fp8": fp8} if fp8 is not None else {"bf16": inventory}
-    dits = ["bf16"] + (["fp8"] if fp8 is not None and fp8.dit_fp8 else [])
-    texts = ["bf16"] + (["fp8"] if fp8 is not None and fp8.text_fp8 else [])
-    single_tile = len(_tile_shapes(inventory, width, height)) == 1
+    single_tile = mode == "exact" or len(_tile_shapes(inventory, width, height)) == 1
     candidates, refusals = [], []
     for dit in dits:
         for text in texts:
@@ -650,7 +732,9 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         budgets = {"vram_GiB": vram_gib, "ram_GiB": ram_gib}
         raise min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
                                               for key, need in e.needs.items()))
-    best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"])))
+    # Equal scores: the least loss, then the bf16 weights (the reference's own path).
+    best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"]),
+                                          (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
     best["request"]["mode"] = mode
     best["alternatives"] = sorted(({**r["profile"], "total": r["seconds"]["total"]} for r in candidates),
                                   key=lambda a: a["total"])
@@ -679,7 +763,11 @@ def plan_group(inventory, machine, width, height, vram_gib, ram_gib, count, max_
     def plans_of(size):
         plans = []
         for number, images in enumerate(group_sizes(count, size)):
-            later = {"first_image": False, "cached_now": None} if number else {}
+            later = {}
+            if number:  # after the group before: its weights, its cache
+                previous = plans[-1]["profile"]
+                later = {"first_image": False, "cached_now": None,
+                         "loaded": {"dit": previous["dit"], "text": previous["text"]}}
             plans.append(plan(inventory, machine, width, height, vram_gib, ram_gib,
                               **{**options, **later}, images=images))
         return plans
@@ -761,7 +849,7 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
     best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": "exact",
                        "prompt_cached": prompt_cached, "caption_tokens": caption_tokens, "images": images}
     best["profile"] = profile_of(inventory, vae_tiling)
-    best["exact"] = best["profile"] == {"dit": "bf16", "text": "bf16", "decode": "exact"}
+    best["exact"] = is_exact(best["profile"])
     return best
 
 
@@ -780,8 +868,8 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     # each layer runs every prompt in turn while it is on the GPU).
     text = 0.0
     if not prompt_cached:
-        units = [(where(u), u.host_bytes, images * (machine.text_layer_s + machine.dequant_seconds(u)))
-                 for u in inventory.text]
+        units = [(where(u), u.host_bytes, images * (machine.text_layer_s + machine.dequant_seconds(u)), False,
+                  machine.lossless_seconds(u)) for u in inventory.text]
         text = simulate(units, SLOTS, machine, staging=staging)[-1] + images * machine.text_extra_s
 
     # Transformer: resident blocks loaded first, then 8 steps; the first also runs the
@@ -798,15 +886,17 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
         for index, item in enumerate(inventory.dit):
             if first and index == 2:
                 refiner = machine.block_seconds(_round_up(caption_tokens, 32))
-                units += [(where(r), r.host_bytes, images * (refiner + machine.dequant_seconds(r)))
-                          for r in inventory.refiners]
+                units += [(where(r), r.host_bytes, images * (refiner + machine.dequant_seconds(r)), False,
+                           machine.lossless_seconds(r)) for r in inventory.refiners]
             kind = "resident" if item.name in resident else where(item)
             # From the second step on, the context refiners (after the noise refiners)
             # check their inputs bitwise before reusing their output: the Python thread
             # waits for the GPU there (in a group, once per image, the GPU drained each time
             # but for the next image's launch).
             sync = not first and index == len(inventory.refiners) - 1
-            units.append((kind, item.host_bytes, images * (block + machine.dequant_seconds(item)), sync))
+            # A compressed block is decoded once per load, for every image of a group.
+            units.append((kind, item.host_bytes, images * (block + machine.dequant_seconds(item)), sync,
+                          machine.lossless_seconds(item)))
         return units
 
     # A group launches each block once per image, and a streamed block's slot is released
@@ -902,10 +992,53 @@ def fp8_inventory(snapshot, fp8_dir=None):
         return None
 
 
+def lossless_component(snapshot, lossless_dir, component):
+    """The directory of a complete compressed copy of ``component``, or None.
+
+    Complete: ``tools/convert_lossless.py`` wrote ``CONVERSION_LOSSLESS.json`` (its last
+    step) in the format this code decodes, every tensor of the index is there, and
+    every tensor of the bf16 component is there too (compressed or not)."""
+    from .compress import FORMAT
+    directory = Path(lossless_dir) / component
+    try:
+        record = json.loads((directory / "CONVERSION_LOSSLESS.json").read_text(encoding="utf-8"))
+        if record.get("format") != FORMAT:
+            return None
+        stored = index_directory(directory, packed=False)
+        json.loads((directory / "config.json").read_text(encoding="utf-8"))
+        for index in directory.glob("*.index.json"):
+            weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+            if any(name not in stored or Path(stored[name].path).name != shard for name, shard in weight_map.items()):
+                return None
+        refs = gather_packed(stored)
+        if set(index_directory(Path(snapshot) / component, packed=False)) != set(refs):
+            return None
+    except (OSError, ValueError, KeyError):
+        return None
+    return directory if refs else None
+
+
+def lossless_inventory(snapshot, lossless_dir=None):
+    """The inventory of the compressed weights of ``tools/convert_lossless.py`` (default:
+    the snapshot's directory with ``-lossless``), or None when no component is complete.
+    A component without a complete copy keeps the bf16 weights here (``weights()``)."""
+    lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(snapshot) + "-lossless")
+    transformer = lossless_component(snapshot, lossless_dir, "transformer")
+    text_encoder = lossless_component(snapshot, lossless_dir, "text_encoder")
+    if transformer is None and text_encoder is None:
+        return None
+    try:
+        return Inventory.from_snapshot(snapshot, transformer, text_encoder)
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def profile_code(profile):
-    """Short tag of a profile: d = FP8 transformer, x = FP8 text encoder, t = tiled decode."""
+    """Short tag of a profile: d = FP8 transformer, x = FP8 text encoder, t = tiled decode;
+    c = compressed transformer, k = compressed text encoder (both exact)."""
     return (("d" if profile["dit"] == "fp8" else "") + ("x" if profile["text"] == "fp8" else "")
-            + ("t" if profile["decode"] == "tiles" else ""))
+            + ("t" if profile["decode"] == "tiles" else "")
+            + ("c" if profile["dit"] == "lossless" else "") + ("k" if profile["text"] == "lossless" else ""))
 
 
 def table(inventory, machine, width, height, vrams, rams, **options):
@@ -938,6 +1071,9 @@ def main(argv=None):
     parser.add_argument("--table", action="store_true", help="seconds over a grid of VRAM and RAM budgets")
     parser.add_argument("--mode", choices=["exact", "performance"], default="exact")
     parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
+    parser.add_argument("--lossless-dir", type=Path,
+                        help="compressed weights, exact (default: SNAPSHOT-lossless, when complete)")
+    parser.add_argument("--no-lossless", action="store_true", help="plan with the bf16 weights only")
     parser.add_argument("--images", type=int, default=1,
                         help="a group of this many images run together (docs/multi-image.md)")
     parser.add_argument("--json", action="store_true")
@@ -949,13 +1085,16 @@ def main(argv=None):
                "images": args.images}
     if args.mode == "performance":
         options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
+    if not args.no_lossless:
+        options["lossless"] = lossless_inventory(args.snapshot, args.lossless_dir)
     if args.table:
         vrams = [v / 2 for v in range(6, 13)]  # 3.0 .. 6.0
         rams = [4, 6, 8, 10, 12, 16]
         grid = table(inventory, machine, width, height, vrams, rams, **options)
         print(f"{width}x{height}, {args.mode} mode, seconds per image ({machine.name}); rows VRAM GiB, "
               f"columns RAM GiB" + ("; d = FP8 transformer, x = FP8 text encoder, t = tiled decode"
-                                    if args.mode == "performance" else ""))
+                                    if args.mode == "performance" else "")
+              + ("; c = compressed transformer, k = compressed text encoder" if options.get("lossless") else ""))
         print("VRAM " + "".join(f"{r:>8}" for r in rams))
         for vram, row in zip(vrams, grid):
             cells = ["-" if c is None else f"{round(c[0])}{profile_code(c[1])}" for c in row]

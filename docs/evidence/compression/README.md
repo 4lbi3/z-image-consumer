@@ -12,6 +12,12 @@ Format `zic-lossless-bf16/1` (the one in the code):
 - [timing-vast.txt](timing-vast.txt), [compare-t1.txt](compare-t1.txt): `tools/lossless_report.py` of the timing runs (bf16 then compressed for each budget, `--no-step-hashes`), and their comparison.
 - [manifests.tgz](manifests.tgz): the 81 manifests of those runs. The GPU's UUID is withheld (`GPU-(UUID withheld)`); nothing else was changed.
 
+The planner's choice (after groups of images were merged):
+- [planner/planner-p1.txt](planner/planner-p1.txt): `tools/group_report.py` of the runs: for each group, measured and predicted time, the weights the planner chose and its prediction for the others (that one includes the rebuild and the empty caches of a switch).
+- [planner/compare-p1.txt](planner/compare-p1.txt): `compare_runs.py` of every run against the references: 43/43 identical.
+- [planner/planner_matrix.sh.txt](planner/planner_matrix.sh.txt): the script (each capture under `gpu.sh`: the LOCK file and the shared flock), run as `planner_matrix.sh p1 auto "a512:5.5:6:1:I4 a512g2:5.5:6:2:I6 a512g4:5.5:6:4:I8 c1024:5.5:8:1:hanfu,cat,anime-1024 c1024g2:5.5:8:2:J4"`, then `bf16 "a512g2:..."` and `lossless "a512g4:... c1024g2:..."` (I4: cat, portrait, landscape, anime at 512; I6 adds food and macro; I8 hanfu and interior; J4: cat, anime, portrait, landscape at 1024). [planner/logs](planner/logs) has each capture's output.
+- [planner/manifests.tgz](planner/manifests.tgz): their 43 manifests, the GPU's UUID withheld.
+
 Phase 1–2 (first format, 0.19 bit of overhead per value; superseded):
 - [ratios-transformer.json](ratios-transformer.json), [ratios-text.json](ratios-text.json): `tools/compress_probe.py ratios`, the size of every unit.
 - [gpu-layers15.json](gpu-layers15.json): the first GPU decode of one block.

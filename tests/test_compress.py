@@ -108,6 +108,17 @@ class RoundTrip(unittest.TestCase):
         words = -(-int(lengths.sum()) // 32) + compress.PADDING_WORDS
         self.assertEqual(compressed.words.numel(), words)
 
+    def test_parts_of_another_size_are_refused(self):
+        # The GPU decoder trusts the sizes: parts that do not match the output are refused first.
+        tensor = (torch.randn(70000) * 0.02).to(torch.bfloat16)
+        parts = compress.encode(tensor).parts()
+        out = torch.empty(70000, dtype=torch.bfloat16)
+        self.assertEqual(compress.check_parts(out, parts), (70000, 2))
+        with self.assertRaises(ValueError):
+            compress.check_parts(torch.empty(70002, dtype=torch.bfloat16), parts)
+        with self.assertRaises(ValueError):
+            compress.check_parts(out, {**parts, "lengths": parts["lengths"][:-1]})
+
     def test_a_flipped_bit_changes_the_output(self):
         # Negative control: the CPU decoder reads the stored bits, not the source.
         torch.manual_seed(3)
