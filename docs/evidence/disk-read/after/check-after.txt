@@ -1,0 +1,5 @@
+disk_free_GB: 99.9
+compressed_weights: transformer
+compressed_weights_room: text_encoder
+weights_pieces: text_encoder 120, transformer 432, vae 61, transformer (compressed) 65
+ok: this computer can run it
