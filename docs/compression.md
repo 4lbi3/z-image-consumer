@@ -214,7 +214,7 @@ How to read it:
 - **The bf16 weights at 512² are 40% slower than predicted.**
   - The runtime's own counters show the bf16 blocks read at 1.52–1.59 GB/s (52.8 GB in 33–35 s per image). The compressed ones read at 2.2 GB/s. The profile says 2.39 GB/s.
   - The repeat, with 12 GB of RAM free instead of 2.6, gave the same result, so RAM pressure is not the cause.
-  - Not explained yet. One possibility is the layout on disk: the bf16 shards were downloaded, while the converter wrote the compressed copy in one pass. This was not checked.
+  - The cause is the layout on the disk. The laptop's bf16 shards are stored in thousands of pieces of about 0.3 MiB; the converter wrote the compressed copy in one pass, in pieces of over 100 MiB ([disk-read.md](disk-read.md)).
   - The planner therefore underestimates the gain on this laptop, which does not change its choice.
 - **The laptop drifts.** In the repeats, the same 1024² runs took 7% longer (33.13 → 35.52, 27.97 → 30.12 s), with the GPU at 78 °C. At 1024² one run per side cannot resolve a difference under about 10%.
 - **The predictions are 3–16% low** wherever the disk is not the limit, as with the acceptance profile ([budget.md](budget.md#on-the-laptop)).

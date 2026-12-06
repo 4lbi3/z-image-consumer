@@ -108,6 +108,35 @@ class Check(unittest.TestCase):
         self.assertTrue(found.ok)
         self.assertTrue(any("VRAM" in w for w in found.warnings))
 
+    def test_weights_in_small_pieces_are_a_warning(self):
+        # The laptop's snapshot: the transformer in 14615 pieces of 0.8 MiB, its compressed copy in 65.
+        pieces = {"transformer": (12_309_873_792, 14615), "transformer (compressed)": (8_265_610_084, 65)}
+        found = assess(True, (8, 6), BUILD, 6 * GiB, "GPU", "13.2", 100 * GB, True, 0, None, pieces)
+        self.assertTrue(found.ok)
+        self.assertEqual(found.facts["weights_pieces"], "transformer 14615, transformer (compressed) 65")
+        [warning] = [w for w in found.warnings if "pieces" in w]
+        self.assertIn("transformer (14615 pieces", warning)
+        self.assertNotIn("compressed", warning)
+        # Large pieces, or a system that cannot tell: nothing said.
+        for quiet in ({"transformer": (12_309_873_792, 139)}, None):
+            found = assess(True, (8, 6), BUILD, 6 * GiB, "GPU", "13.2", 100 * GB, True, 0, None, quiet)
+            self.assertFalse([w for w in found.warnings if "pieces" in w])
+
+    def test_pieces_from_fsutil(self):
+        import os
+        from zimage_consumer import fileio
+        english = ("VCN: 0x0        Clusters: 0x60       LCN: 0x591b2dc\r\n"
+                   "VCN: 0x60       Clusters: 0x63       LCN: 0x833ee1c\r\n")
+        italian = english.replace("Clusters", "Cluster")
+        refused = "Errore 5: Accesso negato."
+        for text, expected in ((english, [(0, 0x60 * 4096), (0x60 * 4096, 0x63 * 4096)]),
+                               (italian, [(0, 0x60 * 4096), (0x60 * 4096, 0x63 * 4096)]), (refused, None)):
+            with mock.patch.object(fileio.os, "name", "nt"), \
+                    mock.patch.object(fileio.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                self.assertEqual(fileio.extents("x", cluster=4096), expected)
+        if os.name != "nt":
+            self.assertIsNone(fileio.extents("x"))
+
 
 if __name__ == "__main__":
     unittest.main()

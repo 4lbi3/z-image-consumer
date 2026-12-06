@@ -323,6 +323,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
 | [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group (experimental) |
+| [docs/disk-read.md](docs/disk-read.md) | Why weight files in small pieces on the disk read slowly, and the fix |
 
 ## Roadmap
 

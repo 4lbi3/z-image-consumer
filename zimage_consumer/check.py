@@ -14,6 +14,10 @@
   optional and exact, docs/compression.md) takes 8.3 GB more for the transformer and
   5.7 GB for the text encoder, beside the bf16 snapshot: said when the disk cannot
   hold it after the download.
+- **Pieces on the disk** (Windows). A weight file stored in many small pieces reads about a
+  third slower, unbuffered, even on an SSD: 1.4 GB/s against 2.1 for the same bytes in large
+  pieces, on the laptop (docs/disk-read.md). Said when a component's files average under
+  2 MiB per piece, with the fix: a fresh copy of each file put in its place.
 
 ``python -m zimage_consumer check`` prints the findings; exit status 1 when a problem
 stops it from running.
@@ -36,6 +40,9 @@ VALIDATED = "RTX 3060 Laptop 6 GB (Windows 11) and RTX 3060 12 GB (Linux), both 
 # measured 8.27 GB for the transformer; the text encoder's layers 4.93 GB plus its
 # embeddings and norms, which stay bf16 (0.78 GB).
 LOSSLESS_BYTES = {"transformer": int(8.3 * GB), "text_encoder": int(5.75 * GB)}
+# Weight files whose pieces on the disk average less than this read about a third slower
+# (docs/disk-read.md: 0.3 MiB pieces 1.4 GB/s, 17 MiB pieces 2.1 GB/s, unbuffered, the laptop's SSD).
+SMALL_PIECES_BYTES = 2 * 2**20
 LOSSLESS_KEEP_FREE = 2**30  # tools/convert_lossless.py --keep-free-gib default
 
 
@@ -51,7 +58,8 @@ class Findings:
 
 
 def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name="", cuda_version=None,
-           free_disk_bytes=None, weights_present=False, downloaded_bytes=0, lossless_present=None):
+           free_disk_bytes=None, weights_present=False, downloaded_bytes=0, lossless_present=None,
+           pieces=None):
     """The findings for a GPU and a disk, without touching either (testable).
 
     ``weights_present``: the download is complete. ``downloaded_bytes``: what an
@@ -113,6 +121,15 @@ def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name=""
                         f"disk {'will have' if need else 'has'} {max(0, after) / GB:.1f} GB free")
                 else:
                     found.facts["compressed_weights_room"] = ", ".join(fits) or "none"
+    if pieces:
+        found.facts["weights_pieces"] = ", ".join(f"{name} {count}" for name, (_, count) in pieces.items())
+        slow = {name: (size, count) for name, (size, count) in pieces.items() if count and size / count < SMALL_PIECES_BYTES}
+        if slow:
+            found.warnings.append(
+                "the weight files of " + ", ".join(f"{name} ({count} pieces, {size / count / 2**20:.1f} MiB each on "
+                                                   f"average)" for name, (size, count) in slow.items())
+                + " are stored in small pieces on the disk: they read about a third slower. A copy of each file, "
+                "written in one go and put in its place, reads at full speed (docs/disk-read.md)")
     return found
 
 
@@ -155,6 +172,24 @@ def download_state(snapshot, staging=None):
     return complete, held
 
 
+def pieces_state(snapshot):
+    """Per weight directory of the snapshot (and of its compressed copy), ``(bytes, pieces)``
+    of its ``*.safetensors`` files on the disk; None where the system cannot tell (not Windows)."""
+    from pathlib import Path
+    from .fileio import extents
+    found = {}
+    for root, suffix in ((Path(snapshot), ""), (Path(str(snapshot) + "-lossless"), " (compressed)")):
+        for directory in sorted(p for p in root.glob("*") if p.is_dir()):
+            files = sorted(directory.glob("*.safetensors"))
+            if not files:
+                continue
+            counts = [extents(f) for f in files]
+            if any(c is None for c in counts):
+                return None
+            found[directory.name + suffix] = (sum(f.stat().st_size for f in files), sum(len(c) for c in counts))
+    return found
+
+
 def lossless_state(snapshot):
     """The components whose compressed copy (SNAPSHOT-lossless) is complete."""
     from pathlib import Path
@@ -175,12 +210,13 @@ def run(snapshot="models/Z-Image-Turbo", staging=None):
     free = shutil.disk_usage(existing if existing.exists() else ".").free
     complete, held = download_state(snapshot, staging)
     lossless = lossless_state(snapshot) if complete else []
+    pieces = pieces_state(snapshot) if complete else None
     if not torch.cuda.is_available():
         return assess(False, cuda_version=torch.version.cuda, free_disk_bytes=free, weights_present=complete,
-                      downloaded_bytes=held, lossless_present=lossless)
+                      downloaded_bytes=held, lossless_present=lossless, pieces=pieces)
     properties = torch.cuda.get_device_properties(0)
     return assess(True, (properties.major, properties.minor), torch.cuda.get_arch_list(), properties.total_memory,
-                  properties.name, torch.version.cuda, free, complete, held, lossless)
+                  properties.name, torch.version.cuda, free, complete, held, lossless, pieces)
 
 
 def report(found):
