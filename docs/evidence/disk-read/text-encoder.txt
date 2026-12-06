@@ -1,0 +1,7 @@
+# text encoder shards 1 and 2 (not copied): pieces and whole-file unbuffered reads, twice
+Z-Image-Turbo/text_encoder/model-00001-of-00003.safetensors: 3.96 GB, 8066 fragments, median 0.38 MiB
+Z-Image-Turbo/text_encoder/model-00002-of-00003.safetensors: 3.99 GB, 8455 fragments, median 0.31 MiB
+Z-Image-Turbo/model-00001-of-00003.safetensors: 3.96 GB in 2.7 s = 1.48 GB/s, 8066 fragments; by tenth [1.49, 1.45, 1.05, 1.28, 1.65, 1.66, 1.7, 1.76, 1.84, 1.65]
+Z-Image-Turbo/model-00002-of-00003.safetensors: 3.99 GB in 4.3 s = 0.92 GB/s, 8455 fragments; by tenth [0.65, 1.39, 1.17, 0.91, 0.97, 0.96, 0.91, 0.94, 0.88, 0.86]
+Z-Image-Turbo/model-00001-of-00003.safetensors: 3.96 GB in 3.8 s = 1.05 GB/s, 8066 fragments; by tenth [1.53, 1.65, 1.09, 0.88, 0.93, 1.02, 1.02, 1.02, 1.06, 0.9]
+Z-Image-Turbo/model-00002-of-00003.safetensors: 3.99 GB in 2.6 s = 1.56 GB/s, 8455 fragments; by tenth [1.58, 1.53, 1.33, 1.55, 1.72, 1.68, 1.58, 1.65, 1.61, 1.57]

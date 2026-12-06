@@ -1,0 +1,11 @@
+# before the contiguous copy: SHA-256 and pieces of the originals
+d951913d91e986f773fdc91068c899bb05e509c35d3b966a42cc2d09615fd1ab *models/Z-Image-Turbo/transformer/diffusion_pytorch_model-00001-of-00003.safetensors
+3a729995f12c2167215e8034320e5888caad95290feb6a95245b3095f7baeae7 *models/Z-Image-Turbo/transformer/diffusion_pytorch_model-00002-of-00003.safetensors
+f55225d74a9e0d8208c8a5f9c9e22e35af00caac150b67316e4205f579de15ef *models/Z-Image-Turbo/transformer/diffusion_pytorch_model-00003-of-00003.safetensors
+328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223 *models/Z-Image-Turbo/text_encoder/model-00001-of-00003.safetensors
+6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5 *models/Z-Image-Turbo/text_encoder/model-00002-of-00003.safetensors
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00001-of-00003.safetensors: 4.99 GB, 890 fragments, median 2.77 MiB
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00002-of-00003.safetensors: 4.99 GB, 9384 fragments, median 0.25 MiB
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00003-of-00003.safetensors: 2.34 GB, 4341 fragments, median 0.31 MiB
+Z-Image-Turbo/text_encoder/model-00001-of-00003.safetensors: 3.96 GB, 8066 fragments, median 0.38 MiB
+Z-Image-Turbo/text_encoder/model-00002-of-00003.safetensors: 3.99 GB, 8455 fragments, median 0.31 MiB

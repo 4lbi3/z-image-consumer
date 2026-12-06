@@ -128,8 +128,10 @@ def assess(cuda_available, capability=None, arch_list=(), total_bytes=0, name=""
             found.warnings.append(
                 "the weight files of " + ", ".join(f"{name} ({count} pieces, {size / count / 2**20:.1f} MiB each on "
                                                    f"average)" for name, (size, count) in slow.items())
-                + " are stored in small pieces on the disk: they read about a third slower. A copy of each file, "
-                "written in one go and put in its place, reads at full speed (docs/disk-read.md)")
+                + " are stored in small pieces on the disk: they read about a third slower. Nothing is changed "
+                "here; to fix it, copy each file, check that the copy has the same SHA-256 and put it in the "
+                "original's place, or defragment the drive (`defrag C: /D` as administrator; Windows' "
+                "'Optimize drives' usually only trims an SSD). See docs/disk-read.md")
     return found
 
 

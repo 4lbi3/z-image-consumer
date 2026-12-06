@@ -34,6 +34,27 @@ The speed of a block follows the number of its pieces. The same holds inside one
 
 The whole copy read at 2.50 GB/s. The copy was then deleted. Every run is in [results.jsonl](evidence/disk-read/results.jsonl), one JSON line each; the copy is `shard3-copy`.
 
+**The proof on images.** The copy was a whole snapshot, `models/Z-Image-Turbo-contig`:
+- every file is a hard link to the original (no space, never opened for writing), except the three transformer shards;
+- those are fresh sequential copies with the same SHA-256 as the originals. They came in 179, 60 and 13 pieces, against 890, 9,384 and 4,341.
+
+Block by block, alternately, the copy read at 2.00–2.41 GB/s and the original at 1.63–1.96 ([blocks-contig.txt](evidence/disk-read/blocks-contig.txt)). The first two rounds, right after the 12 GB were written, were slower for both: the SSD was still busy with the writes.
+
+Then LA-bf16 (512², 5.5 / 6 GiB, the profile of the laptop test, 4 images) ran three times, one GPU job at a time: original, copy, original ([la/timing.txt](evidence/disk-read/la/timing.txt)). Warm seconds per image:
+
+| Snapshot | Measured | Predicted | Disk, per image |
+|---|---:|---:|---:|
+| original, before | 28.48 | 22.7 | 1.75–1.81 GB/s |
+| **contiguous transformer** | **23.22** | 22.7 | 2.27–2.30 GB/s |
+| original, after | 28.70 | 22.7 | 1.62–1.92 GB/s |
+
+- **With contiguous files the prediction holds, within 2.3%.** The image takes 19% less time: 23.2 s against 28.5–28.7.
+- **All 12 PNGs are identical** to each other and to the laptop test's LA-bf16.
+- **The original is faster today than in the laptop test** (28.5 against 31.8 s), and its disk varies from run to run. The pieces make the disk speed depend on the moment as well as on the file.
+- **The copy was then removed, directory entries only.** The originals' SHA-256 and piece counts are unchanged ([originals-before.txt](evidence/disk-read/originals-before.txt), [originals-after.txt](evidence/disk-read/originals-after.txt)).
+
+**The text encoder** has the same problem: shards 1 and 2 are in 8,066 and 8,455 pieces (0.3–0.4 MiB median). Read whole, they go at 0.92–1.56 GB/s ([text-encoder.txt](evidence/disk-read/text-encoder.txt)). They were not copied. The text encoder streams only during the encode, about 4.4 s of a 512² image; its share of the gain was not measured.
+
 **Hypotheses ruled out:**
 - **The access pattern.** The runtime already reads each block's tensors as one request per span (ranges merged across gaps up to 1 MiB). Splitting the spans into 2 or 4 parallel requests of 32 or 16 MiB does not help: bf16 1.61–1.62 GB/s, compressed 2.31–2.38 ([blocks-threads.txt](evidence/disk-read/blocks-threads.txt)).
 - **Flags, filter drivers, the partition.** The files have only the Archive attribute: they are not compressed and not sparse. The fast copy sits on the same disk, under the same antivirus and filters.
@@ -63,8 +84,10 @@ So the cause is in how those files were put on that disk, not in our code.
 
 ## The fix, on the user's side
 
+`check` only advises: nothing is rewritten automatically.
+
 Rewrite each fragmented file in one pass and put the copy in its place. NTFS then gives it the largest free pieces it has, and a plain copy is enough. Check that the copy's SHA-256 equals the original's before replacing it.
 
 - Leave free space at least as large as the largest file (5 GB).
 - On a nearly full disk the copy still comes in pieces of about 10 MiB, which is enough: 2.1–2.5 GB/s.
-- Windows' "Optimize drives" does not defragment an SSD by default. `defrag /D` needs administrator rights.
+- Alternatively, defragment the drive: `defrag C: /D` from an administrator prompt. Windows' "Optimize drives" usually only trims an SSD.
