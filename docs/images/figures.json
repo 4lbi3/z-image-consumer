@@ -1,0 +1,477 @@
+{
+ "equivalence": [
+  {
+   "id": "hanfu-1024-s42",
+   "size": "1024x1024",
+   "pixels_sha256": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
+   "original": {
+    "image": "docs/images/eq-hanfu-1024-s42-original.jpg",
+    "seconds": 212.563
+   },
+   "ours": {
+    "image": "docs/images/eq-hanfu-1024-s42-ours.jpg",
+    "seconds": 37.203,
+    "vram_budget_gib": 5.8
+   },
+   "difference": {
+    "image": "docs/images/eq-hanfu-1024-s42-difference.jpg",
+    "values_differ": 0
+   }
+  },
+  {
+   "id": "neon_sign-wide-s42",
+   "size": "1344x768",
+   "pixels_sha256": "97861f45ceaad246fe249cbe8be029a062048181dd3621965453480cef7b07a6",
+   "original": {
+    "image": "docs/images/eq-neon_sign-wide-s42-original.jpg",
+    "seconds": 183.265
+   },
+   "ours": {
+    "image": "docs/images/eq-neon_sign-wide-s42-ours.jpg",
+    "seconds": 32.343,
+    "vram_budget_gib": 5.8
+   },
+   "difference": {
+    "image": "docs/images/eq-neon_sign-wide-s42-difference.jpg",
+    "values_differ": 0
+   }
+  },
+  {
+   "id": "cat-1024-s42",
+   "size": "1024x1024",
+   "pixels_sha256": "99471412e827d717ac2552d8acd213ae590990319610ec42bca4c1309b8313cc",
+   "original": {
+    "image": false,
+    "seconds": 185.328
+   },
+   "ours": {
+    "image": false,
+    "seconds": 32.219,
+    "vram_budget_gib": 5.8
+   },
+   "difference": {
+    "image": false,
+    "values_differ": 0
+   }
+  },
+  {
+   "id": "chinese_poster-512-s42",
+   "size": "512x512",
+   "pixels_sha256": "9d87fdeea612e1069b46b4e27f256c35561aa29f8b93552e0118755e178b18c9",
+   "original": {
+    "image": false,
+    "seconds": 168.812
+   },
+   "ours": {
+    "image": false,
+    "seconds": 22.859,
+    "vram_budget_gib": 5.8
+   },
+   "difference": {
+    "image": false,
+    "values_differ": 0
+   }
+  }
+ ],
+ "fp8_pair": {
+  "exact_equals_original": true,
+  "psnr_db": 22.3,
+  "pixels_over_16": 0.18,
+  "exact": {
+   "image": "docs/images/fp8-exact.jpg",
+   "seconds": 50.453
+  },
+  "fp8": {
+   "image": "docs/images/fp8-fp8.jpg",
+   "seconds": 33.859
+  },
+  "difference": "docs/images/fp8-difference.jpg",
+  "crop": "docs/images/fp8-detail.jpg"
+ },
+ "ui_pairs": [
+  {
+   "size": "512x512",
+   "psnr_db": 22.7,
+   "exact": {
+    "image": "docs/images/pair-20261206-065210-42-exact.jpg",
+    "seconds": 32.99,
+    "profile": {
+     "dit": "bf16",
+     "text": "bf16",
+     "decode": "exact"
+    }
+   },
+   "performance": {
+    "image": "docs/images/pair-20261206-065210-42-performance.jpg",
+    "seconds": 11.39,
+    "profile": {
+     "dit": "fp8",
+     "text": "fp8",
+     "decode": "exact"
+    }
+   },
+   "difference": "docs/images/pair-20261206-065210-42-difference.jpg"
+  },
+  {
+   "size": "512x512",
+   "psnr_db": 16.8,
+   "exact": {
+    "image": "docs/images/pair-20261206-070212-42-exact.jpg",
+    "seconds": 30.06,
+    "profile": {
+     "dit": "bf16",
+     "text": "bf16",
+     "decode": "exact"
+    }
+   },
+   "performance": {
+    "image": "docs/images/pair-20261206-070212-42-performance.jpg",
+    "seconds": 11.33,
+    "profile": {
+     "dit": "fp8",
+     "text": "fp8",
+     "decode": "exact"
+    }
+   },
+   "difference": "docs/images/pair-20261206-070212-42-difference.jpg"
+  }
+ ],
+ "gallery": [
+  {
+   "image": "docs/images/gallery-20261206-064532-42.jpg",
+   "prompt": "a red fox in fresh snow at dawn",
+   "size": "1024x1024",
+   "mode": "exact",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "bf16",
+    "text": "bf16",
+    "decode": "exact"
+   },
+   "exact": true,
+   "seconds": {
+    "load": 1.16,
+    "encode": 10.0,
+    "denoise": 30.88,
+    "decode": 1.61,
+    "total": 43.8
+   },
+   "predicted_seconds": 39.16,
+   "memory": {
+    "torch_max_allocated_GiB": 3.86,
+    "torch_max_reserved_GiB": 3.96,
+    "ram_cache_GiB": 4.82,
+    "process_rss_GiB": 7.09
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-065458-42.jpg",
+   "prompt": "Ritratto digitale di un samurai con armatura tecnologica, fusione tra incisione giapponese ukiyo-e e stile cyberpunk, luci al neon blu e rosa, dettagli nitidi",
+   "size": "1024x1024",
+   "mode": "exact",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "bf16",
+    "text": "bf16",
+    "decode": "exact"
+   },
+   "exact": true,
+   "seconds": {
+    "load": 0.0,
+    "encode": 5.86,
+    "denoise": 26.03,
+    "decode": 1.33,
+    "total": 33.31
+   },
+   "predicted_seconds": 32.78,
+   "memory": {
+    "torch_max_allocated_GiB": 3.87,
+    "torch_max_reserved_GiB": 3.96,
+    "ram_cache_GiB": 4.83,
+    "process_rss_GiB": 7.14
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-065358-42.jpg",
+   "prompt": "Illustrazione 3D morbida e colorata di un piccolo robot amichevole seduto a un tavolo mentre disegna un progetto, illuminazione calda da studio, stile Pixar",
+   "size": "1024x1024",
+   "mode": "exact",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "bf16",
+    "text": "bf16",
+    "decode": "exact"
+   },
+   "exact": true,
+   "seconds": {
+    "load": 0.0,
+    "encode": 5.89,
+    "denoise": 26.05,
+    "decode": 1.33,
+    "total": 33.38
+   },
+   "predicted_seconds": 32.78,
+   "memory": {
+    "torch_max_allocated_GiB": 3.87,
+    "torch_max_reserved_GiB": 3.96,
+    "ram_cache_GiB": 4.83,
+    "process_rss_GiB": 7.13
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-070411-42.jpg",
+   "prompt": "Render 3D fotorealistico di un fucile al plasma futuristico con dettagli in metallo usurato e nucleo energetico blu luminoso, vista laterale ortogonale, ombre morbide, isolato su sfondo neutro",
+   "size": "1536x1536",
+   "mode": "exact",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "bf16",
+    "text": "bf16",
+    "decode": "exact"
+   },
+   "exact": true,
+   "seconds": {
+    "load": 0.22,
+    "encode": 1.38,
+    "denoise": 63.05,
+    "decode": 5.7,
+    "total": 70.44
+   },
+   "predicted_seconds": 67.53,
+   "memory": {
+    "torch_max_allocated_GiB": 3.48,
+    "torch_max_reserved_GiB": 3.72,
+    "ram_cache_GiB": 3.82,
+    "process_rss_GiB": 5.07
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-070558-42.jpg",
+   "prompt": "Asset per videogioco in vista isometrica di una fucina medievale in pietra e legno con incudine all'esterno e tetto in tegole rosse, stile diorama dettagliato, luce solare calda, isolato su sfondo bianco",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.02,
+    "encode": 1.28,
+    "denoise": 25.78,
+    "decode": 1.92,
+    "total": 29.12
+   },
+   "predicted_seconds": 29.42,
+   "memory": {
+    "torch_max_allocated_GiB": 3.71,
+    "torch_max_reserved_GiB": 3.8,
+    "ram_cache_GiB": 4.92,
+    "process_rss_GiB": 5.82
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-071225-42.jpg",
+   "prompt": "Asset 3D low poly di un golem di pietra con cristalli viola sulla schiena, stile minimalista geometrico, ombreggiature nette, figura intera centrata su sfondo bianco",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 0.55,
+    "denoise": 26.01,
+    "decode": 1.59,
+    "total": 28.26
+   },
+   "predicted_seconds": 28.24,
+   "memory": {
+    "torch_max_allocated_GiB": 2.18,
+    "torch_max_reserved_GiB": 2.35,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.32
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-070737-42.jpg",
+   "prompt": "Sprite in pixel art 32x32 di un piccolo slime verde con corona d'oro, vista frontale, stile RPG classico SNES, contorni scuri ben definiti, isolato su sfondo tinta unita",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 5.5,
+   "ram_gib": 7.5,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.41,
+    "denoise": 8.2,
+    "decode": 0.58,
+    "total": 11.31
+   },
+   "predicted_seconds": 11.79,
+   "memory": {
+    "torch_max_allocated_GiB": 3.86,
+    "torch_max_reserved_GiB": 3.88,
+    "ram_cache_GiB": 4.92,
+    "process_rss_GiB": 5.8
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-071400-42.jpg",
+   "prompt": "Render 3D stilizzato di una strega giovane con cappello a punta storto e bastone runico luminoso, stile Pixar e Fortnite, materiali morbidi, illuminazione a tre punti da studio, isolato su sfondo grigio scuro",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.39,
+    "denoise": 8.78,
+    "decode": 0.5,
+    "total": 11.81
+   },
+   "predicted_seconds": 12.19,
+   "memory": {
+    "torch_max_allocated_GiB": 2.34,
+    "torch_max_reserved_GiB": 2.37,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.33
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-072036-42.jpg",
+   "prompt": "A surreal editorial photograph of a glass greenhouse floating above calm ocean water at dusk, lush tropical ferns inside and snow-dusted pine trees right outside the glass, warm interior glow contrasting with cool twilight blue tones.",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.25,
+    "denoise": 8.78,
+    "decode": 0.5,
+    "total": 11.69
+   },
+   "predicted_seconds": 12.06,
+   "memory": {
+    "torch_max_allocated_GiB": 2.34,
+    "torch_max_reserved_GiB": 2.37,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.34
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-072059-42.jpg",
+   "prompt": "A cozy editorial gouache illustration of a small alpine cabin at twilight with warm light glowing from the windows, tall pine trees, gentle snowfall, textured brushstrokes, muted forest greens and warm amber tones.",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.52,
+    "denoise": 9.08,
+    "decode": 0.53,
+    "total": 12.26
+   },
+   "predicted_seconds": 12.06,
+   "memory": {
+    "torch_max_allocated_GiB": 2.34,
+    "torch_max_reserved_GiB": 2.37,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.35
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-072251-42.jpg",
+   "prompt": "A high-quality studio photograph of a pug intently playing chess against a chimpanzee. The pug is wearing a tiny tweed jacket and has a monocle perched on its nose. The chessboard is antique and intricately carved. The lighting is soft and dramatic.",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.42,
+    "denoise": 8.75,
+    "decode": 0.5,
+    "total": 11.83
+   },
+   "predicted_seconds": 12.06,
+   "memory": {
+    "torch_max_allocated_GiB": 2.34,
+    "torch_max_reserved_GiB": 2.37,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.34
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261206-072317-42.jpg",
+   "prompt": "A professional-grade action shot of a penguin riding a roller coaster. The penguin is wearing a helmet and goggles, and its flippers are raised in the air in excitement. The roller coaster is speeding through a colorful amusement park. The photo should capture the thrill and absurdity of the moment.",
+   "size": "512x512",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "fp8",
+    "text": "fp8",
+    "decode": "exact"
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.44,
+    "denoise": 8.81,
+    "decode": 0.5,
+    "total": 11.88
+   },
+   "predicted_seconds": 12.19,
+   "memory": {
+    "torch_max_allocated_GiB": 2.34,
+    "torch_max_reserved_GiB": 2.37,
+    "ram_cache_GiB": 3.42,
+    "process_rss_GiB": 4.35
+   }
+  }
+ ]
+}

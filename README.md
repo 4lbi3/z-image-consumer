@@ -19,6 +19,23 @@ Two modes:
 - **Exact**: bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
 - **Performance**: before each image the planner may choose FP8 weights for the transformer and the text encoder, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact.
 
+## Gallery
+
+Images made with the web UI on the target laptop (RTX 3060 Laptop 6 GB), seed 42. Under each:
+its prompt, abridged; size and mode; the VRAM / RAM budget; the time from the request to the
+PNG in the running server (the first image of a process also builds the runtime, a few
+seconds). The PNGs record all of it. The planner's estimate was within 5% of each time but the
+fox's, the first image of its process (39 s planned, 44 s taken). The copies here are reduced JPEGs.
+
+<table>
+<tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-064532-42.jpg" width="100%" alt=""><br><sub><i>a red fox in fresh snow at dawn</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>43.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065458-42.jpg" width="100%" alt=""><br><sub><i>Ritratto digitale di un samurai con armatura tecnologica…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065358-42.jpg" width="100%" alt=""><br><sub><i>Illustrazione 3D morbida e colorata di un piccolo robot…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.4 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070411-42.jpg" width="100%" alt=""><br><sub><i>Render 3D fotorealistico di un fucile al plasma futuristico con…</i><br>1536² · exact<br>budget 5.5 / 7.5 GiB · <b>70.4 s</b></sub></td></tr>
+<tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070558-42.jpg" width="100%" alt=""><br><sub><i>Asset per videogioco in vista isometrica di una fucina…</i><br>1024² · performance (FP8)<br>budget 5.5 / 7.5 GiB · <b>29.1 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-071225-42.jpg" width="100%" alt=""><br><sub><i>Asset 3D low poly di un golem di pietra con cristalli viola…</i><br>1024² · performance (FP8)<br>budget 4 / 6 GiB · <b>28.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070737-42.jpg" width="100%" alt=""><br><sub><i>Sprite in pixel art 32x32 di un piccolo slime verde con corona…</i><br>512² · performance (FP8)<br>budget 5.5 / 7.5 GiB · <b>11.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-071400-42.jpg" width="100%" alt=""><br><sub><i>Render 3D stilizzato di una strega giovane con cappello a punta…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.8 s</b></sub></td></tr>
+<tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072036-42.jpg" width="100%" alt=""><br><sub><i>A surreal editorial photograph of a glass greenhouse floating…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.7 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072059-42.jpg" width="100%" alt=""><br><sub><i>A cozy editorial gouache illustration of a small alpine cabin…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>12.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072251-42.jpg" width="100%" alt=""><br><sub><i>A high-quality studio photograph of a pug intently playing…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072317-42.jpg" width="100%" alt=""><br><sub><i>A professional-grade action shot of a penguin riding a roller…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.9 s</b></sub></td></tr>
+</table>
+
+Exact images are the original pipeline's bits ([how that is checked](#how-exact-is-verified));
+performance images are a close variant ([exact against performance](#exact-against-performance)).
+
 ## Requirements
 
 - **GPU:** an NVIDIA card with at least 6 GB of VRAM, Turing (RTX 20) or newer. The pinned PyTorch is built for CUDA 13.2, which dropped Maxwell, Pascal and Volta (GTX 900, GTX 10, Titan V): those cards cannot run it. The model computes in bf16, native from Ampere (RTX 30) on; on Turing it is emulated, slower and untested.
@@ -116,6 +133,40 @@ reach it. In the page:
 
 The first image also loads the runtime, so it takes a few seconds more. Stop the server with Ctrl+C in the terminal.
 
+![The web UI on the laptop](docs/images/ui-page.png)
+
+- **Left, the request.** The prompt; the size (presets or any multiple of 16 from 256 to
+  2048); the seed, with a dice for a random one; the mode.
+- **Budget.** Two sliders, for the VRAM and the RAM the whole process may use. Under each,
+  what the device has, what is free now, and the least this size needs. *All free*, *Light*
+  and *Least* set both at once.
+- **Estimated time.** The planner's answer, before anything runs, updated as the sliders
+  move: the time and its parts, the VRAM and RAM peaks against the budgets, what it keeps
+  where. A badge says *Bit-exact* or *Approximate*; another whether the time goes to
+  computing or to reading weights from the disk.
+- **Right, the image.** The newest image, or the one picked in the history below. While an
+  image is made, the bar shows the step and the time against the estimate; *Cancel* stops
+  it. More requests wait in a queue.
+- **Under the image.** Its prompt, size, seed, mode, the time taken against the planned,
+  the budgets, and the SHA-256 of its pixels (click to copy: the value to compare with a run
+  of the original). *Use these settings* puts them back in the form; *Open PNG* opens the
+  file, with all of it in its metadata.
+
+The planner's panel for the same 1024² prompt under four budgets:
+
+![The planner under four budgets](docs/images/ui-planner.png)
+
+1. Exact with VRAM / RAM 5.5 / 7.5 GiB: about 39 s, bit-exact.
+2. Performance, the same budget: the planner takes the FP8 weights, which save time here,
+   and says so (*Approximate*, *Transformer: FP8*, *Text encoder: FP8*).
+3. Exact with the VRAM at the least this size needs (2.5 GiB): still bit-exact, about 68 s,
+   most of it reading weights from the disk.
+4. RAM below the least it needs: refused before running, with the minimum and a button
+   that sets it.
+
+The screenshots hide one detail: the header also names the computer whose profile the
+planner uses.
+
 ### Command line
 
 ```sh
@@ -159,6 +210,26 @@ On the target laptop (RTX 3060 Laptop 6 GB, Windows 11):
 - 4 of 4 images are identical to the original, run on the same laptop with diffusers' offload to disk (`tools/oracle.py`), in all 109 recorded tensors, the pixels and the PNG.
 - At 2048², a decoder check: from fixed latents, the planned decode gives the original decoder's output bit for bit. The whole 2048² pipeline was not compared with the original on the laptop.
 
+The pictures, for two of the four laptop images. Left, the original diffusers pipeline (it
+runs on 6 GB only with its weights offloaded to disk); centre, z-image-consumer; right, the
+difference of the two PNGs' pixels:
+
+<table>
+<tr><th>Original diffusers pipeline</th><th>z-image-consumer, exact</th><th>Difference</th></tr>
+<tr><td><img src="docs/images/eq-hanfu-1024-s42-original.jpg" width="260" alt=""></td><td><img src="docs/images/eq-hanfu-1024-s42-ours.jpg" width="260" alt=""></td><td><img src="docs/images/eq-hanfu-1024-s42-difference.jpg" width="260" alt=""></td></tr>
+<tr><td><img src="docs/images/eq-neon_sign-wide-s42-original.jpg" width="260" alt=""></td><td><img src="docs/images/eq-neon_sign-wide-s42-ours.jpg" width="260" alt=""></td><td><img src="docs/images/eq-neon_sign-wide-s42-difference.jpg" width="260" alt=""></td></tr>
+</table>
+
+| Image | Original, offload to disk | z-image-consumer | RGB values that differ |
+|---|---:|---:|---:|
+| hanfu, 1024² | 213 s | 37 s (VRAM budget 5.8 GiB) | 0 |
+| neon sign, 1344×768 | 183 s | 32 s (VRAM budget 5.8 GiB) | 0 |
+| cat, 1024² | 185 s | 32 s (VRAM budget 5.8 GiB) | 0 |
+| chinese poster, 512² | 169 s | 23 s (VRAM budget 5.8 GiB) | 0 |
+
+Times are generation times on the laptop, the load excluded. The same bits, five to seven
+times faster.
+
 Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`; the acceptance of this version, on both GPUs from clean clones, in [docs/evidence/acceptance/](docs/evidence/acceptance/README.md).
 
 ## Measured times
@@ -187,6 +258,32 @@ Performance mode on the same laptop, against exact mode with the same budget (ge
 
 The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
 
+### Exact against performance
+
+What FP8 changes, on the laptop. The hanfu image at 1024², exact (the original's bits) and
+with the FP8 transformer and text encoder, and their difference amplified four times
+(22.3 dB; 18% of the pixels differ by more than 16 of 255):
+
+<table>
+<tr><th>Exact</th><th>Performance (FP8)</th><th>Difference ×4</th></tr>
+<tr><td><img src="docs/images/fp8-exact.jpg" width="260" alt=""></td><td><img src="docs/images/fp8-fp8.jpg" width="260" alt=""></td><td><img src="docs/images/fp8-difference.jpg" width="260" alt=""></td></tr>
+</table>
+
+The composition, the pose and the colours stay; details change. At full size, the headdress
+(exact left, FP8 right):
+
+<img src="docs/images/fp8-detail.jpg" width="540" alt="">
+
+Two pairs from the web UI at 512², the same prompt and seed in the two modes, VRAM / RAM
+budget 5.5 / 7.5 GiB. At 512² a step is short and the bf16 weights that the RAM cache cannot
+hold are read from the disk at every step, so FP8, half the bytes, is about three times
+faster (the exact times also include rebuilding the runtime for the other mode, about 2 s):
+
+<table>
+<tr><td><img src="docs/images/pair-20261206-065210-42-exact.jpg" width="240" alt=""><br><sub>exact: <b>33.0 s</b></sub></td><td><img src="docs/images/pair-20261206-065210-42-performance.jpg" width="240" alt=""><br><sub>performance, FP8: <b>11.4 s</b></sub></td><td><img src="docs/images/pair-20261206-065210-42-difference.jpg" width="240" alt=""><br><sub>difference ×4, 22.7 dB</sub></td></tr>
+<tr><td><img src="docs/images/pair-20261206-070212-42-exact.jpg" width="240" alt=""><br><sub>exact: <b>30.1 s</b></sub></td><td><img src="docs/images/pair-20261206-070212-42-performance.jpg" width="240" alt=""><br><sub>performance, FP8: <b>11.3 s</b></sub></td><td><img src="docs/images/pair-20261206-070212-42-difference.jpg" width="240" alt=""><br><sub>difference ×4, 16.8 dB</sub></td></tr>
+</table>
+
 ## Research tools
 
 The research tools work on corpus files of prompts, sizes and seeds (`benchmarks/*.json`):
@@ -205,6 +302,8 @@ uv run python tools/compare_runs.py runs/oracle runs/demo --expect hanfu-1024-s4
 # The CPU tests, and the check that each fails when the regression it guards comes back
 uv run python -m unittest discover -s tests
 uv run python tools/negative_controls.py
+# The README's pictures, from the laptop's runs and PNGs of the web UI
+uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery A.png B.png
 ```
 
 ## Documentation
