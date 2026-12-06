@@ -32,6 +32,7 @@ class FakeUnit:
     def __init__(self, name):
         self.name = name
         self.device_bytes = 16
+        self.host_bytes = 16
 
 
 def no_cuda():
@@ -84,6 +85,66 @@ class LoaderStop(unittest.TestCase):
         stream.thread.join(timeout=5)
         self.assertFalse(stream.thread.is_alive())
         self.assertIsNone(runtime.dit)
+
+
+class FakePinned:
+    """Stands for PinnedBuffer: records what was pinned and released."""
+    live = []
+    fail_after = None
+
+    def __init__(self, nbytes):
+        if FakePinned.fail_after is not None and len(FakePinned.live) >= FakePinned.fail_after:
+            raise RuntimeError("cudaHostRegister failed (simulated)")
+        self.nbytes = nbytes
+        self.tensor = torch.zeros(nbytes, dtype=torch.uint8)
+        FakePinned.live.append(self)
+
+    def close(self):
+        if self in FakePinned.live:
+            FakePinned.live.remove(self)
+        self.tensor = None
+
+
+class PinnedRelease(unittest.TestCase):
+    """Pinned RAM is released on every path, also when a read or a pin fails half way."""
+
+    def setUp(self):
+        FakePinned.live, FakePinned.fail_after = [], None
+        patch = mock.patch.object(streaming, "PinnedBuffer", FakePinned)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def engine(self):
+        engine = streaming.Engine.__new__(streaming.Engine)
+        engine.reader = mock.Mock()
+        engine.host = streaming.HostPool(8, 2)
+        engine.cache_plan, engine.cache = {"u"}, {}
+        engine.stats = streaming.Stats()
+        return engine
+
+    def test_a_failed_read_into_a_new_cache_entry_unpins_it(self):
+        engine = self.engine()
+        engine.reader.read.side_effect = OSError(errno.EIO, "read error (simulated)")
+        with self.assertRaises(OSError):
+            engine.fetch(FakeUnit("u"))
+        self.assertEqual(engine.cache, {})
+        self.assertEqual(len(FakePinned.live), 2)  # only the staging buffers
+        engine.close()
+        self.assertEqual(FakePinned.live, [])
+
+    def test_close_releases_cache_and_staging(self):
+        engine = self.engine()
+        engine.fetch(FakeUnit("u"))
+        self.assertEqual(len(FakePinned.live), 3)
+        engine.close()
+        engine.close()  # twice is harmless
+        self.assertEqual(FakePinned.live, [])
+
+    def test_a_pool_that_cannot_pin_every_buffer_releases_the_others(self):
+        FakePinned.fail_after = 1
+        with self.assertRaises(RuntimeError):
+            streaming.HostPool(8, 3)
+        self.assertEqual(FakePinned.live, [])
 
 
 class FakeEngine:

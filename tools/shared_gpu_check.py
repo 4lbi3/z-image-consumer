@@ -8,7 +8,12 @@ the hanfu-1024-s42 item of the corpus:
    announced, and the pixels are the original's.
 2. **The announced minimum.** The least VRAM the web UI announces for this request
    (``App.minimum``), rounded up as the page does: the image runs and is the original's.
-3. **An insufficient budget.** 0.2 GiB under that minimum is refused before anything
+   The prompt cache is off (``Engine(prompt_cache_entries=0)``), so every image runs the
+   text encoder: the minimum is the one of a prompt seen for the first time.
+3. **The same at 256x256,** where the text encoder, not the transformer, sets the
+   minimum: the image at the announced minimum has the pixels of the same request at the
+   default budget (exact mode gives the same pixels at every budget).
+4. **An insufficient budget.** 0.2 GiB under each minimum is refused before anything
    runs, with what it needs; a budget above what the GPU has free now is refused too.
 
 Exit status 1 when anything differs. A JSON report goes to ``--report``.
@@ -66,24 +71,31 @@ def main():
     try:
         if other.stdout.readline().strip() != "holding":
             raise SystemExit("the other process could not take its VRAM")
-        engine = Engine(args.snapshot, args.machine)
+        engine = Engine(args.snapshot, args.machine, prompt_cache_entries=0)
 
-        def request(vram):
-            return Request(corpus["prompt"], corpus["width"], corpus["height"], corpus["seed"], vram, args.ram)
+        def request(vram, size=None):
+            width, height = size or (corpus["width"], corpus["height"])
+            return Request(corpus["prompt"], width, height, corpus["seed"], vram, args.ram)
 
-        def run(name, vram):
+        def run(name, vram, size=None, expect=args.expect_pixels):
             plans = []
             started = time.monotonic()
-            result = engine.generate(request(vram), lambda e: plans.append(e["plan"]) if e["phase"] == "plan" else None)
+            result = engine.generate(request(vram, size),
+                                     lambda e: plans.append(e["plan"]) if e["phase"] == "plan" else None)
             planned = plans[0]["layout"]["allocator_cap_MiB"]
             actual = engine.runtime.allocator_cap // 2**20
-            same = result.pixels_sha256 == args.expect_pixels
-            record(name, vram_gib=vram, planned_cap_MiB=planned, runtime_cap_MiB=actual, pixels=result.pixels_sha256,
-                   original=same, peak_vram_MiB=torch_peak(), seconds=round(time.monotonic() - started, 1))
+            same = result.pixels_sha256 == expect
+            record(name, vram_gib=vram, size=list(size or (corpus["width"], corpus["height"])),
+                   prompt_cached=plans[0]["request"].get("prompt_cached"), planned_cap_MiB=planned,
+                   runtime_cap_MiB=actual, pixels=result.pixels_sha256, expected=same, peak_vram_MiB=torch_peak(),
+                   seconds=round(time.monotonic() - started, 1))
             if planned != actual:
                 problems.append(f"{name}: the runtime's cap {actual} MiB is not the plan's {planned} MiB")
-            if not same:
-                problems.append(f"{name}: the pixels are not the original's")
+            if expect is not None and not same:
+                problems.append(f"{name}: the pixels are not the expected ones")
+            if plans[0]["request"].get("prompt_cached"):
+                problems.append(f"{name}: planned with the prompt cached; the encoder must run")
+            return result.pixels_sha256
 
         defaults = engine.defaults()
         others = engine.vram_others_bytes()[0] / 2**30
@@ -95,15 +107,19 @@ def main():
 
         app = App.__new__(App)
         app.engine = engine
-        least = app.minimum(request(defaults["vram_gib"])).get("vram")
-        announced = math.ceil(least * 10) / 10  # as the page rounds it
-        record("announced minimum", minimum_gib=least, announced_gib=announced)
-        run("at the announced minimum", announced)
+        small = (256, 256)
+        small_pixels = run("256x256 at the default budget", defaults["vram_gib"], small, expect=None)
+        refusals = [("above what is free", round(engine.vram_free_gib() + 0.3, 1), None)]
+        for label, size, expect in (("", None, args.expect_pixels), ("256x256 ", small, small_pixels)):
+            least = app.minimum(request(defaults["vram_gib"], size)).get("vram")
+            announced = math.ceil(least * 10) / 10  # as the page rounds it
+            record(f"{label}announced minimum", minimum_gib=least, announced_gib=announced)
+            run(f"{label}at the announced minimum", announced, size, expect)
+            refusals.append((f"{label}under the minimum", round(announced - 0.2, 1), size))
 
-        for name, vram in (("under the minimum", round(announced - 0.2, 1)),
-                           ("above what is free", round(engine.vram_free_gib() + 0.3, 1))):
+        for name, vram, size in refusals:
             try:
-                engine.plan(request(vram))
+                engine.plan(request(vram, size))
                 problems.append(f"{name}: {vram} GiB was not refused")
                 record(name, vram_gib=vram, refused=False)
             except budget.Infeasible as error:

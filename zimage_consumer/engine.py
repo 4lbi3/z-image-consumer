@@ -168,7 +168,10 @@ class DeviceView:
     the device's count is read before and after this process creates its CUDA context;
     the difference is this process's base, and later the others are what is in use less
     that base and PyTorch's reservation. Kernels loaded later count as others: the
-    estimate errs on the side of a smaller budget."""
+    estimate errs on the side of a smaller budget. Both counts must be of the same GPU:
+    when the device read before the context is not the one CUDA opened (another order of
+    the devices), the base is taken as 0, so this process's own context counts as others,
+    on the same safe side, rather than another GPU's memory as this process's."""
 
     def __init__(self, windows=None):
         import sys
@@ -178,13 +181,18 @@ class DeviceView:
         if not self.windows:
             return
         from .provenance import gpu_uuid
-        before = device_used_bytes(_uuid_before_cuda())
+        before_uuid = _uuid_before_cuda()
+        before = device_used_bytes(before_uuid)
         torch.cuda.init()
         torch.cuda.mem_get_info()  # the context exists from here
         self.uuid = gpu_uuid()
         after = device_used_bytes(self.uuid) if self.uuid else None
-        if before is not None and after is not None:
+        if after is None:
+            return
+        if before is not None and before_uuid == self.uuid:
             self.base = max(0, after - before - torch.cuda.memory_reserved())
+        else:
+            self.base = 0
 
     def others_bytes(self):
         """Bytes other programs hold now; None where CUDA's own count is right (Linux)."""

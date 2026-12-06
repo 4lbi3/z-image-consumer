@@ -1,5 +1,6 @@
 """tools/oracle.py staging: which directories it refuses, what survives a failure."""
 
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -93,6 +94,65 @@ class OracleStaging(unittest.TestCase):
         self.stage(directory)
         self.assertIsNotNone(oracle.check_stage(self.snapshot, directory)[0])
         self.assertFalse(directory.with_name("offload.old").exists())
+
+    def test_swap_interrupted_between_the_renames_keeps_a_usable_stage(self):
+        directory = self.tmp / "offload"
+        self.stage(directory)
+        real_replace = oracle.os.replace
+        calls = {"n": 0}
+
+        def second_rename_fails(src, dst):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise OSError("simulated failure of the second rename")
+            return real_replace(src, dst)
+
+        # The second rename fails and the restore works: the previous stage is in place.
+        with mock.patch.object(oracle.os, "replace", side_effect=second_rename_fails), self.assertRaises(OSError):
+            self.stage(directory)
+        self.assertIsNotNone(oracle.check_stage(self.snapshot, directory)[0])
+
+        # The second rename and the restore both fail: the previous stage is left in ".old".
+        calls["n"] = 0
+        with mock.patch.object(oracle.os, "replace",
+                               side_effect=lambda src, dst: second_rename_fails(src, dst) if calls["n"] < 2
+                               else (_ for _ in ()).throw(OSError("restore fails too"))),                 self.assertRaises(OSError):
+            self.stage(directory)
+        self.assertFalse(directory.exists())
+        self.assertTrue(directory.with_name("offload.old").exists())
+        # A new attempt that fails while building must not lose it: it is moved back first.
+        Tiny.fail = True
+        with self.assertRaises(RuntimeError):
+            self.stage(directory)
+        record, reason = oracle.check_stage(self.snapshot, directory)
+        self.assertIsNotNone(record, reason)
+        # And loading puts it back by itself.
+        Tiny.fail = False
+        os_replace = oracle.os.replace
+        os_replace(directory, directory.with_name("offload.old"))
+        oracle.recover(self.snapshot, directory, log=lambda message: None)
+        self.assertIsNotNone(oracle.check_stage(self.snapshot, directory)[0])
+
+    def test_a_changed_byte_at_the_same_size_is_refused(self):
+        directory = self.tmp / "offload"
+        self.stage(directory)
+        group = next((directory / "transformer").glob("group_*.safetensors"))
+        data = bytearray(group.read_bytes())
+        data[3] ^= 1
+        group.write_bytes(bytes(data))
+        record, reason = oracle.check_stage(self.snapshot, directory)
+        self.assertIsNone(record)
+        self.assertIn("SHA-256", reason)
+
+    def test_a_stage_without_digests_is_refused(self):
+        directory = self.tmp / "offload"
+        self.stage(directory)
+        path = directory / oracle.STAGE_FILE
+        record = json.loads(path.read_text())
+        for component in record["components"].values():
+            component["groups"] = {name: size for name, (size, _) in component["groups"].items()}
+        path.write_text(json.dumps(record))
+        self.assertIsNone(oracle.check_stage(self.snapshot, directory)[0])
 
 
 if __name__ == "__main__":

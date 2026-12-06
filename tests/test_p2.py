@@ -23,6 +23,9 @@ import torch
 from safetensors.torch import save_file
 
 from zimage_consumer import budget, runtime as runtime_module
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import synthetic  # noqa: E402
 from zimage_consumer.engine import Engine, Request
 from zimage_consumer.server import public_metadata, request_view
 
@@ -170,10 +173,8 @@ class RamDefaults(unittest.TestCase):
                 mock.patch.object(torch.cuda, "memory_reserved", return_value=0):
             self.assertEqual(self.engine().defaults()["ram_gib"], 1.0)
 
-    @unittest.skipUnless((SNAPSHOT / "transformer").is_dir() and MACHINE.exists(), "needs the weights")
     def test_prompt_cache_is_in_the_ram_peak(self):
-        inventory = budget.Inventory.from_snapshot(SNAPSHOT)
-        machine = budget.Machine.load(MACHINE)
+        inventory, machine = synthetic.inventory(), synthetic.laptop()  # no weights needed
         peaks = [budget.evaluate(inventory, machine, 1024, 1024, 5.5, 0, 0, prompt_cache_entries=n)
                  ["memory"]["ram_peak_MiB"] for n in (0, 16, 1000)]
         self.assertEqual(peaks[1] - peaks[0], 16 * budget.PROMPT_CACHE_BYTES // 2**20)
@@ -181,6 +182,12 @@ class RamDefaults(unittest.TestCase):
         low = budget.plan(inventory, machine, 1024, 1024, 5.5, 8.0, prompt_cache_entries=0)
         high = budget.plan(inventory, machine, 1024, 1024, 5.5, 8.0, prompt_cache_entries=1000)
         self.assertLess(high["layout"]["ram_cache_MiB"], low["layout"]["ram_cache_MiB"])
+
+
+class SyntheticInventory(unittest.TestCase):
+    @unittest.skipUnless((SNAPSHOT / "transformer").is_dir(), "needs the weights' headers")
+    def test_matches_the_snapshot(self):
+        self.assertEqual(synthetic.inventory(), budget.Inventory.from_snapshot(SNAPSHOT))
 
 
 class Padding(unittest.TestCase):
@@ -227,7 +234,21 @@ class PromptCacheKey(unittest.TestCase):
         os.utime(self.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
         self.assertNotEqual(self.identity(), before)
 
-    def test_recorded_sha256_is_the_identity(self):
+    def test_replaced_file_with_a_stale_record_other_key(self):
+        # The file is replaced by another with the same layout, its times copied over,
+        # and CONVERSION.json still records the old digest.
+        record = {"files": {"text_encoder/model.safetensors": {"sha256": "1" * 64}}}
+        (self.tmp / "CONVERSION.json").write_text(json.dumps(record), encoding="utf-8")
+        before = self.identity()
+        other = self.tmp / "other.safetensors"
+        save_file({"w": torch.zeros(2)}, str(other))
+        stat = self.path.stat()
+        os.utime(other, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        os.replace(other, self.path)
+        self.assertEqual(self.path.stat().st_mtime_ns, stat.st_mtime_ns)
+        self.assertNotEqual(self.identity(), before)
+
+    def test_recorded_sha256_is_part_of_the_identity(self):
         record = {"files": {"text_encoder/model.safetensors": {"sha256": "1" * 64}}}
         (self.tmp / "CONVERSION.json").write_text(json.dumps(record), encoding="utf-8")
         before = self.identity()

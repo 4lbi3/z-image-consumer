@@ -2,6 +2,7 @@
 and neither accepts a budget the GPU cannot give."""
 
 from pathlib import Path
+import sys
 import unittest
 from unittest import mock
 
@@ -11,9 +12,11 @@ from zimage_consumer import budget
 from zimage_consumer.engine import Engine, Request
 from zimage_consumer.runtime import ConsumerRuntime
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import synthetic  # noqa: E402
+
 GiB = 2**30
 MiB = 2**20
-SNAPSHOT = Path(__file__).resolve().parents[1] / "models" / "Z-Image-Turbo"
 
 
 def shared_gpu(own_context=1 * GiB, others=1 * GiB, total=6 * GiB, reserved=0):
@@ -72,19 +75,15 @@ class PhysicalLimits(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.set_vram_budget(1.2)  # nothing left beside the context and the margin
 
-    @unittest.skipUnless((SNAPSHOT / "transformer").exists(), "needs the weights' headers")
     def test_planner_refuses_more_than_the_device(self):
-        inventory = budget.Inventory.from_snapshot(SNAPSHOT)
+        inventory = synthetic.inventory()
         machine = budget.Machine(device_total=6 * GiB, context_bytes=1 * GiB)
         with self.assertRaises(budget.Infeasible):
             budget.plan(inventory, machine, 512, 512, 6.5, 12.0)
 
-    @unittest.skipUnless((SNAPSHOT / "transformer").exists(), "needs the weights' headers")
     def test_minimum_runs_the_text_encoder(self):
         """At the announced minimum, the text encoder has at least one slot (the review's 256x256 case)."""
-        inventory = budget.Inventory.from_snapshot(SNAPSHOT)
-        machine = budget.Machine.load(Path(__file__).resolve().parents[1] / "logs" / "laptop-calibrated3.json") \
-            if (Path(__file__).resolve().parents[1] / "logs" / "laptop-calibrated3.json").exists() else budget.Machine()
+        inventory, machine = synthetic.inventory(), synthetic.laptop()
         for width, height in ((256, 256), (1024, 1024), (2048, 2048)):
             least = budget.minimum_vram_gib(inventory, machine, width, height)
             cap = budget.allocator_cap(least, machine.context_bytes)
@@ -104,11 +103,15 @@ if __name__ == "__main__":
 class WindowsDeviceView(unittest.TestCase):
     """On Windows CUDA does not see other programs: the driver's count is used."""
 
-    def view(self, readings, reserved=0):
+    def view(self, readings, reserved=0, before_uuid="GPU-x"):
         from zimage_consumer import engine as engine_module
-        readings = iter(readings)
-        patches = [mock.patch.object(engine_module, "device_used_bytes", lambda uuid: next(readings)),
-                   mock.patch.object(engine_module, "_uuid_before_cuda", lambda: "GPU-x"),
+        if callable(readings):
+            used = readings
+        else:
+            readings = iter(readings)
+            used = lambda uuid: next(readings)  # noqa: E731
+        patches = [mock.patch.object(engine_module, "device_used_bytes", used),
+                   mock.patch.object(engine_module, "_uuid_before_cuda", lambda: before_uuid),
                    mock.patch("zimage_consumer.provenance.gpu_uuid", lambda: "GPU-x"),
                    mock.patch.object(torch.cuda, "init", lambda: None),
                    mock.patch.object(torch.cuda, "mem_get_info", return_value=(5 * GiB, 6 * GiB)),
@@ -123,6 +126,14 @@ class WindowsDeviceView(unittest.TestCase):
         view = self.view([1121 * MiB, 1218 * MiB, 1218 * MiB])
         self.assertEqual(view.base, 97 * MiB)
         self.assertEqual(view.others_bytes(), 1121 * MiB)
+
+    def test_another_gpu_read_first_is_not_taken_as_this_process(self):
+        # Two GPUs; the one read before the context (GPU-y, idle) is not the one CUDA opened
+        # (GPU-x: 2 GiB held by another program, then 97 MiB of context).
+        counts = {"GPU-y": 0, "GPU-x": 2 * GiB + 97 * MiB}
+        view = self.view(lambda uuid: counts[uuid], before_uuid="GPU-y")
+        self.assertEqual(view.base, 0)
+        self.assertGreaterEqual(view.others_bytes(), 2 * GiB)  # never fewer than the others hold
 
     def test_own_allocations_are_not_others(self):
         view = self.view([0, 97 * MiB, 97 * MiB + 2 * GiB], reserved=0)

@@ -123,7 +123,7 @@ Three details concern only where the weights wait between two forward passes, no
    | transformer | 37 | 11.46 GiB |
    | VAE | 10 | 0.16 GiB |
 
-   Later processes build the components on the meta device, with the dtype and shape each tensor had when staged. They check that every parameter and buffer belongs to a group file. `stage.json` records the library versions and the snapshot's files; a directory staged from something else is refused.
+   Later processes build the components on the meta device, with the dtype and shape each tensor had when staged. They check that every parameter and buffer belongs to a group file. `stage.json` records the library versions, the snapshot's files and the SHA-256 of every group file; a directory staged from something else, or whose group files changed (even at the same size), is refused, and every load reads the group files again to check them (about 20 GB, a minute or two). A new stage is built beside the old one and swapped in only once it checks; if the swap is interrupted between its two renames, the next run puts the previous stage back before deleting anything. A stage made before the digests were recorded (December 5, 2026) is staged again on its next use.
 3. **Placeholders that take no memory.** Between two forward passes diffusers leaves `torch.empty_like(tensor, device="cpu")` in each offloaded tensor. Nothing reads it, but on Windows an untouched allocation still counts against the commit limit. With every group offloaded that is 19 GiB, close to what the laptop has free. `tools/oracle.py` puts a one-element CPU tensor, expanded to the same shape, there instead. A meta tensor would not work: PyTorch refuses to swap its data for a CUDA tensor, which is how diffusers onloads.
 
 ### Result

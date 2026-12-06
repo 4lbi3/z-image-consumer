@@ -6,7 +6,10 @@ one regression at a time is put back (the code before the fix, or its essence), 
 modules that guard it run and must fail; then the file is restored. At the end the whole
 suite must pass again in the copy. Exit status 1 when a regression goes unnoticed.
 
-usage: python tools/negative_controls.py
+usage: python tools/negative_controls.py [--no-weights]
+
+--no-weights: as from a fresh clone, without the weights and the calibrated profiles; the
+tests that need them are skipped, and every regression must still be caught.
 """
 
 import os
@@ -124,6 +127,47 @@ MUTATIONS = [
      "        if not runs:", "        if False:", "tests.test_check"),
     ("fetch: no check before the download", "tools/fetch_weights.py",
      "        if not found.ok:", "        if False:", "tests.test_fetch_weights tests.test_check"),
+    # second review
+    ("R2 research script in the caller's directory", "tools/phase1_pilot.sh",
+     'cd "$ROOT"\n', "cd /workspace/z-image-consumer 2>/dev/null || true\n", "tests.test_gate"),
+    ("R2 research script goes on after a failure", "tools/phase1_corpus.sh",
+     "set -euo pipefail", "set -u", "tests.test_gate"),
+    ("R2 campaign goes on after a failure", "tools/phase3_campaign.sh",
+     "set -euo pipefail", "set -u", "tests.test_gate"),
+    ("R2 budget matrix without the RAM check", "tools/budget_matrix.sh",
+     "    $PY tools/budget_report.py $run $run-hr >> logs/bm-matrix.log 2>&1\n", "", "tests.test_gate"),
+    ("R2 damaged download kept by the Hub client", "tools/fetch_weights.py",
+     "        discard(directory, name)\n", "", "tests.test_fetch_weights"),
+    ("R2 oracle deletes the previous stage left in .old", "tools/oracle.py",
+     "    check_target(snapshot, directory)\n    recover(snapshot, directory, log)\n    work =",
+     "    check_target(snapshot, directory)\n    work =", "tests.test_oracle"),
+    ("R2 oracle swap without restore", "tools/oracle.py",
+     "        except BaseException:\n            os.replace(old, directory)",
+     "        except ZeroDivisionError:\n            os.replace(old, directory)", "tests.test_oracle"),
+    ("R2 oracle stage checked by size only", "tools/oracle.py",
+     "            if file_sha256(file) != digest:", "            if False:", "tests.test_oracle"),
+    ("R2 failed read leaves a pinned cache buffer", "zimage_consumer/streaming.py",
+     "            except BaseException:  # not in the cache yet: nothing else would unpin it\n                buffer.close()",
+     "            except ZeroDivisionError:\n                buffer.close()", "tests.test_recovery"),
+    ("R2 partial pool not released", "zimage_consumer/streaming.py",
+     "        except BaseException:  # the ones already pinned are released, not left to the collector\n            self.close()",
+     "        except ZeroDivisionError:\n            self.close()", "tests.test_recovery"),
+    ("R2 engine close leaves the cache pinned", "zimage_consumer/streaming.py",
+     "        for name in list(self.cache):\n            self.cache.pop(name).close()\n        self.host.close()",
+     "        self.host.close()", "tests.test_recovery"),
+    ("R2 Windows counts of two GPUs mixed", "zimage_consumer/engine.py",
+     "        if before is not None and before_uuid == self.uuid:", "        if before is not None:",
+     "tests.test_vram_contract"),
+    ("R2 prompt cache key from a stale record", "zimage_consumer/runtime.py",
+     '    identity = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "ctime_ns": stat.st_ctime_ns,\n'
+     '                "file_id": [stat.st_dev, stat.st_ino]}',
+     '    identity = {}', "tests.test_p2"),
+    ("R2 Linux calibration counts other programs", "tools/calibrate.py",
+     "        return total, max(0, used_after - used_before - reserved), ",
+     "        return total, in_use, ", "tests.test_calibrate"),
+    ("R2 calibration with two GPUs mixed", "tools/calibrate.py",
+     "    if used_before is not None and used_after is not None and uuid_before == uuid:",
+     "    if used_before is not None and used_after is not None:", "tests.test_calibrate"),
 ]
 
 
@@ -147,15 +191,16 @@ def unlink(link_path):
 
 
 def main():
+    weights = "--no-weights" not in sys.argv[1:]
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
         for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
             shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
         (copy / "logs").mkdir()
-        for name in ("laptop-calibrated3.json",):
+        for name in ("laptop-calibrated3.json",) if weights else ():
             if (ROOT / "logs" / name).exists():
                 shutil.copy(ROOT / "logs" / name, copy / "logs" / name)
-        if (ROOT / "models").is_dir():
+        if weights and (ROOT / "models").is_dir():
             link(ROOT / "models", copy / "models")
         missed = 0
         for name, file, old, new, tests in MUTATIONS:

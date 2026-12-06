@@ -35,11 +35,18 @@ directory staged by another snapshot or other versions is refused: stage it agai
 The directory is this tool's own. Staging refuses a directory that overlaps the snapshot,
 or that holds anything but a previous stage. It writes into ``DIRECTORY.staging`` and
 replaces the previous stage only once the new one has been checked, so an interrupted run
-leaves the previous stage and everything else as they were.
+leaves the previous stage and everything else as they were. The previous stage is moved
+to ``DIRECTORY.old`` for the swap; when the swap is interrupted between the two renames,
+the next run moves it back before deleting anything.
+
+``stage.json`` also records the SHA-256 of every group file. Loading and ``--check`` read
+the group files again and refuse a stage whose bytes changed, even at the same size (about
+20 GB to read: a minute or two). A stage recorded without digests is staged again.
 """
 
 import argparse
 import gc
+import hashlib
 import importlib
 import json
 import os
@@ -156,12 +163,33 @@ def check_target(snapshot, directory):
                          f"({(foreign or ['no stage record'])[:5]}): choose another directory")
 
 
+def file_sha256(path, chunk=64 << 20):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(chunk):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def recover(snapshot, directory, log=print):
+    """A swap interrupted between its two renames: the previous stage is in ``.old`` and the
+    directory is gone. Move it back, before anything is deleted."""
+    old = directory.with_name(directory.name + ".old")
+    if old.exists() and not directory.exists():
+        check_target(snapshot, old)
+        os.replace(old, directory)
+        log(f"restored the previous stage from {old}")
+
+
 def stage(snapshot, directory, log=print):
     """Write every component's groups to disk with diffusers' own offloading, one component at a time."""
     check_target(snapshot, directory)
+    recover(snapshot, directory, log)
     work = directory.with_name(directory.name + ".staging")
     old = directory.with_name(directory.name + ".old")
-    for path in (work, old):  # leftovers of an interrupted run, ours by the same checks
+    # Leftovers of an interrupted run, ours by the same checks. After recover(), ".old" exists
+    # only beside a directory in place: a swap that finished but was not cleaned up.
+    for path in (work, old):
         check_target(snapshot, path)
         if path.exists():
             shutil.rmtree(path)
@@ -176,9 +204,10 @@ def stage(snapshot, directory, log=print):
         offload(model, work / name)  # writes the group files
         del model
         gc.collect()
-        groups = {path.name: path.stat().st_size for path in sorted((work / name).glob("*.safetensors"))}
+        groups = {path.name: [path.stat().st_size, file_sha256(path)]
+                  for path in sorted((work / name).glob("*.safetensors"))}
         record["components"][name] = {"files": snapshot_files(snapshot, name), "tensors": layout, "groups": groups}
-        log(f"staged {name}: {len(groups)} groups, {sum(groups.values()) / 2**30:.2f} GiB "
+        log(f"staged {name}: {len(groups)} groups, {sum(size for size, _ in groups.values()) / 2**30:.2f} GiB "
             f"(load {loaded:.1f} s, total {time.monotonic() - start:.1f} s)")
     (work / STAGE_FILE).write_text(json.dumps(record, indent=1), encoding="utf-8")
     checked, reason = check_stage(snapshot, work)
@@ -186,7 +215,11 @@ def stage(snapshot, directory, log=print):
         raise RuntimeError(f"the new stage in {work} does not check: {reason}")
     if directory.exists():
         os.replace(directory, old)
-        os.replace(work, directory)
+        try:
+            os.replace(work, directory)
+        except BaseException:
+            os.replace(old, directory)  # if this fails too, recover() puts it back next time
+            raise
         shutil.rmtree(old)
     else:
         os.replace(work, directory)
@@ -205,10 +238,15 @@ def check_stage(snapshot, directory):
         component = record["components"][name]
         if component["files"] != snapshot_files(snapshot, name):
             return None, f"{name}: the snapshot's files differ from the staged ones"
-        for group, size in component["groups"].items():
+        for group, recorded in component["groups"].items():
+            if not isinstance(recorded, list):
+                return None, "staged without the digests of the group files"
+            size, digest = recorded
             file = directory / name / group
             if not file.exists() or file.stat().st_size != size:
                 return None, f"{name}/{group} missing or changed"
+            if file_sha256(file) != digest:
+                return None, f"{name}/{group} changed (SHA-256)"
     return record, None
 
 
@@ -264,9 +302,10 @@ def check_groups(name, model):
 def load(snapshot, directory, log=print):
     """ZImagePipeline over components read from the staged group files; stages them first if needed."""
     from diffusers import ZImagePipeline
+    check_target(snapshot, directory)
+    recover(snapshot, directory, log)
     record, reason = check_stage(snapshot, directory)
     if record is None:
-        check_target(snapshot, directory)
         log(f"staging {directory} ({reason})")
         record = stage(snapshot, directory, log)
     components = {}
@@ -287,6 +326,8 @@ def main():
     parser.add_argument("--check", action="store_true", help="only say whether the directory can be used")
     args = parser.parse_args()
     if args.check:
+        check_target(args.snapshot, args.directory)
+        recover(args.snapshot, args.directory)
         record, reason = check_stage(args.snapshot, args.directory)
         print("ready" if record else f"not usable: {reason}")
         return

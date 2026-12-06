@@ -10,7 +10,7 @@ The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf
 
 - **Weights streamed from the checkpoint files.** A loader thread reads each transformer block from disk into pinned RAM, then copies it to the GPU on a separate CUDA stream while the previous block computes.
 - **Exact caches.** An optional pinned RAM cache keeps chosen blocks to skip the disk. A prompt cache keeps text encoder outputs.
-- **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors so that cuDNN's workspace always stays in VRAM. This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
+- **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors: cuDNN's workspace stays in VRAM when it fits, and goes to mapped host RAM when even alone it does not (slower, still exact). This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
 - **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
 - **A command line and a local web UI.** Two sliders for the budgets, with the planner's estimate updated as they move. The runtime stays loaded between images, with its caches.
 

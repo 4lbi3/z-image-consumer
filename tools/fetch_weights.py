@@ -102,15 +102,28 @@ def fetch(path, directory):
     return local, time.monotonic() - started
 
 
-def check_hub(name, local, sibling):
-    """The digest the Hub publishes for this file: SHA-256 for LFS files, the git blob id otherwise."""
+def check_hub(name, local, sibling, directory):
+    """The digest the Hub publishes for this file: SHA-256 for LFS files, the git blob id otherwise.
+
+    A file whose digest differs is removed together with the Hub client's record of it
+    (``hf_hub_download`` with ``local_dir`` returns a file it has a record of without
+    reading it again), so that the next run downloads it anew."""
     if sibling.lfs is not None:
         actual, expected, kind = file_sha256(local), sibling.lfs.sha256, "SHA-256"
     else:
         actual, expected, kind = git_blob_sha1(local), sibling.blob_id, "git blob id"
     if expected is None or actual != expected:
-        raise SystemExit(f"{name}: {kind} {actual} differs from the Hub's {expected}")
+        discard(directory, name)
+        raise SystemExit(f"{name}: {kind} {actual} differs from the Hub's {expected}; removed, run again")
     return actual
+
+
+def discard(directory, name):
+    """A downloaded file and what the Hub client keeps about it in ``directory``."""
+    (directory / name).unlink(missing_ok=True)
+    records = directory / ".cache" / "huggingface" / "download" / Path(name).parent
+    for suffix in (".metadata", ".incomplete", ".lock"):
+        (records / (Path(name).name + suffix)).unlink(missing_ok=True)
 
 
 def still_done(output, name, record):
@@ -198,7 +211,7 @@ def main():
         if name.startswith(TRANSFORMER_PREFIX):
             local, seconds = fetch(name, staging)
             record["download_seconds"] = round(seconds, 1)
-            record["sha256"] = check_hub(name, local, sibling)
+            record["sha256"] = check_hub(name, local, sibling, staging)
             target = output / name
             convert_shard(local, target, manifest)
             record["converted_sha256"] = file_sha256(target)
@@ -210,7 +223,7 @@ def main():
             local, seconds = fetch(name, output)
             record["download_seconds"] = round(seconds, 1)
             record["sha256"] = file_sha256(local)
-            check_hub(name, local, sibling)
+            check_hub(name, local, sibling, output)
             if name == TRANSFORMER_INDEX:
                 # The bf16 shards are half the size: the index's total_size follows (LF on every system,
                 # so that the converted snapshot is the same bytes everywhere).

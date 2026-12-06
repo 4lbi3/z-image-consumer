@@ -122,10 +122,16 @@ class RowEmbedding(torch.nn.Module):
 
 
 def file_identity(path, snapshot):
-    """What tells a weights file from another with the same layout: its SHA-256 when
-    ``CONVERSION.json`` of the snapshot recorded it, its size and modification time
-    otherwise (a file rewritten in place gets a new time)."""
+    """What tells a weights file from another with the same layout: the file itself (size,
+    modification and change times, file id), and its SHA-256 when ``CONVERSION.json`` of
+    the snapshot recorded it. The record alone is not enough: a file replaced by another
+    with the same layout while the record stays as it was would keep the old key. A file
+    replaced, copied or touched gets a new file id or change time, so its cached outputs are
+    not read back (they are computed again, never wrong)."""
     path = Path(path)
+    stat = path.stat()
+    identity = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "ctime_ns": stat.st_ctime_ns,
+                "file_id": [stat.st_dev, stat.st_ino]}
     conversion = Path(snapshot) / "CONVERSION.json"
     if conversion.exists():
         try:
@@ -134,9 +140,8 @@ def file_identity(path, snapshot):
         except (OSError, ValueError):
             entry = None
         if entry and (entry.get("converted_sha256") or entry.get("sha256")):
-            return {"sha256": entry.get("converted_sha256") or entry.get("sha256")}
-    stat = path.stat()
-    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+            identity["sha256"] = entry.get("converted_sha256") or entry.get("sha256")
+    return identity
 
 
 def numeric_environment():
@@ -783,9 +788,6 @@ class ConsumerRuntime:
         except Exception:
             pass
         self.engine.set_cache_plan([])
-        for buffer in self.engine.host.buffers:
-            buffer.close()
-        self.engine.host.buffers = []
         self.engine.close()
         if self.planned_decode is not None:
             self.planned_decode.host.clear()

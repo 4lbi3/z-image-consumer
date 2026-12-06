@@ -32,6 +32,7 @@ class FakeHub:
     def __init__(self, root):
         self.root = root
         self.downloads = []
+        self.corrupt = set()
         (root / "transformer").mkdir(parents=True)
         save_file({"w": torch.arange(6, dtype=torch.float32).reshape(2, 3) / 7}, str(root / SHARD))
         (root / INDEX).write_text(json.dumps({"metadata": {"total_size": 24}, "weight_map": {"w": SHARD.split("/")[1]}}))
@@ -47,10 +48,20 @@ class FakeHub:
         return out
 
     def download(self, repo, path, revision, local_dir):
-        self.downloads.append(path)
+        """As ``hf_hub_download`` with ``local_dir``: a file it has a record of is returned unread."""
         target = Path(local_dir) / path
+        record = Path(local_dir) / ".cache" / "huggingface" / "download" / (path + ".metadata")
+        if target.is_file() and record.is_file():
+            return str(target)
+        self.downloads.append(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self.root / path, target)
+        data = bytearray((self.root / path).read_bytes())
+        if path in self.corrupt:  # damaged in transit, once
+            self.corrupt.discard(path)
+            data[len(data) // 2] ^= 1
+        target.write_bytes(bytes(data))
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(revision or "")
         return str(target)
 
 
@@ -187,6 +198,19 @@ class FetchWeights(unittest.TestCase):
             self.run_tool()
         manifest = json.loads((self.output / "CONVERSION.json").read_text())
         self.assertNotIn(CONFIG, manifest["files"])
+
+    def test_a_file_damaged_in_transit_is_downloaded_again(self):
+        for name in (SHARD, CONFIG):
+            with self.subTest(name=name):
+                shutil.rmtree(self.output, ignore_errors=True)
+                self.hub.corrupt = {name}
+                with self.assertRaises(SystemExit):
+                    self.run_tool()
+                self.hub.downloads.clear()
+                self.run_tool()
+                self.assertIn(name, self.hub.downloads)
+                self.assertTrue(fetch_weights.still_done(
+                    self.output, name, json.loads((self.output / "CONVERSION.json").read_text())["files"][name]))
 
 
 if __name__ == "__main__":

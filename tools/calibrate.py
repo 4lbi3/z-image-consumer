@@ -4,7 +4,9 @@ usage: calibrate.py SNAPSHOT PROFILE.json [--name NAME] [--quick]
 
 What it measures, in about two minutes:
 
-- the CUDA context (VRAM outside PyTorch's allocator);
+- the CUDA context (VRAM outside PyTorch's allocator) of this process alone: on Linux,
+  where CUDA's count has every process, as the driver's count after the context less the
+  count before it, on the same GPU; on Windows CUDA's count is this process's already;
 - pinned host-to-device copies, and registering host memory with the driver;
 - unbuffered reads of the weight files (the disk speed the runtime sees);
 - the compute time of one transformer block at several sequence lengths, with
@@ -45,10 +47,40 @@ def best_of(function, repeats=3):
     return min(times)
 
 
-def measure_context():
+def device_count_before_cuda():
+    """The GPU CUDA will open and the driver's count of its memory in use, read before this
+    process creates its CUDA context."""
+    from zimage_consumer.engine import _uuid_before_cuda, device_used_bytes
+    uuid = _uuid_before_cuda()
+    return uuid, device_used_bytes(uuid)
+
+
+def measure_context(before=(None, None), windows=sys.platform == "win32"):
+    """Device total, this process's context and libraries (outside PyTorch's allocator),
+    and how the context was told apart.
+
+    Linux: ``cudaMemGetInfo`` counts every process, so what other programs hold while
+    calibrating would be taken as this process's context (and the profile would keep
+    it after they close). The driver's count after the context less the count before it,
+    on the same GPU, is this process's alone. Windows (WDDM): CUDA's count does not see
+    other processes and is used as it is."""
     torch.empty(1, device="cuda")
     free, total = torch.cuda.mem_get_info()
-    return total, total - free - torch.cuda.memory_reserved()
+    reserved = torch.cuda.memory_reserved()
+    in_use = total - free - reserved
+    if windows:
+        return total, in_use, "cudaMemGetInfo (WDDM: this process only)"
+    from zimage_consumer.engine import device_used_bytes
+    from zimage_consumer.provenance import gpu_uuid
+    uuid_before, used_before = before
+    uuid = gpu_uuid()
+    used_after = device_used_bytes(uuid) if uuid else None
+    if used_before is not None and used_after is not None and uuid_before == uuid:
+        return total, max(0, used_after - used_before - reserved), "driver count after the context less before"
+    print("warning: the driver's count could not be read for this GPU before and after the CUDA context; "
+          "the context is what CUDA sees in use, other programs included: calibrate with nothing else on "
+          "the GPU", flush=True)
+    return total, in_use, "cudaMemGetInfo (other programs included)"
 
 
 def measure_dequant(rows=10240, columns=3840):
@@ -302,9 +334,11 @@ def main():
     parser.add_argument("--workdir", type=Path, default=Path("runs"))
     args = parser.parse_args()
 
+    before = device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
     machine = budget.Machine(name=args.name)
-    measured = {"device": torch.cuda.get_device_name(0), "platform": platform.platform(), "torch": torch.__version__}
-    total, context = measure_context()
+    total, context, method = measure_context(before)
+    measured = {"device": torch.cuda.get_device_name(0), "platform": platform.platform(), "torch": torch.__version__,
+                "context_method": method}
     machine.device_total, machine.context_bytes = total, context
     print(f"device {measured['device']}: {total / GiB:.2f} GiB, CUDA context {context / MiB:.0f} MiB", flush=True)
 

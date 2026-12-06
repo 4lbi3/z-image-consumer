@@ -213,12 +213,29 @@ def find_bash():
 
 BASH = find_bash()
 STUB = """#!/usr/bin/env bash
-# Stands in for python: prints item ids for the corpus query, fails when told to.
+# Stands in for python: prints item ids for the corpus query, fails when told to; with
+# FAKE_RSS, captures write manifests (fake_capture.py) and budget_report.py is the real one.
+if [ -n "$FAIL_ON" ] && [[ "$*" == *"$FAIL_ON"* ]]; then echo "stub failure: $*"; exit 1; fi
 case "$*" in
   -c*) echo "a b" ;;
-  *"$FAIL_ON"*) [ -n "$FAIL_ON" ] && { echo "stub failure: $*"; exit 1; } ;;
+  *tools/budget_report.py*) [ -n "$FAKE_RSS" ] && exec "$REAL_PY" "$@" ;;
+  *tools/capture.py*) [ -n "$FAKE_RSS" ] && exec "$REAL_PY" fake_capture.py "$@" ;;
 esac
 exit 0
+"""
+FAKE_CAPTURE = """
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]  # tools/capture.py SNAPSHOT CORPUS OUT ... --ram-gib R ... --items ID...
+out, ram = Path(args[3]), float(args[args.index("--ram-gib") + 1])
+for item in args[args.index("--items") + 1:]:
+    (out / item).mkdir(parents=True, exist_ok=True)
+    plan = {"seconds": {"total": 10.0, "total_range": [9.0, 11.0]}, "request": {"ram_GiB": ram},
+            "memory": {"ram_peak_MiB": 1024}, "profile": None,
+            "layout": {"resident_blocks": 0, "slots": 2, "cached_dit_blocks": 0, "cached_text_layers": 0}}
+    manifest = {"item": {"id": item}, "seconds": {"total": 10.0}, "plan": plan, "runtime_report": {},
+                "memory": {"process_peak_rss_GiB": float(os.environ["FAKE_RSS"])}}
+    (out / item / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 """
 
 
@@ -226,16 +243,18 @@ exit 0
 class Matrices(unittest.TestCase):
     """Each script runs in a copy of the repository layout with a stub interpreter."""
 
-    def run_script(self, name, fail_on, *args):
+    def run_script(self, name, fail_on, *args, **extra_env):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "tools").mkdir()
             (tmp / "logs").mkdir()
             shutil.copy(ROOT / "tools" / name, tmp / "tools" / name)
+            shutil.copy(ROOT / "tools" / "budget_report.py", tmp / "tools" / "budget_report.py")
+            (tmp / "fake_capture.py").write_text(FAKE_CAPTURE, encoding="utf-8")
             stub = tmp / "stub"
             stub.write_bytes(STUB.encode())
             stub.chmod(0o755)
-            env = dict(os.environ, PY="./stub", FAIL_ON=fail_on)
+            env = {**os.environ, "PY": "./stub", "FAIL_ON": fail_on, "REAL_PY": sys.executable, "FAKE_RSS": "", **extra_env}
             done = subprocess.run([BASH, f"tools/{name}", *args], cwd=tmp, env=env, capture_output=True, text=True)
             markers = sorted(p.name for p in (tmp / "logs").glob("*.done"))
             return done.returncode, markers, done.stdout
@@ -259,6 +278,21 @@ class Matrices(unittest.TestCase):
     def test_budget_matrix_refusal_gate(self):
         self.check("budget_matrix.sh", "bm-matrix.done", "--expect-refused hanfu-2048-s42", "machine.json")
 
+    def check_ram_gate(self, name, marker):
+        """Identical pixels (the comparisons pass) and a peak RSS of 9 GiB at a 4 GiB budget:
+        the script must fail; at 3 GiB it passes (the positive control)."""
+        status, markers, _ = self.run_script(name, "", "machine.json", FAKE_RSS="3", CONFIGS="5.5:4")
+        self.assertEqual((status, markers), (0, [marker]), "positive control: RSS within the budget")
+        status, markers, _ = self.run_script(name, "", "machine.json", FAKE_RSS="9", CONFIGS="5.5:4")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(markers, [])
+
+    def test_budget_matrix_ram_over_budget_fails(self):
+        self.check_ram_gate("budget_matrix.sh", "bm-matrix.done")
+
+    def test_perf_matrix_ram_over_budget_fails(self):
+        self.check_ram_gate("perf_matrix.sh", "pm-matrix.done")
+
     def test_perf_matrix(self):
         self.check("perf_matrix.sh", "pm-matrix.done", "quality.py runs/reference-highres", "machine.json")
 
@@ -271,6 +305,74 @@ class Matrices(unittest.TestCase):
         status, _, out = self.run_script("decode_matrix.sh", "--method planned --limit-gib 6 5 4.5 4 3 2 1.5")
         self.assertNotEqual(status, 0)
         self.assertNotIn("done", out.split())
+
+
+
+@unittest.skipUnless(BASH, "needs bash")
+class ResearchScripts(unittest.TestCase):
+    """The research scripts work in their own checkout whatever the caller's directory, and
+    stop when their interpreter is missing: a sentinel where the caller stands survives."""
+
+    SCRIPTS = (("phase1_pilot.sh", "PILOT_DONE", "runs/pilot/sentinel"),
+               ("phase1_corpus.sh", "CORPUS_DONE", "runs/pilot/multi/sentinel"),
+               ("phase3_campaign.sh", None, "runs/p3-corpus/sentinel"))
+
+    def run_from_elsewhere(self, name, py=None, fail_on=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            clone, caller = tmp / "clone", tmp / "caller"
+            (clone / "tools").mkdir(parents=True)
+            shutil.copy(ROOT / "tools" / name, clone / "tools" / name)
+            (clone / "tools" / "capture.py").write_text("")
+            (clone / "logs").mkdir()
+            sentinels = []
+            for _, _, relative in self.SCRIPTS:
+                sentinel = caller / relative
+                sentinel.parent.mkdir(parents=True, exist_ok=True)
+                sentinel.write_text("keep")
+                sentinels.append(sentinel)
+            env = {**os.environ, "FAIL_ON": fail_on}
+            env.pop("PY", None)
+            if py:
+                stub = tmp / "stub"
+                stub.write_bytes(STUB.encode())
+                stub.chmod(0o755)
+                env["PY"] = stub.as_posix()
+            script = (clone / "tools" / name).as_posix()
+            done = subprocess.run([BASH, script], cwd=caller, env=env, capture_output=True, text=True)
+            survived = all(sentinel.exists() for sentinel in sentinels)
+            markers = sorted(p.name for p in (clone / "logs").glob("*.done")) if (clone / "logs").exists() else []
+            return done.returncode, done.stdout, survived, markers
+
+    def test_no_interpreter_stops_and_deletes_nothing_of_the_caller(self):
+        for name, _, _ in self.SCRIPTS:
+            with self.subTest(name=name):
+                status, out, survived, markers = self.run_from_elsewhere(name)
+                self.assertNotEqual(status, 0)
+                self.assertTrue(survived)
+                self.assertEqual(markers, [])
+                self.assertNotIn("DONE", out)
+
+    def test_with_an_interpreter_works_in_its_own_checkout(self):
+        for name, done_line, _ in self.SCRIPTS:
+            with self.subTest(name=name):
+                status, out, survived, markers = self.run_from_elsewhere(name, py=True)
+                self.assertEqual(status, 0, out)
+                self.assertTrue(survived)
+                if done_line:
+                    self.assertEqual(out.strip().splitlines()[-1], done_line)
+                else:
+                    self.assertEqual(markers, ["p3-campaign.done"])
+
+    def test_a_failed_comparison_stops(self):
+        for name, fail_on in (("phase1_pilot.sh", "runs/pilot/hybrid/hanfu-1024-s42"),
+                              ("phase1_corpus.sh", "runs/pilot/multi/hanfu-1024-s42 --quiet"),
+                              ("phase3_campaign.sh", "runs/p3-mixed-c3 --expect")):
+            with self.subTest(name=name):
+                status, out, survived, markers = self.run_from_elsewhere(name, py=True, fail_on=fail_on)
+                self.assertNotEqual(status, 0)
+                self.assertNotIn("DONE", out)
+                self.assertEqual(markers, [])
 
 
 if __name__ == "__main__":

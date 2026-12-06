@@ -151,7 +151,7 @@ RTX 3060 Laptop 6 GB, 24 GB of RAM, NVMe, Windows 11. The calibration (`python t
 | Decode in mapped RAM, per GiB | 14.7 s | 8.2 s |
 | Process RAM without cache | 2.2 GiB | 2.4 GiB |
 
-The compute is almost the same as on the VAST; the disk and PCIe change. Without cache the laptop is always stalled waiting for the weights.
+The CUDA context is this process's alone: on Linux, where CUDA counts every process, the calibration takes the driver's count after the context less the count before it, so what other programs hold while it runs is not taken as context; on Windows CUDA's own count already leaves the others out. The compute is almost the same as on the VAST; the disk and PCIe change. Without cache the laptop is always stalled waiting for the weights.
 
 Two corrections came out of this:
 

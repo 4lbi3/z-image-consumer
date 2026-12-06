@@ -49,7 +49,7 @@ A clone of `ffd11ee` made from a git bundle, clean tree (`git_modified: []`), wi
 environment, the converted snapshot and the original's reference runs of the VAST linked in
 (read only). Driver 595.91.07, the same torch, CUDA, cuDNN, diffusers and transformers as the
 laptop, GPU `GPU-537ba26b-5c9b-a112-ba09-1788b75e52ad`, snapshot digest `fa2adfae…`
-([provenance.txt](vast/provenance.txt), [vast-accept.sh](vast/vast-accept.sh)). Every script exited 0 and
+([provenance.txt](vast/provenance.txt), [vast-accept.sh.txt](vast/vast-accept.sh.txt)). Every script exited 0 and
 wrote its `.done` marker ([results.txt](vast/results.txt)).
 
 | Check | Result |

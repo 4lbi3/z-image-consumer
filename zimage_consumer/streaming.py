@@ -161,6 +161,8 @@ class PinnedBuffer:
         self.tensor = torch.frombuffer(self.mapping, dtype=torch.uint8)
         error = torch.cuda.cudart().cudaHostRegister(self.tensor.data_ptr(), nbytes, 0)
         if int(getattr(error, "value", error)) != 0:
+            self.tensor = None
+            self.mapping.close()
             raise RuntimeError(f"cudaHostRegister({nbytes}) failed: {error}")
 
     def close(self):
@@ -257,9 +259,20 @@ class HostPool:
     """Pinned staging buffers, reused in turn once their copies have completed."""
 
     def __init__(self, buffer_bytes, count):
-        self.buffers = [PinnedBuffer(buffer_bytes) for _ in range(count)]
+        self.buffers = []
+        try:
+            for _ in range(count):
+                self.buffers.append(PinnedBuffer(buffer_bytes))
+        except BaseException:  # the ones already pinned are released, not left to the collector
+            self.close()
+            raise
         self.events = [None] * count
         self.next = 0
+
+    def close(self):
+        for buffer in self.buffers:
+            buffer.close()
+        self.buffers = []
 
     def staging(self):
         index = self.next
@@ -307,7 +320,11 @@ class Engine:
             started = time.perf_counter()
             buffer = PinnedBuffer(unit.host_bytes)
             self.stats.pin_seconds += time.perf_counter() - started
-            self.reader.read(unit, buffer.tensor, self.stats)
+            try:
+                self.reader.read(unit, buffer.tensor, self.stats)
+            except BaseException:  # not in the cache yet: nothing else would unpin it
+                buffer.close()
+                raise
             self.stats.cache_fill_bytes += unit.host_bytes
             self.cache[unit.name] = buffer
             return buffer.tensor, None
@@ -337,6 +354,10 @@ class Engine:
         return buffer
 
     def close(self):
+        """Unpin the RAM cache and the staging buffers and close the files. Idempotent."""
+        for name in list(self.cache):
+            self.cache.pop(name).close()
+        self.host.close()
         self.reader.close()
 
 
