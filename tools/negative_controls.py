@@ -110,8 +110,8 @@ MUTATIONS = [
      "        ram = max(0.5, math.floor((ram_available - 1.0) * 2) / 2)",
      "        ram = max(4.0, math.floor((ram_available - 1.0) * 2) / 2)", "tests.test_p2"),
     ("P2 prompt cache not budgeted", "zimage_consumer/budget.py",
-     "                                    + max(0, prompt_cache_entries) * PROMPT_CACHE_BYTES) // MiB,",
-     "                                    ) // MiB,", "tests.test_p2"),
+     "                                    + max(0, prompt_cache_entries) * PROMPT_CACHE_BYTES\n",
+     "\n", "tests.test_p2"),
     ("P2 tokens unpadded (planner)", "zimage_consumer/budget.py",
      "    return _round_up((height // 16) * (width // 16), SEQ_MULTI_OF) + _round_up(caption_tokens, SEQ_MULTI_OF)",
      "    return (height // 16) * (width // 16) + _round_up(caption_tokens, SEQ_MULTI_OF)", "tests.test_p2"),
@@ -240,6 +240,42 @@ MUTATIONS = [
     ("S7 one staging buffer counted as two", "zimage_consumer/budget.py",
      '"ram_peak_MiB": (machine.base_rss + (staging - STAGING) * inventory.staging_unit',
      '"ram_peak_MiB": (machine.base_rss', "tests.test_slots"),
+    # groups of images (docs/multi-image.md)
+    ("M1 no turn before a unit: one image runs ahead", "zimage_consumer/runtime.py",
+     "                group.current().pass_turn()\n", "", "tests.test_group"),
+    ("M1 a streamed unit released after the first image", "zimage_consumer/runtime.py",
+     "                        current[\"held\"][unit] = current[\"participants\"]",
+     "                        current[\"held\"][unit] = 1", "tests.test_group"),
+    ("M1 one context refiner state for the whole group", "zimage_consumer/runtime.py",
+     "        image = None if worker is None else worker.index", "        image = None", "tests.test_group"),
+    ("M1 the group's images share one seed", "zimage_consumer/engine.py",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE,"
+     " generator=generator(requests[0].seed),", "tests.test_group"),
+    ("M1 the group's images batched in one call", "zimage_consumer/engine.py",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=request.prompt, height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),",
+     "            def run(pipe):\n"
+     "                output = pipe(prompt=[r.prompt for r in requests], height=request.height, width=request.width,\n"
+     "                              num_inference_steps=STEPS, guidance_scale=GUIDANCE,"
+     " generator=[generator(r.seed) for r in requests],", "tests.test_group"),
+    ("M1 the other images' state not reserved", "zimage_consumer/budget.py",
+     "    return (images - 1) * IMAGE_STATE_BYTES_PER_TOKEN * tokens + images * IMAGE_THREAD_BYTES",
+     "    return 0", "tests.test_group"),
+    # groups with the planner's slots (exp/slots merged)
+    ("M2 a group's launches counted once", "zimage_consumer/budget.py",
+     "    launch = images * machine.launch_s", "    launch = machine.launch_s", "tests.test_group"),
+    ("M2 the planner's layout without the group's state", "zimage_consumer/budget.py",
+     "                                reserve=lambda t: activation_reserve(t) + group_reserve(t, images))",
+     "                                reserve=activation_reserve)", "tests.test_group"),
+    ("M1 a barrier that does not wait", "zimage_consumer/group.py",
+     "                if group is None and all(i in arrived or not self.alive[i] for i in range(self.count)):",
+     "                if group is None:", "tests.test_group"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

@@ -1,0 +1,134 @@
+== runs/gm-512-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      15.3      16.1     15.29    2.25   0.73       10      4.52     7.57
+     1      10.0      10.8     10.02    2.06   0.73       10      4.54     7.58
+     1      10.0      10.8     10.01    2.06   0.72       10      4.53     7.59
+     1      10.0      10.8     10.00    2.06   0.72       10      4.53     7.59
+     1      10.1      10.8     10.05    2.06   0.72       10      4.53     7.59
+     1      10.0      10.8      9.98    2.06   0.72       10      4.53     7.59
+     1      10.0      10.8      9.96    2.05   0.72       10      4.53     7.59
+     1      10.0      10.8      9.97    2.06   0.72       10      4.53     7.59
+all 8 images: 85.3 s (10.66 s per image), predicted 92.0 s
+warm, after the first group: 7 images in 70.0 s (10.00 s per image)
+== runs/gm-512-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      20.5      21.9     10.24    3.33   1.37       10      4.55     7.52
+     2      15.0      16.4      7.51    1.67   1.36       10      4.55     7.56
+     2      15.1      16.4      7.53    1.67   1.36       10      4.55     7.61
+     2      15.0      16.4      7.49    1.67   1.36       10      4.55     7.62
+all 8 images: 65.5 s (8.19 s per image), predicted 71.0 s
+warm, after the first group: 6 images in 45.1 s (7.51 s per image)
+== runs/gm-512-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      31.5      34.3      7.88    4.50   2.66       10      4.59     7.57
+     4      26.3      28.3      6.57    1.20   2.66       10      4.59     7.64
+all 8 images: 57.8 s (7.23 s per image), predicted 62.6 s
+warm, after the first group: 4 images in 26.3 s (6.57 s per image)
+== runs/gm-1024-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      30.9      30.9     30.86    4.51   2.72        9      4.55     7.64
+     1      25.8      26.0     25.75    1.20   2.72        9      4.55     7.68
+     1      25.7      26.0     25.70    1.19   2.72        9      4.55     7.68
+     1      25.5      25.5     25.52    1.19   2.70        9      4.54     7.68
+     1      26.5      25.5     26.51    1.19   2.82        9      4.54     7.68
+     1      35.5      25.6     35.52    1.97   3.74        9      4.54     7.68
+     1      46.8      25.6     46.81    2.01   4.95        9      4.54     7.68
+     1      43.2      25.6     43.16    2.35   4.62        9      4.54     7.68
+all 8 images: 259.8 s (32.48 s per image), predicted 210.8 s
+warm, after the first group: 7 images in 229.0 s (32.71 s per image)
+== runs/gm-1024-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      54.3      53.9     27.16    5.17   5.38        9      4.62     7.59
+     2      48.4      49.2     24.19    1.19   5.36        9      4.62     7.68
+     2      48.2      48.5     24.11    1.19   5.35        9      4.61     7.75
+     2      48.3      48.5     24.13    1.19   5.35        9      4.61     7.80
+all 8 images: 199.2 s (24.90 s per image), predicted 200.0 s
+warm, after the first group: 6 images in 144.9 s (24.14 s per image)
+== runs/gm-1024-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      99.3     100.2     24.83    4.53  10.71        8      4.42     7.75
+     4      93.9      94.1     23.49    1.19  10.69        8      4.41     7.94
+all 8 images: 193.3 s (24.16 s per image), predicted 194.3 s
+warm, after the first group: 4 images in 93.9 s (23.49 s per image)
+== runs/gr-1024-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      30.9      30.9     30.94    4.54   2.72        9      4.55     7.64
+     1      25.7      26.0     25.71    1.20   2.72        9      4.55     7.68
+     1      25.7      26.0     25.69    1.19   2.72        9      4.55     7.68
+     1      25.5      25.5     25.52    1.20   2.70        9      4.54     7.68
+     1      25.5      25.5     25.52    1.19   2.70        9      4.54     7.68
+     1      25.6      25.6     25.58    1.20   2.70        9      4.54     7.68
+     1      25.6      25.6     25.58    1.19   2.70        9      4.54     7.68
+     1      25.6      25.6     25.59    1.20   2.70        9      4.54     7.69
+all 8 images: 210.1 s (26.27 s per image), predicted 210.8 s
+warm, after the first group: 7 images in 179.2 s (25.60 s per image)
+== runs/gl-512-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      20.5      21.4     20.52    2.29   1.88       10      4.52     3.58
+     1      19.0      20.3     18.96    2.06   1.88       10      4.54     3.61
+     1      18.9      20.3     18.93    2.06   1.88       10      4.53     3.61
+     1      18.9      20.3     18.91    2.06   1.88       10      4.53     3.61
+     1      18.9      20.3     18.92    2.07   1.88       10      4.53     3.61
+     1      18.9      20.3     18.93    2.05   1.88       10      4.53     3.62
+     1      18.9      20.3     18.93    2.08   1.88       10      4.53     3.62
+     1      18.9      20.3     18.90    2.06   1.88       10      4.53     3.62
+all 8 images: 153.0 s (19.12 s per image), predicted 163.2 s
+warm, after the first group: 7 images in 132.5 s (18.93 s per image)
+== runs/gl-512-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      21.1      22.7     10.53    2.28   1.89       10      4.55     3.53
+     2      19.5      21.6      9.76    2.05   1.89       10      4.55     3.56
+     2      19.6      21.6      9.79    2.05   1.89       10      4.55     3.59
+     2      19.5      21.6      9.76    2.05   1.89       10      4.55     3.62
+all 8 images: 79.7 s (9.96 s per image), predicted 87.5 s
+warm, after the first group: 6 images in 58.6 s (9.77 s per image)
+== runs/gl-512-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      28.7      31.3      7.18    2.30   2.67       10      4.59     3.60
+     4      27.2      29.1      6.80    2.05   2.67       10      4.59     3.67
+all 8 images: 55.9 s (6.99 s per image), predicted 60.5 s
+warm, after the first group: 4 images in 27.2 s (6.80 s per image)
+== runs/gl-1024-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      27.9      27.8     27.91    2.27   2.71        9      4.55     3.62
+     1      26.6      26.9     26.59    2.06   2.72        9      4.55     3.66
+     1      26.6      26.9     26.55    2.06   2.71        9      4.55     3.67
+     1      26.4      26.4     26.39    2.06   2.70        9      4.54     3.67
+     1      26.4      26.4     26.38    2.06   2.70        9      4.54     3.67
+     1      26.4      26.5     26.44    2.06   2.70        9      4.54     3.67
+     1      26.4      26.5     26.44    2.06   2.70        9      4.54     3.67
+     1      26.5      26.5     26.46    2.06   2.70        9      4.54     3.67
+all 8 images: 213.2 s (26.65 s per image), predicted 214.0 s
+warm, after the first group: 7 images in 185.3 s (26.47 s per image)
+== runs/gl-1024-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      50.5      50.9     25.24    2.29   5.36        9      4.62     3.57
+     2      49.1      50.0     24.54    2.05   5.34        9      4.62     3.66
+     2      49.0      49.3     24.49    2.05   5.33        9      4.61     3.70
+     2      49.1      49.3     24.57    2.05   5.35        9      4.61     3.78
+all 8 images: 197.7 s (24.71 s per image), predicted 199.6 s
+warm, after the first group: 6 images in 147.2 s (24.54 s per image)
+== runs/gl-1024-g4
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     4      96.4      97.2     24.11    2.28  10.73        8      4.42     3.74
+     4      94.8      94.9     23.69    2.05  10.69        8      4.41     3.91
+all 8 images: 191.2 s (23.90 s per image), predicted 192.2 s
+warm, after the first group: 4 images in 94.8 s (23.69 s per image)
+== runs/fp8-g1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     1      13.0       0.0     13.04    3.75   0.83       22      4.70     6.03
+     1       9.1       0.0      9.08    0.41   0.85       22      4.71     6.05
+all 2 images: 22.1 s (11.06 s per image), predicted 0.0 s
+warm, after the first group: 1 images in 9.1 s (9.08 s per image)
+== runs/fp8-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      20.1       0.0     10.05    3.84   1.63       22      4.73     6.01
+all 2 images: 20.1 s (10.05 s per image), predicted 0.0 s
+== runs/gr2-1024-g2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB
+     2      53.2      53.9     26.61    4.48   5.33        9      4.62     7.65
+     2      48.2      49.2     24.10    1.19   5.34        9      4.62     7.77
+     2      48.1      48.5     24.03    1.19   5.33        9      4.61     7.85
+     2      48.1      48.5     24.06    1.19   5.34        9      4.61     7.93
+all 8 images: 197.6 s (24.70 s per image), predicted 200.0 s
+warm, after the first group: 6 images in 144.4 s (24.06 s per image)

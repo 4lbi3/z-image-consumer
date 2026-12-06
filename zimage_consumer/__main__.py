@@ -1,7 +1,8 @@
 """Command line: ``python -m zimage_consumer check|generate|serve``.
 
     check             can this computer run it (GPU architecture, bf16, disk)? Before the download.
-    generate PROMPT   plan and run images, save them as PNG
+    generate PROMPT   plan and run images, save them as PNG (several prompts and seeds:
+                      run in groups that read the weights once, docs/multi-image.md)
     serve             the local web UI (http://127.0.0.1:7860)
 
 Both need the weights (``tools/fetch_weights.py``) and a profile of this machine
@@ -45,9 +46,10 @@ def _engine(args):
 def generate(args):
     from . import budget
     from .engine import Cancelled, Request
-    if args.prompt_file is not None:
-        args.prompt = args.prompt_file.read_text(encoding="utf-8").strip()
-    if not args.prompt:
+    prompts = list(args.prompt or [])
+    for path in args.prompt_file or []:
+        prompts.append(path.read_text(encoding="utf-8").strip())
+    if not prompts or not all(prompts):
         sys.exit("give a prompt, or --prompt-file")
     engine = _engine(args)
     defaults = engine.defaults()
@@ -57,41 +59,57 @@ def generate(args):
         print(f"no FP8 weights in {engine.fp8_dir}: the performance mode can only choose the tiled decode "
               f"(tools/convert_fp8.py makes them)", flush=True)
     width, height = args.size
-    for seed in args.seed:
-        try:
-            request = Request(args.prompt, width, height, seed, vram, ram, args.mode).check()
-        except ValueError as error:
-            sys.exit(str(error))
+    try:
+        # Every prompt with every seed.
+        requests = [Request(prompt, width, height, seed, vram, ram, args.mode).check()
+                    for prompt in prompts for seed in args.seed]
+    except ValueError as error:
+        sys.exit(str(error))
+    try:
+        size = engine.group_size(requests, args.group or budget.MAX_GROUP)
         if args.plan_only:
-            try:
-                print(budget.format_plan(engine.plan(request)))
-            except budget.Infeasible as error:
-                sys.exit(f"does not fit: {error.reason}")
+            print(budget.format_plan(engine.plan_group(requests[:size])))
+            if len(requests) > 1:
+                print(f"  {len(requests)} images in groups of {size}")
             return
+    except budget.Infeasible as error:
+        sys.exit(f"does not fit: {error.reason}")
+    groups, start = [], 0
+    for count in budget.group_sizes(len(requests), size):
+        groups.append(requests[start:start + count])
+        start += count
+    for chunk in groups:
         started = time.monotonic()
 
-        def progress(event):
+        def progress(event, chunk=chunk, started=started):
             phase = event["phase"]
             if phase == "plan":
                 print(budget.format_plan(event["plan"]), flush=True)
-            elif phase == "step":
-                print(f"\r  step {event['step']}/{event['steps']}  {time.monotonic() - started:6.1f} s",
+            elif phase == "step" and event.get("image", 0) == event.get("images", 1) - 1:
+                what = f" of {len(chunk)} images" if len(chunk) > 1 else ""
+                print(f"\r  step {event['step']}/{event['steps']}{what}  {time.monotonic() - started:6.1f} s",
                       end="", flush=True)
             elif phase == "decode":
                 print("\n  decoding", flush=True)
             elif phase in ("load", "encode"):
-                print(f"  {'building the runtime' if phase == 'load' else 'encoding the prompt'}", flush=True)
+                what = "the prompt" if len(chunk) == 1 else "the prompts"
+                print(f"  {'building the runtime' if phase == 'load' else 'encoding ' + what}", flush=True)
 
         try:
-            result = engine.generate(request, progress)
+            if len(chunk) == 1:
+                results = [engine.generate(chunk[0], progress)]
+            else:
+                results = engine.generate_group(chunk, progress)
         except budget.Infeasible as error:
             sys.exit(f"does not fit: {error.reason}")
         except Cancelled:
             sys.exit("cancelled")
-        path = result.save(args.out)
-        s = result.seconds
-        print(f"{path}  {s['total']:.1f} s (predicted {result.plan['seconds']['total']:.0f} s)  "
-              f"{'exact' if result.exact else 'not exact'}  pixels {result.pixels_sha256[:16]}", flush=True)
+        for result in results:
+            path = result.save(args.out)
+            s = result.seconds
+            group = f" (group of {s['images']}, {s['per_image']:.1f} s per image)" if s.get("images", 1) > 1 else ""
+            print(f"{path}  {s['total']:.1f} s (predicted {result.plan['seconds']['total']:.0f} s){group}  "
+                  f"{'exact' if result.exact else 'not exact'}  pixels {result.pixels_sha256[:16]}", flush=True)
 
 
 def check(args):
@@ -117,15 +135,18 @@ def main(argv=None):
     c.set_defaults(run=check)
 
     g = commands.add_parser("generate", help="plan and run images")
-    g.add_argument("prompt", nargs="?", help="the prompt (or --prompt-file)")
-    g.add_argument("--prompt-file", type=Path, help="read the prompt from this UTF-8 file")
+    g.add_argument("prompt", nargs="*", help="the prompt (or --prompt-file); several: one image per prompt and seed")
+    g.add_argument("--prompt-file", type=Path, nargs="+", help="read a prompt from each of these UTF-8 files")
     g.add_argument("--size", type=_size, default=(1024, 1024), help="WIDTHxHEIGHT, multiples of 16 (default 1024x1024)")
-    g.add_argument("--seed", type=int, nargs="+", default=[42], help="one image per seed")
+    g.add_argument("--seed", type=int, nargs="+", default=[42], help="one image per seed (and prompt)")
+    g.add_argument("--group", type=int, default=0,
+                   help="most images run together, reading the weights once (0: the planner chooses, up to "
+                        "8; 1: one at a time). See docs/multi-image.md")
     g.add_argument("--vram", type=float, help="GiB of VRAM for the whole process, CUDA context included")
     g.add_argument("--ram", type=float, help="GiB of RAM for the whole process")
     g.add_argument("--mode", choices=["exact", "performance"], default="exact",
                    help="exact: the original's bits; performance: FP8 and tiled decode when they save time")
-    g.add_argument("--plan-only", action="store_true", help="print the plan of the first seed and stop")
+    g.add_argument("--plan-only", action="store_true", help="print the plan of the first group and stop")
     _common(g)
     g.set_defaults(run=generate)
 
