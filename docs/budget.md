@@ -117,7 +117,7 @@ The result: where the disk or the PCIe link is the limit (512², little RAM) the
 | 1024², 8 GiB, 1 | 33.1–35.5 (30.3) | 31.8 (28.9) |
 | 1024², 8 GiB, 2 | 28.0–30.1 (27.2) | 28.4–31.5 (27.3) |
 
-The planner's choice was right in all four configurations, but the bf16 time at 512² is 40% too low. There the runtime read the bf16 blocks at about 1.55 GB/s against the profile's 2.39, and the compressed blocks at 2.2 GB/s. This is not explained yet, and the profile's disk speed should be measured again. The 1024² runs drifted by 7% over the session.
+The planner's choice was right in all four configurations, but the bf16 time at 512² is 40% too low. There the runtime read the bf16 blocks at about 1.55 GB/s against the profile's 2.39, and the compressed blocks at 2.2 GB/s. The cause is in the files, not in the model: the bf16 files are stored in thousands of 0.3 MiB pieces on that disk. With a sequential copy of the transformer the same image took 23.2 s against 22.7 predicted; the original took 28.5–28.7 s that hour ([disk-read.md](disk-read.md)). The 1024² runs drifted by 7% over the session.
 
 ## Verification on the VAST
 

@@ -1,0 +1,7 @@
+# disk_read.py files (whole files, 64 MiB requests)
+Z-Image-Turbo/diffusion_pytorch_model-00001-of-00003.safetensors: 4.99 GB in 2.5 s = 1.99 GB/s, 890 fragments; by tenth [2.11, 1.95, 1.96, 1.97, 1.96, 2.0, 2.0, 2.02, 2.03, 1.98]
+Z-Image-Turbo/diffusion_pytorch_model-00002-of-00003.safetensors: 4.99 GB in 3.3 s = 1.51 GB/s, 9384 fragments; by tenth [1.97, 1.77, 1.27, 1.3, 1.22, 1.3, 1.26, 1.44, 2.39, 2.41]
+Z-Image-Turbo/diffusion_pytorch_model-00003-of-00003.safetensors: 2.34 GB in 1.3 s = 1.74 GB/s, 4341 fragments; by tenth [2.38, 2.32, 2.34, 1.84, 1.57, 1.44, 1.58, 1.61, 1.72, 1.41]
+Z-Image-Turbo-lossless/diffusion_pytorch_model-00001-of-00003.safetensors: 3.35 GB in 1.4 s = 2.46 GB/s, 27 fragments; by tenth [2.46, 2.44, 2.47, 2.46, 2.46, 2.47, 2.46, 2.47, 2.49, 2.46]
+Z-Image-Turbo-lossless/diffusion_pytorch_model-00002-of-00003.safetensors: 3.34 GB in 1.4 s = 2.46 GB/s, 26 fragments; by tenth [2.47, 2.45, 2.45, 2.48, 2.45, 2.47, 2.47, 2.48, 2.42, 2.46]
+Z-Image-Turbo-lossless/diffusion_pytorch_model-00003-of-00003.safetensors: 1.58 GB in 0.6 s = 2.47 GB/s, 12 fragments; by tenth [2.42, 2.46, 2.45, 2.49, 2.47, 2.49, 2.49, 2.48, 2.47, 2.47]

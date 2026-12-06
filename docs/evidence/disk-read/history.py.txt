@@ -1,0 +1,21 @@
+"""Disk speed of every past image on this laptop, from its manifests: the runtime's own
+disk_bytes / disk_seconds, by hour and by weights (bf16 or the compressed transformer).
+usage: python history.py RUNS_DIR"""
+import collections, json, sys, time
+from pathlib import Path
+by = collections.OrderedDict()
+rows = []
+for m in Path(sys.argv[1]).glob("*/*/manifest.json"):
+    try:
+        d = json.loads(m.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    io = (d.get("runtime_report") or {}).get("io") or {}
+    if io.get("disk_seconds", 0) < 5:
+        continue
+    weights = "compressed" if "lossless" in json.dumps((d.get("plan") or {}).get("weights", "")) or "lossless" in m.parent.parent.name else "bf16"
+    rows.append((m.stat().st_mtime, weights, io["disk_bytes"] / io["disk_seconds"] / 1e9))
+for t, weights, rate in sorted(rows):
+    by.setdefault((time.strftime("%m-%d %Hh", time.localtime(t)), weights), []).append(rate)
+for (hour, weights), rates in by.items():
+    print(f"{hour} {weights:10s} {len(rates):3d} images  {min(rates):.2f}-{max(rates):.2f} GB/s, mean {sum(rates) / len(rates):.2f}")

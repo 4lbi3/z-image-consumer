@@ -1,0 +1,10 @@
+copied diffusion_pytorch_model-00001-of-00003.safetensors in 6.0 s
+copied diffusion_pytorch_model-00002-of-00003.safetensors in 6.9 s
+copied diffusion_pytorch_model-00003-of-00003.safetensors in 16.5 s
+diffusion_pytorch_model-00001-of-00003.safetensors: SHA-256 d951913d91e986f773fdc91068c899bb05e509c35d3b966a42cc2d09615fd1ab same as the original
+diffusion_pytorch_model-00002-of-00003.safetensors: SHA-256 3a729995f12c2167215e8034320e5888caad95290feb6a95245b3095f7baeae7 same as the original
+diffusion_pytorch_model-00003-of-00003.safetensors: SHA-256 f55225d74a9e0d8208c8a5f9c9e22e35af00caac150b67316e4205f579de15ef same as the original
+44 hard links, 3 copies
+Z-Image-Turbo-contig/transformer/diffusion_pytorch_model-00001-of-00003.safetensors: 4.99 GB, 179 fragments, median 17.23 MiB
+Z-Image-Turbo-contig/transformer/diffusion_pytorch_model-00002-of-00003.safetensors: 4.99 GB, 60 fragments, median 8.05 MiB
+Z-Image-Turbo-contig/transformer/diffusion_pytorch_model-00003-of-00003.safetensors: 2.34 GB, 13 fragments, median 104.83 MiB
