@@ -300,6 +300,93 @@ class CachedRefiner(torch.nn.Module):
         self.saved = {}
 
 
+class StepCache:
+    """A fixed-schedule step cache (performance mode only, not exact; docs/step-cache.md).
+
+    On a full step the residual of a stack of blocks, R = output of its last block minus
+    input of its first, is kept in float32. On a step of ``steps`` (1-based) the stack
+    does not run: its first block returns its input + R and the others pass that on.
+    The stack is the 30 main layers (the unified sequence after the refiners, before the
+    final layer); with ``noise_refiners`` the two noise refiners too, with their own
+    residual. Everything else runs at every step: the embedders, the context refiner
+    (already reused, ``CachedRefiner``) and the final layer, with the step's timestep.
+    """
+
+    STACKS = ("noise_refiner", "layers")
+
+    def __init__(self, steps, noise_refiners=False):
+        steps = sorted({int(s) for s in steps})
+        if steps and steps[0] < 2:
+            raise ValueError("step 1 must run in full: there is no residual to reuse before it")
+        self.steps = frozenset(steps)
+        self.noise_refiners = bool(noise_refiners)
+        self.step = None  # 1-based step of the transformer call that runs, set by the runtime
+        self.inputs = {}  # stack -> input of its first block, during a full step
+        self.residuals = {}  # stack -> float32 residual of the last full step
+        self.skipped = 0  # stack passes skipped since the last reset
+
+    def skips(self, stack, step=None):
+        """True when ``stack`` does not run at ``step`` (default: the step that runs)."""
+        step = self.step if step is None else step
+        return step in self.steps and (stack == "layers" or self.noise_refiners)
+
+    def reset(self):
+        self.inputs, self.residuals, self.step, self.skipped = {}, {}, None, 0
+
+    def report(self):
+        return {"steps": sorted(self.steps), "noise_refiners": self.noise_refiners}
+
+
+def stack_residual(output, inputs):
+    """The float32 residual of a stack: output minus input."""
+    return output.float() - inputs.float()
+
+
+def apply_residual(inputs, residual):
+    """The stack's output on a skipped step: its input plus the stored residual."""
+    return (inputs.float() + residual).to(inputs.dtype)
+
+
+class StepCachedBlock(torch.nn.Module):
+    """One block of a stack under ``StepCache`` (``cache()`` gives it, or None: then the
+    block runs as it is, nothing else is done)."""
+
+    def __init__(self, block, cache, stack, first, last):
+        super().__init__()
+        self.block = block
+        self.cache = cache
+        self.stack, self.first, self.last = stack, first, last
+
+    def forward(self, x, *args, **kwargs):
+        cache = self.cache()
+        if cache is None or not cache.steps:
+            return self.block(x, *args, **kwargs)
+        if cache.skips(self.stack):
+            if not self.first:
+                return x
+            if self.stack not in cache.residuals:
+                raise RuntimeError(f"step {cache.step} skips {self.stack} before any full step")
+            cache.skipped += 1
+            return apply_residual(x, cache.residuals[self.stack])
+        if self.first:
+            cache.inputs[self.stack] = x
+        output = self.block(x, *args, **kwargs)
+        if self.last:
+            cache.residuals[self.stack] = stack_residual(output, cache.inputs.pop(self.stack))
+        return output
+
+
+def install_step_cache(model, cache):
+    """Wrap the noise refiners and the main layers of ``model`` (a
+    ``ZImageTransformer2DModel``) in ``StepCachedBlock``; ``cache()`` gives the
+    ``StepCache`` of the image that runs, or None (the blocks then run as they are)."""
+    for stack in StepCache.STACKS:
+        blocks = list(getattr(model, stack))
+        setattr(model, stack, torch.nn.ModuleList(
+            StepCachedBlock(block, cache, stack, index == 0, index == len(blocks) - 1)
+            for index, block in enumerate(blocks)))
+
+
 class StreamedAutoencoderKL(AutoencoderKL):
     """AutoencoderKL whose decoder weights are loaded only around ``decode``."""
 
@@ -355,7 +442,7 @@ class ConsumerRuntime:
                  reserve_base_mib=160, overhead_margin_mib=budget.OVERHEAD_MARGIN_MIB, release_memory=True,
                  prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive",
                  transformer_dir=None, text_encoder_dir=None, vae_tiling="auto", expandable_segments=True,
-                 context_bytes=None, compiled=None):
+                 context_bytes=None, compiled=None, step_cache=None):
         """``context_bytes``: this process's CUDA context, as the machine profile has it
         (``budget.Machine.context_bytes``). None: what the device has outside PyTorch's
         allocator when the runtime starts, which also counts other programs' memory.
@@ -384,7 +471,12 @@ class ConsumerRuntime:
         ``compiled`` (performance mode only, not exact; prototype, docs/compiled.md): a
         ``compiled.CompiledBlocks`` that runs the modulated transformer blocks through
         one compiled function. Its ``w8a8`` mode needs ``transformer_dir`` to be the
-        weights of ``tools/convert_int8.py``. None (the default) changes nothing."""
+        weights of ``tools/convert_int8.py``. None (the default) changes nothing.
+
+        ``step_cache`` (performance mode only, not exact; docs/step-cache.md): the
+        1-based steps on which the 30 main transformer layers are skipped and their
+        residual from the last full step reused (``StepCache``); ``set_step_cache``
+        changes it between images. None (the default) changes nothing."""
         if vae_tiling not in ("auto", "off", "on", "exact", "tiles"):
             raise ValueError(vae_tiling)
         self.vae_tiling = vae_tiling
@@ -442,6 +534,9 @@ class ConsumerRuntime:
         self.dit = None
         self.group = None  # during generate_group: {"images", "caption_tokens", "text_pass"}
         self.plans = []
+        self.step_cache = None
+        if step_cache:
+            self.set_step_cache(step_cache)
 
         tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
         scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(self.snapshot / "scheduler")
@@ -567,6 +662,31 @@ class ConsumerRuntime:
             raise ValueError(f"at least one streaming slot, not {slots}")
         self.dit_slots = int(slots)
 
+    def set_step_cache(self, steps, noise_refiners=False):
+        """The step cache for the next images (performance mode only, not exact;
+        ``StepCache``): the 1-based steps that skip the main layers, and with
+        ``noise_refiners`` the noise refiners too. Empty or None: every step runs in full,
+        as without it. The blocks are wrapped the first time; after that, with no steps,
+        the wrappers only call the blocks."""
+        if not steps:
+            self.step_cache = None
+            self.options.pop("step_cache", None)
+            return
+        cache = StepCache(steps, noise_refiners)
+        if not isinstance(self.transformer.layers[0], StepCachedBlock):
+            install_step_cache(self.transformer, lambda: self.step_cache)
+        self.step_cache = cache
+        self.options["step_cache"] = cache.report()
+
+    def _step_units(self, step):
+        """The streamed transformer blocks that the 1-based ``step`` runs: none of the
+        stacks the step cache skips."""
+        cache = self.step_cache
+        if cache is None or step not in cache.steps:
+            return self.dit["streamed"]
+        return [u for u in self.dit["streamed"]
+                if not cache.skips("noise_refiner" if u.name.startswith("dit.noise_refiner.") else "layers", step)]
+
     def _estimate_block_seconds(self, tokens):
         if not self.block_seconds:
             return None
@@ -617,7 +737,7 @@ class ConsumerRuntime:
             elif unit not in current["resident"]:
                 current["stream"].acquire(unit)
                 return
-            if current.get("timing_unit") is unit and current["step"] == 1:
+            if current.get("timing_unit") is unit and current["step"] == current.get("timing_step", 1):
                 current["timing"][0].record()
             if unit.quantized:
                 unit.bind(current["resident_buffers"][unit], current["stream"].work)
@@ -636,7 +756,7 @@ class ConsumerRuntime:
                 return
             if unit.quantized:
                 unit.unbind()
-            if current.get("timing_unit") is unit and current["step"] == 1:
+            if current.get("timing_unit") is unit and current["step"] == current.get("timing_step", 1):
                 current["timing"][1].record()
 
         unit.module.register_forward_pre_hook(pre)
@@ -717,6 +837,11 @@ class ConsumerRuntime:
             if self.dit["calls"] % self.dit["participants"]:
                 return
             self.dit["step"] += 1
+        if self.step_cache is not None:
+            self.step_cache.step = self.dit["step"] + 1
+            # Prefetch the next step: the blocks it runs (none that the step cache skips).
+            self.dit["stream"].extend(self._step_units(self.dit["step"] + 2))
+            return
         # Prefetch the next step: the same blocks, without the context refiner.
         self.dit["stream"].extend(self.dit["streamed"])
 
@@ -782,6 +907,14 @@ class ConsumerRuntime:
                     "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
         if images > 1:
             self.dit["held"] = {}
+        if self.step_cache is not None:
+            self.step_cache.reset()
+            self.step_cache.step = 1
+            # The timed block runs at the first step after the first that does not skip it.
+            if timing_unit is not None:
+                stack = "noise_refiner" if timing_unit.name.startswith("dit.noise_refiner.") else "layers"
+                self.dit["timing_step"] = next(s for s in range(1, max(self.step_cache.steps) + 1)
+                                             if not self.step_cache.skips(stack, s + 1))
         self.plans.append({"phase": "transformer", "tokens": tokens, "slots": slots, "resident_blocks": len(resident),
                            "resident_names": sorted(u.name for u in resident),
                            "allocator_cap_MiB": self.allocator_cap // MiB,
@@ -796,7 +929,7 @@ class ConsumerRuntime:
             return
         self.dit["stream"].close()  # synchronizes
         record = self.dit["record"]  # in a group, other images' records may follow it
-        if self.dit["timing_unit"] is not None and self.dit["step"] >= 1:
+        if self.dit["timing_unit"] is not None and self.dit["step"] >= self.dit.get("timing_step", 1):
             start, end = self.dit["timing"]
             self.block_seconds[self.dit["tokens"]] = start.elapsed_time(end) / 1000
             record["block_ms_measured"] = round(start.elapsed_time(end), 2)
@@ -808,6 +941,9 @@ class ConsumerRuntime:
             record["refiner_hits"] += refiner.hits
             refiner.hits = 0
             refiner.clear()
+        if self.step_cache is not None:
+            record["step_cache"] = {**self.step_cache.report(), "stacks_skipped": self.step_cache.skipped}
+            self.step_cache.reset()
         record["seconds"] = round(time.monotonic() - self.dit["started"], 3)
         self.dit = None
         self._empty_cache()
@@ -910,6 +1046,8 @@ class ConsumerRuntime:
             raise ValueError("one prompt per job")
         if len(jobs) == 1:
             return [jobs[0](self.pipeline)]
+        if self.step_cache is not None:
+            raise NotImplementedError("the step cache runs one image at a time")
         captions = max(self.caption_tokens(prompt) for prompt in prompts)
         self.group = {"images": len(jobs), "caption_tokens": captions, "text_pass": True}
         self.text_encoder.memo = {}
