@@ -236,15 +236,25 @@ class Manager:
         task.total_bytes = download
         return self._enqueue(task)
 
-    def _check_disk(self, plan, before=()):
+    def _check_disk(self, plan, before=(), reason=None, full=()):
         """Refused unless the disk holds what installing ``before`` then ``plan`` writes,
-        less what their partial files hold, and ``keep_free`` more."""
-        peak = self.registry.plan_bytes([*before, *plan])[2]
+        less what their partial files hold, and ``keep_free`` more. ``reason``: why it is
+        checked again, at the start of the message; ``full``: ids priced as a whole
+        import (``Registry.install_bytes``)."""
+        peak = self.registry.plan_bytes([*before, *plan], full=full)[2]
         free = self.free_bytes()
         if free < peak + self.keep_free:
             queued = f" after the {len(before)} component(s) already queued" if before else ""
-            raise Refused(f"{free / GB:.1f} GB free on the models' disk: installing {', '.join(plan)}{queued} "
-                          f"needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must stay free")
+            raise Refused(f"{reason + ': ' if reason else ''}{free / GB:.1f} GB free on the models' disk: installing "
+                          f"{', '.join(plan)}{queued} needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB "
+                          "must stay free")
+
+    def _check_disk_from(self, task, comp, reason=None, full=False):
+        """The disk checked again, in the task, for ``comp`` as it is on the disk now and the
+        components the task installs after it. ``full``: ``comp`` priced as a whole import."""
+        later = task.components[task.components.index(comp.id) + 1:]
+        self._check_disk([comp.id, *(c for c in later if not self.registry.available(c))], reason=reason,
+                         full={comp.id} if full else ())
 
     def verify(self, id_):
         comp = component(id_)
@@ -428,6 +438,9 @@ class Manager:
                 self._install_cast(task, comp, source)
             elif source.step == "import_comfy":
                 if not self._repair_import(task, comp):
+                    # Priced as a local repair when it was asked for, perhaps: the import's
+                    # downloads and output need their room (re-review of 0.2.0, finding 3).
+                    self._check_disk_from(task, comp, reason=f"{comp.id}: the whole import runs", full=True)
                     self._install_import(task, comp, source)
             else:
                 self._install_files(task, comp, source)
@@ -502,13 +515,28 @@ class Manager:
         self._quarantine(task, comp, [file.path])
         return False
 
+    def _to_make(self, task, comp, counted):
+        """The files of ``comp`` to download (and cast) again: those not kept. Every file in
+        place is hashed first (``_kept``), and one found damaged is moved aside; then the
+        disk is checked again for what is actually to be made, before a byte is written.
+        A damaged file costs nothing in the estimate made before the task: it was in place
+        at its length and recorded as done (re-review of 0.2.0, finding 1: a Resume with
+        exactly the reserve free downloaded the shard, and the cast of a bf16 shard needs
+        its float32 source and its output together, 14.96 GB for the catalog's first)."""
+        left = []
+        for file in comp.download_files:
+            if self._kept(task, comp, file):
+                task.done_bytes += counted(file)  # its digest checked now (or none to check it against)
+            else:
+                left.append(file)
+        if left:
+            self._check_disk_from(task, comp, reason=f"{len(left)} file(s) of {comp.id} to make again")
+        return left
+
     def _install_files(self, task, comp, source):
         """Files installed as they are downloaded (the index of a component last, as listed)."""
-        for file in comp.download_files:
+        for file in self._to_make(task, comp, lambda f: f.size):
             final = self.registry.path(file)
-            if self._kept(task, comp, file):
-                task.done_bytes += file.size  # its digest checked now (or none to check it against)
-                continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
             self._place(part, final, file.size)
@@ -523,11 +551,8 @@ class Manager:
         its pinned digest; the index rewritten for the bf16 shards last (as fetch_weights.py
         does)."""
         fetch = _fetch_weights()
-        for file in comp.download_files:
+        for file in self._to_make(task, comp, lambda f: f.remote_size):
             final = self.registry.path(file)
-            if self._kept(task, comp, file):
-                task.done_bytes += file.remote_size
-                continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.remote_size, file.remote_digest(),
                            file.path)
@@ -580,28 +605,36 @@ class Manager:
             self._update_manifest(merge)
 
     def _repair_import(self, task, comp):
-        """ConvRot's own small files, when only they are missing (removed, or moved aside
-        by a Verify): ``config.json``, the snapshot's transformer config copied, and the
-        index, written from the shards' headers as the import writes it. The shards and
-        the marker must be there and match their records (the digests recorded at the
-        install, or the marker's per-tensor digests), and a file written must match its
-        own record when there is one. Otherwise False: the whole import runs again (6.2 GB
-        downloaded and 7 GB of RAM, for a 473-byte file)."""
-        own = ("config.json", Path(models.TRANSFORMER_INDEX).name)
+        """ConvRot's own small files, when only they are to be written again
+        (``Registry.local_repair``: removed, moved aside by a Verify, or changed):
+        ``config.json``, the snapshot's transformer config copied, and the index, written
+        from the shards' headers as the import writes it. The shards and the marker must be
+        there and match their records (the digests recorded at the install, or the
+        marker's per-tensor digests), and a file written must match its own record when
+        there is one. Otherwise False: the whole import runs again (6.2 GB downloaded and
+        7 GB of RAM, for a 473-byte file), once the disk is checked again for it: the task
+        was priced for this repair's own bytes.
+
+        The digests it reads and the files it checks stay its own until it succeeds: a
+        repair that gives up leaves the task's records as they were, and the files the
+        import then writes are hashed and recorded as made (re-review of 0.2.0, finding 2:
+        the digest of a damaged shard, read here, was recorded for the shard the import
+        had just made again, and the next Verify moved that sound shard aside)."""
         made = [f for f in comp.files if not f.path.startswith(STAGING)]
-        missing = [f for f in made if not self.registry.path(f).is_file()]
-        if not missing or any(Path(f.path).name not in own for f in missing):
+        rewrite = self.registry.local_repair(comp)  # the files to write again
+        if not rewrite:
             return False
         directory = self.registry.path(comp.directory)
         recorded = self.registry.records().get(comp.id, {}).get("files", {})
         tensors = models._marker_tensors(directory / models.MARKERS[comp.kind])
         shards = [f for f in made if f.path.endswith(".safetensors")]
+        digests, checked = {}, set()  # the task's only once the repair succeeds
 
         def seen(count):
             task.file_done += count
 
         for file in made:
-            if file in missing:
+            if file in rewrite:
                 continue
             path = self.registry.path(file)
             expected = (recorded.get(file.path) or {}).get("sha256")
@@ -611,7 +644,7 @@ class Manager:
             if expected:
                 actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
                 ok = actual == expected
-                task.digests[file.path] = actual
+                digests[file.path] = actual
             elif file in shards:
                 problem, unknown = models.tensor_digests(path, tensors, progress=seen, cancelled=task.cancel.is_set)
                 ok = problem is None and not unknown
@@ -620,9 +653,9 @@ class Manager:
             if not ok:
                 task.log.append(f"{file.path} does not match its record: the import runs again")
                 return False
-            task.checked.add(file.path)
+            checked.add(file.path)
         task.phase = "install"
-        for file in missing:
+        for file in rewrite:
             path = self.registry.path(file)
             if path.name == "config.json":
                 data = (self.registry.snapshot / "transformer" / "config.json").read_bytes()
@@ -639,10 +672,12 @@ class Manager:
                 os.replace(written, path)
             finally:
                 _unlink(written)
-            task.digests[file.path] = digest
+            digests[file.path] = digest
             if expected:
-                task.checked.add(file.path)
+                checked.add(file.path)
             task.log.append(f"{file.path}: written again")
+        task.digests.update(digests)
+        task.checked |= checked
         return True
 
     def _install_import(self, task, comp, source):

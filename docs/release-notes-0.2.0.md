@@ -79,6 +79,15 @@ The external re-review of the candidate (`85d144a`) asked for more changes. Thes
 - **ConvRot's error says its cause.** A compile failure reached the page as dynamo's first line alone, `BackendCompilerFailed: backend='backend' raised:`; the refusal and the Models panel now give the error it wraps. Found in the GPU check below.
 - **The first start with the performance pack alone, on the laptop.** From an empty models directory, the page's model manager installed the pack (14.43 GB in 234 s), checked Triton and measured the computer; the server then left setup mode. A 1024² performance image took 42.7 s with its first compile (49.6 s planned) and 12.9 s after it (14.1 s planned), within 5.5 GiB of VRAM and 8 GiB of RAM. With ConvRot's compile failing, the image is refused with its cause and what helps ([evidence](evidence/rereview-fixes/README.md#the-first-start-with-the-performance-pack-alone)).
 
+## Fixed after the external re-review: the model manager
+
+Four more problems were in the model manager. Each fix has a test that fails on 85d144a ([models.md](models.md#disk)):
+
+- **The disk's reserve during a repair.** A shard in place and recorded as done cost nothing in the disk check; Resume then found its hash wrong and downloaded it with only the reserve free. Every kept file is now hashed first, and the disk is checked again for the files actually to make (a bf16 shard: its float32 download and its cast, 14.96 GB for the first) before anything is written.
+- **Verify after a ConvRot repair.** When the local repair of the config or index fell back on the import, the record kept a damaged shard's digest, and the next Verify moved the newly imported shard aside. The import's files are now recorded as it made them.
+- **A small ConvRot repair.** Rewriting the config or the index is priced at their own bytes, not at the import's 12.5 GB and the reserve: it used to need 13.57 GB free for a 473-byte file. The disk is checked again before any fallback on the import.
+- **An incomplete ConvRot in the planner.** With its index and one shard removed, ConvRot was still offered. Without the index, completeness now comes from the import's marker and the manager's record. A config without the layer counts the engine reads leaves ConvRot unavailable, and Repair writes it again.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
