@@ -19,7 +19,11 @@ Variants (docs/w8a8-quality.md): ``--policy`` keeps some Linears in bf16
 (``compiled.parse_policy``: ``linears=q,k;layers=0-4;refiners=0``), and ``--calibration``
 with ``--alpha`` folds SmoothQuant's scales into the weights and the norms
 (``compiled.smooth``), with the activation maxima of ``tools/w8a8_quality.py calibrate``.
-The marker records both; the runtime reads the policy from it.
+``--outliers K`` (with ``--calibration``) decomposes ``w2`` (docs/w2-outliers.md): per block,
+the K input channels with the largest calibration maxima are kept as bf16 columns
+(``<w2>.weight_outlier``, their indices in ``<w2>.outlier_index``), and the int8 weight
+has zeros there, its row scales computed over the other columns.
+The marker records all of it; the runtime reads the policy from it.
 
 Usage: convert_int8.py SNAPSHOT OUTPUT [--policy SPEC] [--calibration FILE --alpha A]
 """
@@ -36,8 +40,8 @@ from safetensors.torch import save_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from zimage_consumer.compiled import (INT8_LINEARS, parse_policy, policy_from, quantize_rows,  # noqa: E402
-                                      smooth_one, smoothing_scales)
+from zimage_consumer.compiled import (INT8_LINEARS, outlier_channels, parse_policy, policy_from,  # noqa: E402
+                                      quantize_rows, smooth_one, smoothing_scales, split_columns)
 from zimage_consumer.weights import read_header  # noqa: E402
 
 BLOCK_PREFIXES = ("layers.", "noise_refiner.", "context_refiner.")
@@ -88,8 +92,11 @@ def main():
     parser.add_argument("--calibration", type=Path, help="tools/w8a8_quality.py calibrate's file")
     parser.add_argument("--alpha", type=float, help="SmoothQuant's alpha (needs --calibration)")
     parser.add_argument("--groups", help="smoothed groups, of qkv,out,ffn,w2 (default all)")
+    parser.add_argument("--outliers", type=int, default=0, help="decompose w2 with this many channels")
     args = parser.parse_args()
     spec = parse_policy(args.policy)
+    if spec.get("fake") or spec.get("outliers"):
+        raise SystemExit("fake= is a simulated diagnosis; give outliers with --outliers")
     policy = policy_from(spec)
     groups = args.groups.split(",") if args.groups else None
     scales = {}
@@ -98,6 +105,13 @@ def main():
             raise SystemExit("--alpha needs --calibration")
         calibration = torch.load(args.calibration)
         scales = smoothing(calibration, args.alpha, groups)
+    outliers = {}
+    if args.outliers:
+        if args.calibration is None or args.alpha is not None:
+            raise SystemExit("--outliers needs --calibration, and no --alpha")
+        calibration = torch.load(args.calibration)
+        outliers = {name: outlier_channels(act["w2"], args.outliers) for name, act in calibration["act"].items()}
+        spec["outliers"] = args.outliers
     source = args.snapshot / "transformer"
     target = args.output / "transformer"
     if target.resolve() == source.resolve():
@@ -113,6 +127,8 @@ def main():
                                                "seven Linears of each block", "policy": spec,
               "smoothing": None if args.alpha is None else {"alpha": args.alpha, "groups": groups,
                                                             "calibration_items": calibration["items"]},
+              "outliers": None if not outliers else {"count": args.outliers, "calibration_items": calibration["items"],
+                                                     "channels": {n: i.tolist() for n, i in outliers.items()}},
               "tensors": {}}
     weight_map, total = {}, 0
     for shard in sorted(source.glob("*.safetensors")):
@@ -128,7 +144,19 @@ def main():
                         tensor = smoothed.to(torch.bfloat16)
                 else:
                     smoothed = tensor
-                if quantized(name, policy):
+                decomposed = parts is not None and parts[1] == "feed_forward.w2" and parts[0] in outliers
+                if quantized(name, policy) and decomposed:
+                    index = outliers[parts[0]]
+                    q, scale, outlier = split_columns(smoothed, index)
+                    base = name[:-len("weight")]
+                    out[base + "outlier_index"], out[base + "weight_outlier"] = index.contiguous(), outlier
+                    restored = q.float() * scale.view(-1, 1)
+                    restored[:, index] = outlier.float()
+                    w = smoothed.float()
+                    error = ((restored - w).norm() / w.norm().clamp(min=1e-30)).item()
+                    out[name], out[name + "_scale"] = q, scale.contiguous()
+                    record["tensors"][name] = {"relative_error": round(error, 6)}
+                elif quantized(name, policy):
                     q, scale = quantize_rows(smoothed)
                     restored = q.float() * scale.view(-1, 1)
                     w = smoothed.float()
