@@ -648,7 +648,7 @@ let models = null, modelsTimer = null, modelsLost = null;
 const GB = 1e9;
 const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
 const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed", damaged: "Damaged" };
-const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
+const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", check: "Checking the files already installed", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
                      quarantine: "Moving the damaged files aside",
                      install: "Installing", test: "Testing", measure: "Measuring",
                      waiting: "Waiting for the images being made" };

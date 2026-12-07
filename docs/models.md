@@ -48,7 +48,7 @@ A component is **available** when its files are complete in their final place. T
 | convrot | `models.int8_component`: `CONVERSION_INT8.json` with `rotate=256` and the index's shards all there |
 
 These are the checks the runtime already relies on, and in each case the file they look for is written last. So a component is never seen half installed.
-- **Partial:** some files are there but the check fails, or the staging area holds bytes of an interrupted download. The panel then offers "Resume".
+- **Partial:** some files are there but the check fails, or the staging area holds bytes of an interrupted download. The panel then offers "Resume". Resume keeps a file already in its final place only once its bytes match its pinned digest (phase `check`): a file damaged in place, its length kept, is moved to the quarantine and downloaded or made again, alone. (Found in 0.2.0's external review: a bf16 shard whose header changed made the component partial, Resume trusted its size and its `done` in `CONVERSION.json`, sent no request and failed with "incomplete after its installation"; the text encoder's path did the same.) Hashing what is kept costs about as long as reading it (10 GB for two cast shards), far less than downloading it again.
 - **Damaged:** a Verify found a file that does not match ([below](#verify)). The component is partial, whatever its structural check says: the planner and the engine no longer use it, and the panel offers "Repair".
 - **Missing:** otherwise.
 
@@ -215,6 +215,8 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - the cast streams tensor by tensor and gives the same bytes as `safetensors.save_file`; it runs as a subprocess; the conversions, the import, the quarantine, the Triton test and the measure drop the runtime first;
   - a second manager waits for a component's lock; the staging of available components is removed at start and after a task, a resumable partial kept; the retry count resets after progress; a placed file of the wrong size is refused; stopping a tool stops its process tree; a file not hashed is not marked verified;
   - without uv and without pip the Triton install says so instead of failing in pip.
+- **After 0.2.0's external review** ([tests/test_models_review.py](../tests/test_models_review.py)):
+  - a bf16 shard whose header is damaged, its length kept, makes the component partial; Resume downloads that shard alone, for the cast and for the text encoder, and a kept file is hashed before it is kept.
 
 ## Not done here
 

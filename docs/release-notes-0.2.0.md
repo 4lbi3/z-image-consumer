@@ -44,6 +44,12 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
   - the machine profile is written atomically;
   - the page keeps its state when it loses the server.
 
+## Fixed after the external review: the model manager
+
+The external review of the 0.2.0 candidate found more. These fixes in the model manager have tests that fail on the candidate (`e59ed15`):
+
+- **A file damaged in place.** Resume and Repair hash a file already in place before keeping it. A shard whose header changed, its length kept, is downloaded again alone; it used to block the repair from the page.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.

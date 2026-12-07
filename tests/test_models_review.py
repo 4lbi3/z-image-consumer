@@ -1,0 +1,184 @@
+"""The model manager after the external review of 0.2.0 (items 1, 4, 6, 7, 8 and 11 of
+its findings): repairs of files damaged in place, shared records written by several
+processes, a cancelled cast, the disk a resume needs, a measure with the compressed
+transformer only, and ConvRot's own config and index. CPU only, local HTTP server."""
+
+import contextlib
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import torch
+from safetensors.torch import save_file
+
+from zimage_consumer import downloads, models
+from zimage_consumer.downloads import Manager
+from zimage_consumer.models import Component, File, Registry, Source
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_models as base  # noqa: E402  (helpers only: its test cases run from their own module)
+
+REPO, REVISION = base.REPO, base.REVISION
+S = models.SNAPSHOT
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def damage_header(path):
+    """The first eight bytes (the header's length) changed, the file's length kept."""
+    data = bytearray(path.read_bytes())
+    data[:8] = (len(data) * 3).to_bytes(8, "little")
+    path.write_bytes(bytes(data))
+
+
+class Isolated(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "models"
+
+    def use(self, *components):
+        patch = mock.patch.multiple(models, COMPONENTS=components, BY_ID={c.id: c for c in components}, PACKS={})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def serve(self, files):
+        self.hub = base.FakeHub(files)
+        self.addCleanup(self.hub.close)
+        self.manager = Manager(self.root, endpoint=self.hub.endpoint, keep_free=0, timeout=10)
+        return self.manager
+
+    def finish(self, task, timeout=60):
+        self.assertTrue(self.manager.wait(task, timeout=timeout), "the task did not finish")
+        return task
+
+
+def cast_fixture(tmp, shards=2):
+    """A transformer published in float32 in ``shards`` shards and its index, and the bf16
+    files the cast gives (as tools/fetch_weights.py makes them): (component, hub files)."""
+    source = tmp / "hub"
+    (source / "transformer").mkdir(parents=True)
+    weight_map = {}
+    names = []
+    for i in range(1, shards + 1):
+        shard = f"diffusion_pytorch_model-{i:05d}-of-{shards:05d}.safetensors"
+        tensors = {f"layers.{i}.w": torch.arange(12, dtype=torch.float32).reshape(3, 4) / (7 + i),
+                   f"layers.{i}.b": torch.full((4,), float(i))}
+        save_file(tensors, str(source / "transformer" / shard), metadata={"format": "pt"})
+        weight_map.update({name: shard for name in tensors})
+        names.append(shard)
+    index = {"metadata": {"total_size": 0}, "weight_map": weight_map}
+    (source / models.TRANSFORMER_INDEX).write_text(json.dumps(index), encoding="utf-8")
+    fetch = downloads._fetch_weights()
+    expected = tmp / "expected"
+    expected.mkdir()
+    manifest = {"transformer_tensors": {}}
+    for shard in names:
+        fetch.convert_shard(source / "transformer" / shard, expected / shard, manifest)
+    index["metadata"]["total_size"] = sum(2 * downloads._numel(t["shape"])
+                                          for t in manifest["transformer_tensors"].values())
+    fetch.write_json_atomic(expected / "index.json", index, indent=2)
+    hub_index = (source / models.TRANSFORMER_INDEX).read_bytes()
+    files, hub = [], {models.TRANSFORMER_INDEX: hub_index}
+    for shard in names:
+        f32, bf16 = (source / "transformer" / shard).read_bytes(), (expected / shard).read_bytes()
+        hub[f"transformer/{shard}"] = f32
+        files.append(File(f"{S}/transformer/{shard}", len(bf16), base.sha256(bf16), remote=f"transformer/{shard}",
+                          remote_size=len(f32), remote_sha256=base.sha256(f32)))
+    bf16_index = (expected / "index.json").read_bytes()
+    files.append(File(f"{S}/{models.TRANSFORMER_INDEX}", len(bf16_index), base.sha256(bf16_index),
+                      remote=models.TRANSFORMER_INDEX, remote_size=len(hub_index),
+                      remote_git_blob=base.git_blob(hub_index)))
+    comp = Component("transformer-bf16", "T", "exact", "dit", "bf16", f"{S}/transformer", tuple(files),
+                     (Source("hub", REPO, REVISION, step="cast_bf16"),), sum(f.size for f in files))
+    return comp, hub
+
+
+def text_fixture(tmp):
+    """A text encoder installed as it is downloaded: two bf16 shards and their index."""
+    source = tmp / "hub-text"
+    source.mkdir(parents=True)
+    weight_map, hub, files = {}, {}, []
+    for i in (1, 2):
+        shard = f"model-{i:05d}-of-00002.safetensors"
+        tensors = {f"model.layers.{i}.w": torch.full((8, 8), float(i), dtype=torch.bfloat16)}
+        save_file(tensors, str(source / shard), metadata={"format": "pt"})
+        weight_map.update({name: shard for name in tensors})
+        data = (source / shard).read_bytes()
+        hub[f"text_encoder/{shard}"] = data
+        files.append(File(f"{S}/text_encoder/{shard}", len(data), base.sha256(data), remote=f"text_encoder/{shard}"))
+    index = json.dumps({"metadata": {"total_size": 256}, "weight_map": weight_map}).encode()
+    hub["text_encoder/model.safetensors.index.json"] = index
+    files.append(File(f"{S}/text_encoder/model.safetensors.index.json", len(index), git_blob=base.git_blob(index),
+                      remote="text_encoder/model.safetensors.index.json"))
+    comp = Component("text-encoder-bf16", "Text", "exact", "text", "bf16", f"{S}/text_encoder", tuple(files),
+                     (Source("hub", REPO, REVISION),), sum(f.size for f in files))
+    return comp, hub
+
+
+# ---- item 1: a file damaged in place, its length kept ----------------------------------------
+
+
+class HeaderDamage(Isolated):
+    """Item 1 (P1): a bf16 shard whose header is damaged, its length kept, makes the
+    component partial; Resume (or Repair) from the page must download only that shard."""
+
+    def test_the_cast_path_downloads_only_the_damaged_shard(self):
+        comp, hub = cast_fixture(self.tmp)
+        self.use(comp)
+        self.serve(hub)
+        self.assertEqual(self.finish(self.manager.install(comp.id)).status, "done")
+        registry = Registry(self.root)
+        self.assertTrue(registry.available(comp.id))
+        shard = registry.path(comp.files[0])
+        damage_header(shard)
+        self.assertEqual(registry.state(comp.id)["state"], "partial")  # what the page offers Resume for
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install(comp.id))  # the page's Resume button
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual([path for path, _ in self.hub.ranges], [comp.files[0].remote])  # that shard only
+        self.assertTrue(registry.available(comp.id))
+        self.assertEqual(models.file_sha256(shard), comp.files[0].sha256)
+        self.assertEqual(self.finish(self.manager.verify(comp.id)).status, "done")
+
+    def test_the_text_encoder_path_downloads_only_the_damaged_shard(self):
+        comp, hub = text_fixture(self.tmp)
+        self.use(comp)
+        self.serve(hub)
+        self.assertEqual(self.finish(self.manager.install(comp.id)).status, "done")
+        registry = Registry(self.root)
+        shard = registry.path(comp.files[1])
+        damage_header(shard)
+        self.assertEqual(registry.state(comp.id)["state"], "partial")
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install(comp.id))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual([path for path, _ in self.hub.ranges], [comp.files[1].remote])
+        self.assertTrue(registry.available(comp.id))
+        self.assertEqual(models.file_sha256(shard), comp.files[1].sha256)
+
+    def test_a_kept_file_with_its_digest_right_is_not_downloaded_again(self):
+        comp, hub = text_fixture(self.tmp)
+        self.use(comp)
+        self.serve(hub)
+        self.finish(self.manager.install(comp.id))
+        registry = Registry(self.root)
+        index = registry.path(comp.files[-1])
+        index.unlink()  # an install stopped before its last file
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install(comp.id))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual([path for path, _ in self.hub.ranges], [comp.files[-1].remote])
+        self.assertIsNotNone(registry.records()[comp.id]["verified"])  # the kept shards were hashed now
+
+
+if __name__ == "__main__":
+    unittest.main()

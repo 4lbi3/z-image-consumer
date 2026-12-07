@@ -469,13 +469,43 @@ class Manager:
     def url(self, source, remote):
         return f"{self.endpoint}/{source.repo}/resolve/{quote(source.revision, safe='')}/{quote(remote)}"
 
+    def _kept(self, task, comp, file):
+        """Whether ``file``, in its final place at its size and recorded as done, is kept
+        rather than made again. Its size is not enough: a file damaged in place keeps its
+        length (a changed header left the component partial and Resume skipped it, review
+        of 0.2.0, item 1). Its bytes are hashed against its pinned digest first; one that
+        differs is moved aside as Verify moves a damaged file, and made again. A file with
+        no pinned digest is kept unchecked (not called verified)."""
+        final = self.registry.path(file)
+        if not (final.is_file() and file.size is not None and final.stat().st_size == file.size
+                and file.path in self._recorded_snapshot_files()):
+            return False
+        if not file.sha256 and not file.git_blob:
+            return True
+        task.phase, task.file = "check", file.path
+        task.file_done, task.file_total = 0, file.size
+        self.changed()
+
+        def seen(count):
+            task.file_done += count
+
+        if file.sha256:
+            actual, expected = models.file_sha256(final, progress=seen, cancelled=task.cancel.is_set), file.sha256
+        else:
+            actual, expected = models.git_blob_sha1(final), file.git_blob
+        if actual == expected:
+            task.checked.add(file.path)
+            return True
+        task.log.append(f"{file.path}: digest {actual[:12]}… differs from {expected[:12]}…: moved aside, made again")
+        self._quarantine(task, comp, [file.path])
+        return False
+
     def _install_files(self, task, comp, source):
         """Files installed as they are downloaded (the index of a component last, as listed)."""
         for file in comp.download_files:
             final = self.registry.path(file)
-            if final.is_file() and file.size is not None and final.stat().st_size == file.size and \
-                    file.path in self._recorded_snapshot_files():
-                task.done_bytes += file.size  # checked when it was put there
+            if self._kept(task, comp, file):
+                task.done_bytes += file.size  # its digest checked now (or none to check it against)
                 continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
@@ -494,7 +524,7 @@ class Manager:
         manifest = self._snapshot_manifest()
         for file in comp.download_files:
             final = self.registry.path(file)
-            if final.is_file() and final.stat().st_size == file.size and file.path in self._recorded_snapshot_files():
+            if self._kept(task, comp, file):
                 task.done_bytes += file.remote_size
                 continue
             part = self._part(comp, file)
