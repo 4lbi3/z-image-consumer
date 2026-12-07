@@ -355,7 +355,7 @@ class ConsumerRuntime:
                  reserve_base_mib=160, overhead_margin_mib=budget.OVERHEAD_MARGIN_MIB, release_memory=True,
                  prompt_cache_entries=16, prompt_cache_dir=None, cache_policy="adaptive",
                  transformer_dir=None, text_encoder_dir=None, vae_tiling="auto", expandable_segments=True,
-                 context_bytes=None):
+                 context_bytes=None, compiled=None):
         """``context_bytes``: this process's CUDA context, as the machine profile has it
         (``budget.Machine.context_bytes``). None: what the device has outside PyTorch's
         allocator when the runtime starts, which also counts other programs' memory.
@@ -379,7 +379,12 @@ class ConsumerRuntime:
 
         ``expandable_segments`` sets the PyTorch allocator option of that name. Under
         the VRAM cap, large token counts (2048x2048) otherwise fail on fragmentation
-        with memory still free; the option does not change the results."""
+        with memory still free; the option does not change the results.
+
+        ``compiled`` (performance mode only, not exact; prototype, docs/compiled.md): a
+        ``compiled.CompiledBlocks`` that runs the modulated transformer blocks through
+        one compiled function. Its ``w8a8`` mode needs ``transformer_dir`` to be the
+        weights of ``tools/convert_int8.py``. None (the default) changes nothing."""
         if vae_tiling not in ("auto", "off", "on", "exact", "tiles"):
             raise ValueError(vae_tiling)
         self.vae_tiling = vae_tiling
@@ -393,7 +398,10 @@ class ConsumerRuntime:
                             prompt_cache_entries=prompt_cache_entries, cache_policy=cache_policy,
                             prompt_cache_dir=str(prompt_cache_dir) if prompt_cache_dir else None,
                             transformer_dir=str(self.transformer_dir), text_encoder_dir=str(self.text_encoder_dir),
-                            vae_tiling=vae_tiling, expandable_segments=expandable_segments)
+                            vae_tiling=vae_tiling, expandable_segments=expandable_segments,
+                            **({"compiled": compiled.report()["mode"] + ("+sage" if compiled.sage else "")}
+                               if compiled is not None else {}))
+        self.compiled = compiled
         self.release_memory = release_memory
         if cache_policy not in ("adaptive", "dit-first", "planned"):
             raise ValueError(cache_policy)
@@ -483,12 +491,16 @@ class ConsumerRuntime:
         model = _empty_module(lambda: ZImageTransformer2DModel.from_config(config))
         blocks = [(f"noise_refiner.{i}", m) for i, m in enumerate(model.noise_refiner)]
         blocks += [(f"layers.{i}", m) for i, m in enumerate(model.layers)]
+        if self.compiled is not None:
+            self.compiled.prepare([block for _, block in blocks] + list(model.context_refiner))
         self.dit_step_units = []
         for prefix, block in blocks:
             names = {name: refs[f"{prefix}.{name}"] for name, _ in block.named_parameters()}
             unit = Unit(f"dit.{prefix}", block, names, scales=_scales(refs, f"{prefix}.", names))
             self._hook(unit, lambda: self.dit)
             self.dit_step_units.append(unit)
+        if self.compiled is not None:
+            self.compiled.install([block for _, block in blocks] + list(model.context_refiner))
         self.refiner_units = []
         refiners = []
         for i, block in enumerate(model.context_refiner):
@@ -979,6 +991,8 @@ class ConsumerRuntime:
                                      "MiB": sum(u.host_bytes for u in self.cache_plan) // MiB,
                                      "dit_blocks": sum(u in self.cache_plan for u in self.dit_step_units),
                                      "text_layers": sum(u in self.cache_plan for u in self.text_units)}}
+        if self.compiled is not None:
+            report["compiled"] = self.compiled.report()
         self.plans = []
         self.engine.stats = type(self.engine.stats)()
         return report

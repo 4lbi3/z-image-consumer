@@ -1,0 +1,80 @@
+{
+ "mode": "bf16",
+ "sage": false,
+ "layers": [
+  12,
+  13,
+  14,
+  15
+ ],
+ "tokens": 4224,
+ "step": 3,
+ "unit_MiB": 345.1,
+ "gpu_before": {
+  "clocks.sm": "210 MHz",
+  "clocks.mem": "405 MHz",
+  "temperature.gpu": "51",
+  "power.draw": "9.74 W",
+  "pstate": "P8"
+ },
+ "first_call_s": 15.57,
+ "compiles_first_round": 1,
+ "layer15_vs_exact": {
+  "rel_l2": 0.00117,
+  "update_rel_l2": 0.01458
+ },
+ "resident": {
+  "block_ms_median": 81.31,
+  "block_ms_min": 80.54
+ },
+ "streamed_ram": {
+  "slots": 2,
+  "outputs_equal_resident": true,
+  "layers_compared": 4,
+  "compiles_while_streaming": 0,
+  "block_ms_median": 81.93,
+  "per_block_wall_ms": 81.96,
+  "exposed_gap_ms_median": 0.0,
+  "exposed_gap_ms_total": 0.1,
+  "exposed_share": 0.0,
+  "timed_blocks": 32,
+  "wait_seconds": 0.0,
+  "h2d_GBps": 4.14,
+  "disk_bytes": 0,
+  "peak_allocated_MiB": 1251
+ },
+ "streamed_disk": {
+  "slots": 2,
+  "outputs_equal_resident": true,
+  "layers_compared": 4,
+  "compiles_while_streaming": 0,
+  "block_ms_median": 74.33,
+  "per_block_wall_ms": 159.64,
+  "exposed_gap_ms_median": 73.47,
+  "exposed_gap_ms_total": 2615.1,
+  "exposed_share": 0.512,
+  "timed_blocks": 32,
+  "wait_seconds": 4.907,
+  "h2d_GBps": 2.27,
+  "disk_bytes": 11578408960,
+  "peak_allocated_MiB": 1220
+ },
+ "compiled": {
+  "mode": "bf16",
+  "sage": false,
+  "compiles": 1,
+  "compile_seconds": 10.24,
+  "calls": 120,
+  "eager_calls": 0,
+  "tokens": {
+   "4224": 120
+  }
+ },
+ "gpu_after": {
+  "clocks.sm": "1965 MHz",
+  "clocks.mem": "7001 MHz",
+  "temperature.gpu": "64",
+  "power.draw": "70.01 W",
+  "pstate": "P0"
+ }
+}
