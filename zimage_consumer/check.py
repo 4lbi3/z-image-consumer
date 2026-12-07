@@ -203,13 +203,14 @@ def lossless_state(snapshot):
     return [c for c in LOSSLESS_BYTES if lossless_component(snapshot, directory, c) is not None]
 
 
-def run(snapshot="models/Z-Image-Turbo", staging=None):
-    """The findings for this computer: its GPU through PyTorch, the disk of ``snapshot``."""
+def run(snapshot="models/Z-Image-Turbo", staging=None, disk=True):
+    """The findings for this computer: its GPU through PyTorch, the disk of ``snapshot``
+    (``disk=False``: not the disk; the page's downloads check it per mode, docs/models.md)."""
     from pathlib import Path
     import torch
     snapshot = Path(snapshot)
     existing = _existing(snapshot)
-    free = shutil.disk_usage(existing if existing.exists() else ".").free
+    free = shutil.disk_usage(existing if existing.exists() else ".").free if disk else None
     complete, held = download_state(snapshot, staging)
     lossless = lossless_state(snapshot) if complete else []
     pieces = pieces_state(snapshot) if complete else None

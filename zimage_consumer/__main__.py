@@ -3,11 +3,12 @@
     check             can this computer run it (GPU architecture, bf16, disk)? Before the download.
     generate PROMPT   plan and run images, save them as PNG (several prompts and seeds:
                       run in groups that read the weights once, docs/multi-image.md)
-    serve             the local web UI (http://127.0.0.1:7860)
+    serve             the local web UI (http://127.0.0.1:7860); it also downloads the models
+    models            the models: list, install, verify (docs/models.md)
 
-Both need the weights (``tools/fetch_weights.py``) and a profile of this machine
-(``tools/calibrate.py``). Without ``--vram`` and ``--ram`` the budgets are what the
-GPU and the RAM have free now, less a margin.
+``generate`` needs the weights and a profile of this machine (``tools/calibrate.py``);
+``serve`` starts without them and installs them from the page. Without ``--vram`` and
+``--ram`` the budgets are what the GPU and the RAM have free now, less a margin.
 """
 
 import argparse
@@ -119,14 +120,56 @@ def generate(args):
 
 def check(args):
     from . import check as checks
-    found = checks.run(args.snapshot)
+    found = checks.run(args.snapshot, disk=not args.no_disk)
     print(checks.report(found))
     sys.exit(0 if found.ok else 1)
 
 
 def serve(args):
+    from .downloads import Manager
+    from .models import base_ready
     from .server import serve as run
-    run(lambda: _engine(args), args.host, args.port, args.out, open_browser=args.open)
+    manager = Manager(args.snapshot.parent, profile=args.machine)
+
+    def can_build():
+        return base_ready(args.snapshot) and args.machine.exists()
+
+    run(lambda: _engine(args), args.host, args.port, args.out, open_browser=args.open, manager=manager,
+        can_build=can_build)
+
+
+def models_command(args):
+    from . import models
+    from .downloads import Manager, Refused
+    manager = Manager(args.models)
+    if args.action == "list":
+        summary = manager.registry.summary()
+        for state in summary["components"]:
+            print(f"{state['id']:22} {state['state']:10} {state['disk_bytes'] / models.GB:5.1f} GB  "
+                  f"{state['source']}")
+        for name, pack in summary["packs"].items():
+            todo = ", ".join(pack["plan"]) or "nothing"
+            print(f"{name} mode: {'ready' if pack['ready'] else 'not ready'}; to install: {todo} "
+                  f"({pack['download_bytes'] / models.GB:.1f} GB to download)")
+        return
+    try:
+        task = manager.install(args.target) if args.action == "install" else manager.verify(args.target)
+    except (Refused, ValueError) as error:
+        sys.exit(str(error))
+    try:
+        while not manager.wait(task, timeout=1.0):
+            state = task.state()
+            done, total = state["done_bytes"], state["total_bytes"]
+            speed = f"  {state['speed_Bps'] / 1e6:.0f} MB/s" if state["speed_Bps"] else ""
+            print(f"\r  {state['component'] or ''} {state['phase'] or ''} "
+                  f"{done / models.GB:.2f}/{total / models.GB:.2f} GB{speed}   ", end="", flush=True)
+    except KeyboardInterrupt:
+        manager.cancel(task.id)
+        manager.wait(task)
+    print()
+    if task.status != "done":
+        sys.exit(f"{task.status}: {task.error or ''}")
+    print("done")
 
 
 def main(argv=None):
@@ -137,6 +180,8 @@ def main(argv=None):
     c = commands.add_parser("check", help="can this computer run it? (before downloading the weights)")
     c.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"),
                    help="where the weights go (its disk is checked)")
+    c.add_argument("--no-disk", action="store_true",
+                   help="the GPU only: the page checks the disk before each download (docs/models.md)")
     c.set_defaults(run=check)
 
     g = commands.add_parser("generate", help="plan and run images")
@@ -163,7 +208,15 @@ def main(argv=None):
     _common(s)
     s.set_defaults(run=serve)
 
+    m = commands.add_parser("models", help="the models: list, install or verify (docs/models.md)")
+    m.add_argument("action", choices=["list", "install", "verify"])
+    m.add_argument("target", nargs="?", help="a component id, or pack:exact / pack:performance")
+    m.add_argument("--models", type=Path, default=Path("models"), help="the models directory")
+    m.set_defaults(run=models_command)
+
     args = parser.parse_args(argv)
+    if args.command == "models" and args.action != "list" and not args.target:
+        parser.error("install and verify need a target")
     args.run(args)
 
 

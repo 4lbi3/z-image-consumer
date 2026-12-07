@@ -1,0 +1,118 @@
+"""Triton for the ConvRot transformer, installed on the user's click (docs/models.md).
+
+ConvRot runs through ``torch.compile`` (zimage_consumer/compiled.py), whose kernels
+are Triton's. PyTorch's Linux wheels bring Triton with them; on Windows it is the
+separate ``triton-windows`` package, whose version must match PyTorch's. It is not in
+``pyproject.toml``: re-locking with the installed uv rewrites the NVIDIA markers of the
+lock, so the package is installed into the project's environment on request, pinned
+here, and checked by compiling one small function on the GPU. When either step fails,
+the performance mode keeps the FP8 transformer.
+
+``uv sync`` removes packages the lock does not list: install.bat runs ``uv sync
+--inexact``, and ``uv run`` does not remove them either. After an exact sync the check
+finds Triton missing and the page offers it again.
+"""
+
+from importlib import metadata
+import os
+from pathlib import Path
+import shutil
+import sys
+
+# PyTorch minor version -> the triton-windows release built for it.
+PINS = {"2.15": "3.9.0.post30"}
+TEST = """
+import torch
+def f(x):
+    return torch.relu(x) * 2.0 + 1.0
+x = torch.randn(4096, device="cuda")
+compiled = torch.compile(f)
+assert torch.allclose(compiled(x), f(x)), "compiled result differs"
+print("triton ok", flush=True)
+"""
+TEST_SECONDS = 900  # the first compile on Windows builds Triton's runtime
+
+
+def version(distribution):
+    try:
+        return metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def torch_version():
+    return version("torch")
+
+
+def triton_version():
+    """The installed Triton: (distribution, version) or None."""
+    for name in ("triton-windows", "triton"):
+        found = version(name)
+        if found:
+            return name, found
+    return None
+
+
+def pin(torch_ver=None, windows=None):
+    """The ``triton-windows`` requirement for this PyTorch; None where Triton comes with
+    PyTorch (not Windows); raises ValueError for a PyTorch without a pin here."""
+    windows = sys.platform == "win32" if windows is None else windows
+    if not windows:
+        return None
+    torch_ver = torch_ver or torch_version() or ""
+    minor = ".".join(torch_ver.split("+")[0].split(".")[:2])
+    if minor not in PINS:
+        raise ValueError(f"no triton-windows pinned for PyTorch {torch_ver}: known {', '.join(sorted(PINS))}")
+    return f"triton-windows=={PINS[minor]}"
+
+
+def find_uv():
+    found = shutil.which("uv")
+    if found:
+        return found
+    home = Path(os.environ.get("USERPROFILE") or Path.home())
+    for candidate in (home / ".local" / "bin" / "uv.exe", home / ".local" / "bin" / "uv"):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def install_command(requirement, python=None, uv=None):
+    """The command that installs ``requirement`` into the environment of ``python``."""
+    python = python or sys.executable
+    uv = uv or find_uv()
+    if uv:
+        return [uv, "pip", "install", "--python", python, requirement]
+    return [python, "-m", "pip", "install", requirement]
+
+
+def test_command(python=None):
+    return [python or sys.executable, "-c", TEST]
+
+
+def state(record=None):
+    """What the page shows. ``record``: the last check (``Manager`` keeps it in the
+    registry's records under ``triton``). Available only when the check passed with the
+    PyTorch and Triton installed now."""
+    record = record or {}
+    torch_ver, found = torch_version(), triton_version()
+    try:
+        wanted = pin(torch_ver)
+    except ValueError as error:
+        wanted, problem = None, str(error)
+    else:
+        problem = None
+    installed = found[1] if found else None
+    checked = (record.get("ok") and record.get("torch") == torch_ver and record.get("triton") == installed
+               and installed is not None)
+    if checked:
+        status = "available"
+    elif record.get("ok") is False and record.get("torch") == torch_ver:
+        status = "failed"
+    elif installed:
+        status = "installed"  # not checked yet with this PyTorch
+    else:
+        status = "missing"
+    return {"id": "triton", "state": status, "torch": torch_ver, "triton": installed, "pin": wanted,
+            "problem": problem, "error": record.get("error") if status == "failed" else None,
+            "checked": record.get("checked")}

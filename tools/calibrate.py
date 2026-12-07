@@ -130,9 +130,10 @@ def measure_copies():
     return size / seconds, pin
 
 
-def measure_disk(snapshot, limit=4 * GiB):
-    """Read transformer blocks the way the runtime does: unbuffered, into a pinned buffer."""
-    refs = index_directory(snapshot / "transformer")
+def measure_disk(directory, limit=4 * GiB):
+    """Read transformer blocks the way the runtime does: unbuffered, into a pinned buffer.
+    ``directory``: any installed transformer (the files' format does not change the disk)."""
+    refs = index_directory(directory, packed=False)
     groups = {}
     for name, ref in refs.items():
         if name.startswith("layers."):
@@ -354,6 +355,9 @@ def main():
     parser.add_argument("--name", default=platform.node())
     parser.add_argument("--quick", action="store_true", help="skip the real image")
     parser.add_argument("--workdir", type=Path, default=Path("runs"))
+    parser.add_argument("--disk-dir", type=Path,
+                        help="the transformer whose files are read for the disk's speed (default: SNAPSHOT/transformer; "
+                             "any installed format, docs/models.md)")
     parser.add_argument("--lossless-only", action="store_true",
                         help="measure only the decode of the compressed weights and update PROFILE (which must exist)")
     args = parser.parse_args()
@@ -386,7 +390,7 @@ def main():
         print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16", flush=True)
     print(f"host to device {machine.h2d_Bps / 1e9:.1f} GB/s, pinning {pin:.2f} s/GiB", flush=True)
 
-    machine.disk_Bps = measure_disk(args.snapshot)
+    machine.disk_Bps = measure_disk(args.disk_dir or args.snapshot / "transformer")
     print(f"disk (unbuffered) {machine.disk_Bps / 1e9:.2f} GB/s", flush=True)
 
     tokens = [1056, 2080, 4128, 6176, 9344, 12416, 16512]

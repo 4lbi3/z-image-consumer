@@ -38,7 +38,7 @@ import time
 import numpy as np
 import torch
 
-from . import budget
+from . import budget, models
 
 STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
 GUIDANCE = 0.0
@@ -247,6 +247,7 @@ class Engine:
     lossless = None  # the compressed weights' inventory (budget.lossless_inventory), when usable
     lossless_refused = None  # why the compressed weights cannot be used here
     _codec_ok = False  # their GPU decoder compiled and checked in this process
+    allowed = None  # {"dit": kinds, "text": kinds} installed (refresh_weights); None: not gated
 
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
                  io="direct", lossless_dir=None, lossless=True):
@@ -256,13 +257,12 @@ class Engine:
         self.snapshot = Path(snapshot)
         self.machine_path = Path(machine)
         self.machine = budget.Machine.load(self.machine_path)
-        self.inventory = budget.Inventory.from_snapshot(self.snapshot)
         self.fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(self.snapshot) + "-fp8")
-        self.fp8 = budget.fp8_inventory(self.snapshot, self.fp8_dir)
         # Compressed weights (tools/convert_lossless.py): offered when complete and when
         # the GPU decoder compiles (checked at the first plan, see _lossless).
         self.lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(self.snapshot) + "-lossless")
-        self.lossless = budget.lossless_inventory(self.snapshot, self.lossless_dir) if lossless else None
+        self.lossless_wanted = lossless
+        self.refresh_weights()
         self.tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
         self.prompt_cache = (prompt_cache_entries, prompt_cache_dir)
         self.io = io
@@ -274,10 +274,71 @@ class Engine:
         self.busy = False
         self.device_view = DeviceView()  # before anything else touches the GPU
 
+    # ---- weights --------------------------------------------------------------------
+
+    def reload_machine(self):
+        """Read the machine profile again (a measure from the page writes a new one)."""
+        if self.machine_path.is_file():
+            self.machine = budget.Machine.load(self.machine_path)
+
+    def refresh_weights(self):
+        """Read which weights are installed (docs/models.md): at start, and after a
+        download. The planner chooses only among these (``allowed``). The bf16 weights
+        are no longer assumed: without them, ``inventory`` is built from installed
+        weights of another kind, for the VAE and the model's shape; None when a
+        transformer or a text encoder is missing altogether."""
+        found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted)
+
+        def first(kinds):
+            return kinds.get("bf16") or next(iter(kinds.values()), None)
+
+        dit, text = first(found.dit), first(found.text)
+
+        def inventory(kind):
+            if kind not in found.dit and kind not in found.text:
+                return None
+            try:
+                return budget.Inventory.from_snapshot(self.snapshot, found.dit.get(kind, dit),
+                                                      found.text.get(kind, text))
+            except (OSError, ValueError, KeyError):
+                return None
+
+        if dit is None or text is None:
+            inventories = (None, None, None)
+        else:
+            inventories = (budget.Inventory.from_snapshot(self.snapshot, dit, text), inventory("fp8"),
+                           inventory("lossless"))
+        # Swapped together: plans may be asked for from other threads.
+        self.inventory, self.fp8, self.lossless = inventories
+        self.allowed = {role: {k for k in kinds if k in models.PLANNER_KINDS}
+                        for role, kinds in found.allowed().items()}
+        self.weights_found = found
+        return found
+
+    def mode_ready(self, mode):
+        """Whether ``mode`` has a transformer and a text encoder installed that it may use."""
+        if self.allowed is None:
+            return True
+        allowed = models.EXACT_KINDS if mode == "exact" else models.PLANNER_KINDS
+        return self.inventory is not None and all(self.allowed[role] & set(allowed) for role in ("dit", "text"))
+
+    def missing(self, mode):
+        """``budget.Infeasible`` for a mode whose models are not installed: what to download."""
+        try:
+            need = models.missing_for(mode, models.Registry(self.snapshot.parent))
+            what = (f"download {need['download_GB']:g} GB in Models" if need["download_GB"]
+                    else "install its models in Models")
+        except Exception:  # a snapshot outside the registry's layout
+            need, what = {"pack": mode}, "install its models (docs/models.md)"
+        return budget.Infeasible(f"the {mode} mode needs its models: {what}", {"models": mode, **{
+            k: need[k] for k in ("download_GB", "disk_GB") if k in need}})
+
     # ---- planning -------------------------------------------------------------------
 
     def warm(self):
         """Run the planner once: its first call builds the decode plans' meta model (seconds)."""
+        if self.inventory is None:
+            return
         try:
             budget.plan(self.inventory, self.machine, 1024, 1024, 6.0, 12.0)
         except budget.Infeasible:
@@ -307,6 +368,8 @@ class Engine:
         """The plan of ``requests`` run as one group (one request: the plan of one image).
         They must share size, mode and budgets; prompts and seeds may differ."""
         request = self._same_kind(requests)
+        if not self.mode_ready(request.mode):
+            raise self.missing(request.mode)
         free_now = self.vram_free_gib()
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
@@ -345,13 +408,15 @@ class Engine:
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
-                "lossless": self._lossless()}
+                "lossless": self._lossless(), "allowed": self.allowed}
 
     def group_size(self, requests, max_group=budget.MAX_GROUP):
         """How many of ``requests`` (same size, mode and budgets) to run together: the
         planner's choice (``budget.plan_group``). Raises ``budget.Infeasible`` when not
         even one fits."""
         request = self._same_kind(requests)
+        if not self.mode_ready(request.mode):
+            raise self.missing(request.mode)
         if len(requests) == 1 or max_group <= 1:
             return 1
         fresh = self._fresh(request)

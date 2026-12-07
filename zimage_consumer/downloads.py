@@ -1,0 +1,779 @@
+"""The download manager: installs the registry's components from a server thread (docs/models.md).
+
+One task runs at a time, in the order asked for: installing components (their
+requirements first), verifying one, installing Triton, measuring this computer. The
+page polls ``Manager.state()``; ``cancel`` stops the running task between two chunks
+of a download or by stopping its subprocess.
+
+Files on disk:
+- every partial file is in this manager's own staging area, ``.zic-staging/<component>``
+  inside the models directory, marked as its own; a download resumes from what is
+  there (an HTTP range request), hashing the bytes already held first;
+- a file reaches its final place (``os.replace``, same disk) only after its size and
+  digest were checked; the file that completes a component (its index, or the marker
+  of the tool that made it) is written last, so ``Registry.available`` never sees a
+  component half installed;
+- a file whose digest differs is removed, and only that partial file: nothing is ever
+  removed outside the models directory, nor inside it outside the staging area,
+  except a file this manager just wrote whose check failed;
+- when a task is asked for, the disk must hold everything it and the tasks queued
+  before it will write (less what partial files already hold) and ``models.KEEP_FREE``
+  more, or the task is refused; the check runs again when it starts.
+
+The conversions, the Triton test and the measure do not run beside an image: the
+server sets ``Manager.exclusive`` (``App.exclusive``).
+
+Sources: Hugging Face repositories over plain HTTPS (``HF_ENDPOINT`` or
+https://huggingface.co), and the conversion tools of ``tools/`` run as subprocesses.
+"""
+
+from collections import deque
+import contextlib
+from http.client import HTTPException
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+from . import models, triton_setup
+from .models import GB, STAGING, Registry, component, source_of
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
+MARKER = ".z-image-consumer-staging"
+CHUNK = 1 << 20
+USER_AGENT = "z-image-consumer"
+
+
+class Refused(Exception):
+    """A task that cannot start (nothing written)."""
+
+
+class VerifyError(Exception):
+    """A file whose size or digest is not the expected one (its partial file removed)."""
+
+
+class Cancelled(Exception):
+    """The user stopped the task; partial downloads are kept, to resume."""
+
+
+class Task:
+    ids = itertools.count(1)
+
+    def __init__(self, kind, target, components=()):
+        self.id = next(self.ids)
+        self.kind = kind  # install, verify, triton, calibrate
+        self.target = target
+        self.components = list(components)
+        self.status = "queued"  # running, done, failed, cancelled
+        self.component = None  # the one being worked on
+        self.phase = None  # download, verify, convert, import, install, test
+        self.file = None
+        self.done_bytes = 0  # bytes downloaded or hashed in this task
+        self.total_bytes = 0
+        self.file_done = self.file_total = 0
+        self.started = self.finished = None
+        self.error = None
+        self.log = deque(maxlen=40)
+        self.cancel = threading.Event()
+        self._rate = deque(maxlen=20)  # (time, done_bytes)
+
+    def add(self, count):
+        self.done_bytes += count
+        self.file_done += count
+        now = time.monotonic()
+        if not self._rate or now - self._rate[-1][0] >= 0.25:
+            self._rate.append((now, self.done_bytes))
+
+    def speed(self):
+        if len(self._rate) < 2:
+            return None
+        (t0, b0), (t1, b1) = self._rate[0], self._rate[-1]
+        return (b1 - b0) / (t1 - t0) if t1 > t0 else None
+
+    def check(self):
+        if self.cancel.is_set():
+            raise Cancelled()
+
+    def state(self):
+        speed = self.speed()
+        left = self.total_bytes - self.done_bytes
+        return {"id": self.id, "kind": self.kind, "target": self.target, "components": self.components,
+                "status": self.status, "component": self.component, "phase": self.phase, "file": self.file,
+                "done_bytes": self.done_bytes, "total_bytes": self.total_bytes, "file_done": self.file_done,
+                "file_total": self.file_total, "speed_Bps": round(speed) if speed else None,
+                "eta_s": round(left / speed) if speed and left > 0 else None, "error": self.error,
+                "log": list(self.log)[-8:],
+                "elapsed": round((self.finished or time.monotonic()) - self.started, 1) if self.started else None}
+
+
+class Manager:
+    """Tasks on the models directory, one at a time on a worker thread."""
+
+    def __init__(self, models_dir="models", endpoint=None, python=None, on_change=None, keep_free=models.KEEP_FREE,
+                 timeout=60, retries=3, profile="profile.json"):
+        # Absolute: the tools run with the repository as their working directory.
+        self.registry = Registry(Path(models_dir).resolve())
+        self.endpoint = (endpoint or os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
+        self.python = python or sys.executable
+        self.on_change = on_change
+        self.keep_free = keep_free
+        self.timeout = timeout
+        self.retries = retries
+        self.profile = Path(profile).resolve()
+        self.queue = deque()
+        self.current = None
+        self.recent = deque(maxlen=10)
+        self.lock = threading.Condition()
+        self.version = 0
+        self._worker = None
+        self._summary = None  # the registry's summary: read again after every component, and when idle
+        self._summary_at = 0.0
+        self.triton_seconds = triton_setup.TEST_SECONDS
+        # Set by the server (App.exclusive): a context manager that waits until no image is
+        # being made and keeps new ones waiting meanwhile (gpu=True: the engine's GPU memory
+        # freed too). The conversions, the Triton test and the measure run inside it.
+        self.exclusive = None
+
+    # ---- state ----
+
+    def changed(self):
+        with self.lock:
+            self.version += 1
+            self.lock.notify_all()
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def summary(self, fresh=False, max_age=5.0):
+        """The registry's summary. Read again when asked, or when no task runs and it is
+        older than ``max_age`` (files may change outside the manager); reading it reads
+        safetensors headers, not files."""
+        stale = self.current is None and time.monotonic() - self._summary_at > max_age
+        if fresh or stale or self._summary is None:
+            self._summary = self.registry.summary()
+            self._summary_at = time.monotonic()
+        return self._summary
+
+    def state(self):
+        with self.lock:
+            tasks = {"current": self.current.state() if self.current else None,
+                     "queue": [t.state() for t in self.queue], "recent": [t.state() for t in self.recent]}
+        return {**self.summary(), **tasks, "version": self.version,
+                "triton": triton_setup.state(self.registry.records().get("triton")),
+                "profile": self.profile.is_file(), "free_bytes": self.free_bytes()}
+
+    def free_bytes(self):
+        path = self.registry.root.resolve()
+        while not path.exists() and path != path.parent:
+            path = path.parent
+        return shutil.disk_usage(path).free
+
+    # ---- asking for tasks ----
+
+    def install(self, target):
+        """``target``: a component id or ``pack:exact`` / ``pack:performance``. Returns the
+        task; raises ``Refused`` (nothing to do, not enough disk) or ValueError."""
+        if not isinstance(target, str):
+            raise ValueError("expected a component id or pack:NAME")
+        if target.startswith("pack:"):
+            name = target.removeprefix("pack:")
+            if name not in models.PACKS:
+                raise ValueError(f"unknown pack {name!r}")
+            plan = self.registry.pack_plan(name)
+        else:
+            plan = self.registry.resolve([target])
+        busy = self._pending_components()
+        plan = [c for c in plan if c not in busy]
+        if not plan:
+            raise Refused("already installed" if not busy else "already being installed")
+        download = self.registry.plan_bytes(plan)[0]
+        # The tasks before it write first: the disk must hold theirs and this one's.
+        before = [c for c in self._pending_components(ordered=True) if not self.registry.available(c)]
+        self._check_disk(plan, before)
+        task = Task("install", target, plan)
+        task.total_bytes = download
+        return self._enqueue(task)
+
+    def _check_disk(self, plan, before=()):
+        """Refused unless the disk holds what installing ``before`` then ``plan`` writes,
+        less what their partial files hold, and ``keep_free`` more."""
+        peak = self.registry.plan_bytes([*before, *plan])[2]
+        free = self.free_bytes()
+        if free < peak + self.keep_free:
+            queued = f" after the {len(before)} component(s) already queued" if before else ""
+            raise Refused(f"{free / GB:.1f} GB free on the models' disk: installing {', '.join(plan)}{queued} "
+                          f"needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must stay free")
+
+    def verify(self, id_):
+        comp = component(id_)
+        if not self.registry.available(comp.id):
+            raise Refused(f"{comp.id} is not installed")
+        task = Task("verify", comp.id, [comp.id])
+        task.total_bytes = sum(self.registry.path(f).stat().st_size for f in comp.files
+                               if not f.path.startswith(STAGING) and not f.git_blob)
+        return self._enqueue(task)
+
+    def install_triton(self):
+        triton_setup.pin()  # ValueError: no pin for this PyTorch
+        return self._enqueue(Task("triton", "triton"))
+
+    def calibrate(self):
+        if "base" not in self.registry.installed():
+            raise Refused("the base files are not installed")
+        if self._calibration_weights() is None:
+            raise Refused("no transformer installed: the measure reads one from the disk")
+        return self._enqueue(Task("calibrate", str(self.profile)))
+
+    def cancel(self, task_id=None):
+        with self.lock:
+            if self.current is not None and (task_id is None or self.current.id == task_id):
+                self.current.cancel.set()
+                return True
+            for task in list(self.queue):
+                if task_id is None or task.id == task_id:
+                    self.queue.remove(task)
+                    task.status = "cancelled"
+                    self.recent.appendleft(task)
+                    break
+            else:
+                return False
+        self.changed()
+        return True
+
+    def _pending_components(self, ordered=False):
+        """The components of the running and queued install tasks (in their order)."""
+        with self.lock:
+            tasks = ([self.current] if self.current else []) + list(self.queue)
+        found = list(dict.fromkeys(c for t in tasks if t.kind == "install" for c in t.components))
+        return found if ordered else set(found)
+
+    def _enqueue(self, task):
+        with self.lock:
+            self.queue.append(task)
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._work, daemon=True, name="models")
+                self._worker.start()
+            self.lock.notify_all()
+        self.changed()
+        return task
+
+    def wait(self, task, timeout=None):
+        """Until ``task`` has finished (tests, the command line)."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self.lock:
+            while task.status in ("queued", "running"):
+                left = None if deadline is None else deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    return False
+                self.lock.wait(timeout=left if left is not None else 1.0)
+        return True
+
+    # ---- the worker ----
+
+    def _work(self):
+        while True:
+            with self.lock:
+                if not self.queue:
+                    self._worker = None
+                    return
+                task = self.current = self.queue.popleft()
+            task.status, task.started = "running", time.monotonic()
+            self.changed()
+            try:
+                {"install": self._install_all, "verify": self._verify, "triton": self._triton,
+                 "calibrate": self._calibrate}[task.kind](task)
+                task.status = "done"
+            except (Cancelled, InterruptedError):
+                task.status = "cancelled"
+            except (Refused, VerifyError) as error:
+                task.status, task.error = "failed", str(error)
+            except Exception as error:  # the worker outlives any task
+                task.status, task.error = "failed", f"{type(error).__name__}: {error}"
+            task.finished = time.monotonic()
+            task.phase = None
+            try:
+                self.summary(fresh=True)
+            except Exception as error:  # the next state() reads it again
+                self._summary = None
+                task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
+            with self.lock:
+                self.current = None
+                self.recent.appendleft(task)
+                self.lock.notify_all()
+            self.changed()
+
+    def _exclusive(self, task, gpu=False):
+        if self.exclusive is None:
+            return contextlib.nullcontext()
+        return self.exclusive(task, gpu)
+
+    # ---- install ----
+
+    def _install_all(self, task):
+        left = [c for c in task.components if not self.registry.available(c)]
+        if left:
+            self._check_disk(left)  # files written since it was queued (other tasks, other programs)
+        for id_ in task.components:
+            task.check()
+            if self.registry.available(id_):
+                continue
+            task.component = id_
+            self.changed()
+            self._install(task, component(id_))
+            self._summary = None  # read again at the next state()
+            self.changed()
+
+    def _install(self, task, comp):
+        source = source_of(comp)
+        missing = [r for r in source.requires if not self.registry.available(r)]
+        if missing:
+            raise Refused(f"{comp.id} needs {', '.join(missing)} first")
+        if source.kind == "hub":
+            if source.step == "cast_bf16":
+                self._install_cast(task, comp, source)
+            elif source.step == "import_comfy":
+                self._install_import(task, comp, source)
+            else:
+                self._install_files(task, comp, source)
+        elif source.kind == "convert":
+            with self._exclusive(task):
+                task.phase = "convert"
+                self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
+        else:
+            raise Refused(f"{comp.id}: no source")
+        if not self.registry.available(comp.id):
+            raise VerifyError(f"{comp.id}: incomplete after its installation")
+        made, stopped = {}, False
+        for file in comp.files:
+            if file.path.startswith(STAGING):
+                continue
+            path = self.registry.path(file)
+            digest = file.sha256
+            if digest is None and not file.git_blob and not stopped:  # made here: its digest, for a later verify
+                task.phase, task.file = "record", file.path
+                task.file_done, task.file_total = 0, path.stat().st_size
+                try:
+                    digest = models.file_sha256(path, progress=lambda n: None, cancelled=task.cancel.is_set)
+                except InterruptedError:  # installed all the same: recorded without the digests left
+                    stopped = True
+            made[file.path] = {"size": path.stat().st_size, "sha256": digest, "git_blob": file.git_blob}
+        self.registry.record(comp.id, installed=models._now(), source=source.describe(), files=made,
+                             **({} if stopped else {"verified": models._now()}))
+        self._remove_staging(comp)
+        if comp.id in ("base", "transformer-bf16", "text-encoder-bf16"):
+            self._snapshot_complete()
+        if stopped:
+            raise Cancelled()
+
+    def _arguments(self, args):
+        return [a.format(snapshot=str(self.registry.snapshot), models=str(self.registry.root)) for a in args]
+
+    def url(self, source, remote):
+        return f"{self.endpoint}/{source.repo}/resolve/{quote(source.revision, safe='')}/{quote(remote)}"
+
+    def _install_files(self, task, comp, source):
+        """Files installed as they are downloaded (the index of a component last, as listed)."""
+        for file in comp.download_files:
+            final = self.registry.path(file)
+            if final.is_file() and file.size is not None and final.stat().st_size == file.size and \
+                    file.path in self._recorded_snapshot_files():
+                task.done_bytes += file.size  # checked when it was put there
+                continue
+            part = self._part(comp, file)
+            self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
+            self._place(part, final)
+            self._snapshot_record(file, sha256=self._last_digest)
+
+    def _install_cast(self, task, comp, source):
+        """The float32 shards, one at a time: downloaded, checked, cast to bf16 with
+        tools/fetch_weights.py's own conversion, the result checked against its pinned
+        digest; the index rewritten for the bf16 shards last (as fetch_weights.py does)."""
+        fetch = _fetch_weights()
+        manifest = self._snapshot_manifest()
+        for file in comp.download_files:
+            final = self.registry.path(file)
+            if final.is_file() and final.stat().st_size == file.size and file.path in self._recorded_snapshot_files():
+                task.done_bytes += file.remote_size
+                continue
+            part = self._part(comp, file)
+            self._download(task, self.url(source, file.remote), part, file.remote_size, file.remote_digest(),
+                           file.path)
+            downloaded = self._last_digest
+            task.phase, task.file = "convert", file.path
+            self.changed()
+            final.parent.mkdir(parents=True, exist_ok=True)
+            written = final.with_name(final.name + ".zic-new")  # this manager's own output
+            try:
+                with self._exclusive(task):  # a float32 shard in RAM: not while an image is made
+                    task.phase = "convert"
+                    if file.remote == models.TRANSFORMER_INDEX:
+                        index = json.loads(part.read_text(encoding="utf-8"))
+                        index.setdefault("metadata", {})["total_size"] = sum(
+                            2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
+                        fetch.write_json_atomic(written, index, indent=2)
+                    else:
+                        fetch.convert_shard(part, written, manifest)
+                task.check()
+                task.phase = "verify"
+                actual = models.file_sha256(written, cancelled=task.cancel.is_set)
+                if (file.sha256 and actual != file.sha256) or written.stat().st_size != file.size:
+                    raise VerifyError(f"{file.path}: the bf16 cast gives {actual[:12]}… ({written.stat().st_size} "
+                                      f"bytes), not the pinned {(file.sha256 or 'size')[:12]}… ({file.size} bytes); "
+                                      "removed")
+                os.replace(written, final)
+            finally:
+                written.unlink(missing_ok=True)  # still there: the cast failed or was stopped
+            self._remove_own(part)
+            record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
+                      "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
+                      "converted_size": file.size, "done": True}
+            manifest["files"][file.path.split("/", 1)[1]] = record
+            fetch.write_json_atomic(self.registry.snapshot / "CONVERSION.json", manifest)
+
+    def _install_import(self, task, comp, source):
+        """Comfy-Org's ConvRot file and the Hub's transformer index into the staging area,
+        then tools/import_comfy_int8.py writes our layout into the component's directory."""
+        tongyi = models.BY_ID["base"].sources[0]
+        self._staging(comp)
+        for file in comp.download_files:
+            final = self.registry.path(file)
+            repo = source if file.remote == models.COMFY_FILE else tongyi
+            if final.is_file() and final.stat().st_size == file.size:
+                task.done_bytes += file.size  # verified when it was moved there
+                continue
+            part = final.with_name(final.name + ".part")
+            self._download(task, self.url(repo, file.remote), part, file.size, file.remote_digest(), file.path)
+            self._place(part, final)
+        staged = self.registry.root / STAGING / comp.id
+        config = staged / "snapshot" / "transformer" / "config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.registry.snapshot / "transformer" / "config.json", config)
+        output = self.registry.root / Path(comp.directory).parent
+        with self._exclusive(task):  # about 7 GB of RAM: not while an image is made
+            task.phase = "import"
+            self._run(task, [self.python, str(TOOLS / "import_comfy_int8.py"),
+                             str(staged / Path(models.COMFY_FILE).name), str(staged / "snapshot"), str(output)])
+
+    # ---- one download ----
+
+    def _part(self, comp, file):
+        return self._staging(comp) / (file.remote.replace("/", "__") + ".part")
+
+    def _staging(self, comp):
+        directory = self.registry.root / STAGING / comp.id
+        directory.mkdir(parents=True, exist_ok=True)
+        (self.registry.root / STAGING / MARKER).touch()
+        return directory
+
+    def _download(self, task, url, part, size, digest, name):
+        """``url`` into ``part``, resumed from what it holds; checked against ``size`` and
+        ``digest`` ("sha256"/"git", hex). A wrong file is removed (VerifyError)."""
+        self._staging_parent(part)
+        task.phase, task.file = "download", name
+        held = part.stat().st_size if part.is_file() else 0
+        if size is not None and held > size:
+            self._remove_own(part)
+            held = 0
+        task.file_done, task.file_total = 0, size or 0
+        self.changed()
+        kind, expected = digest if digest else (None, None)
+        if kind == "git" and size is None:
+            raise ValueError(f"{name}: a git blob id needs the size")
+
+        def fresh():
+            if kind == "git":
+                hasher = hashlib.sha1(f"blob {size}\0".encode())
+            else:
+                hasher = hashlib.sha256()
+            return hasher
+
+        hasher = fresh()
+        if held:  # the bytes already there count, and are hashed first
+            with open(part, "rb") as handle:
+                while block := handle.read(8 << 20):
+                    hasher.update(block)
+                    task.add(len(block))
+                    task.check()
+        failures = 0
+        while size is None or held < size:
+            task.check()
+            headers = {"User-Agent": USER_AGENT}
+            if held:
+                headers["Range"] = f"bytes={held}-"
+            try:
+                response = urlopen(Request(url, headers=headers), timeout=self.timeout)
+            except HTTPError as error:
+                if error.code == 416 and size is not None and held == size:
+                    break
+                if error.code in (401, 403, 404):
+                    raise Refused(f"{name}: {url} answered {error.code} {error.reason}") from None
+                failures = self._retry(task, failures, error)
+                continue
+            except (URLError, OSError, HTTPException) as error:
+                failures = self._retry(task, failures, error)
+                continue
+            broken = None
+            with response:
+                if held and response.status != 206:  # the server ignored the range: from the start
+                    task.done_bytes -= held
+                    task.file_done = 0
+                    held, hasher = 0, fresh()
+                    mode = "wb"
+                else:
+                    mode = "ab" if held else "wb"
+                with open(part, mode) as handle:
+                    while True:
+                        task.check()
+                        try:
+                            block = response.read(CHUNK)
+                        except (OSError, HTTPException) as error:  # the connection broke: resume from here
+                            broken = error
+                            break
+                        if not block:
+                            break
+                        handle.write(block)  # a full disk raises here: the task fails, the part stays
+                        hasher.update(block)
+                        held += len(block)
+                        task.add(len(block))
+                        if size is not None and held > size:
+                            break
+            if size is None or held >= size:
+                break
+            # The response ended before the file did: resume from what is there.
+            failures = self._retry(task, failures, broken or ConnectionError("connection closed early"))
+        if size is not None and held != size:
+            self._remove_own(part)
+            raise VerifyError(f"{name}: {held} bytes downloaded, {size} expected; the partial file was removed")
+        actual = hasher.hexdigest()
+        if expected and actual != expected:
+            self._remove_own(part)
+            raise VerifyError(f"{name}: {'SHA-256' if kind == 'sha256' else 'git blob id'} {actual[:16]}… differs "
+                              f"from the expected {expected[:16]}…; the partial file was removed, try again")
+        self._last_digest = actual if kind == "sha256" else None
+
+    _last_digest = None
+
+    def _retry(self, task, failures, error):
+        failures += 1
+        task.log.append(f"{type(error).__name__}: {error}")
+        if failures > self.retries:
+            raise Refused(f"download failed after {self.retries} retries: {error}")
+        deadline = time.monotonic() + min(30, 2 ** failures)
+        while time.monotonic() < deadline:
+            task.check()
+            time.sleep(0.1)
+        return failures
+
+    # ---- files on disk ----
+
+    def _inside(self, path, directory):
+        path, directory = Path(path).resolve(), Path(directory).resolve()
+        return path == directory or directory in path.parents
+
+    def _staging_parent(self, part):
+        staging = self.registry.root / STAGING
+        if not self._inside(part, staging) or not (staging / MARKER).exists():
+            raise ValueError(f"{part}: not in this manager's staging area")
+
+    def _remove_own(self, path):
+        """Remove a partial file: only inside this manager's marked staging area."""
+        self._staging_parent(path)
+        Path(path).unlink(missing_ok=True)
+
+    def _remove_staging(self, comp):
+        staging = self.registry.root / STAGING
+        directory = staging / comp.id
+        if directory.is_dir() and (staging / MARKER).exists() and self._inside(directory, staging) \
+                and directory != staging:
+            shutil.rmtree(directory)
+
+    def _place(self, part, final):
+        """A checked file into its final place, inside the models directory."""
+        if not self._inside(final, self.registry.root):
+            raise ValueError(f"{final}: outside the models directory")
+        final.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(part, final)
+
+    # ---- the snapshot's CONVERSION.json (tools/fetch_weights.py's record) ----
+
+    def _snapshot_manifest(self):
+        path = self.registry.snapshot / "CONVERSION.json"
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = None
+        if not manifest or (manifest.get("repo"), manifest.get("revision")) != (models.TONGYI, models.TONGYI_REVISION):
+            manifest = {"repo": models.TONGYI, "revision": models.TONGYI_REVISION,
+                        "torch": triton_setup.torch_version(),
+                        "platform": platform.system(), "cast": "Tensor.to(torch.bfloat16) on CPU",
+                        "files": {}, "transformer_tensors": {}}
+        manifest.setdefault("files", {})
+        manifest.setdefault("transformer_tensors", {})
+        return manifest
+
+    def _recorded_snapshot_files(self):
+        if not self.registry.snapshot.is_dir():
+            return set()
+        files = self._snapshot_manifest()["files"]
+        return {f"{models.SNAPSHOT}/{name}" for name, record in files.items() if record.get("done")}
+
+    def _snapshot_record(self, file, sha256=None):
+        if not file.path.startswith(models.SNAPSHOT + "/"):
+            return
+        manifest = self._snapshot_manifest()
+        manifest["files"][file.path.split("/", 1)[1]] = {
+            "size": file.size, "hub_sha256": file.sha256, "git_blob": file.git_blob, "sha256": sha256, "done": True}
+        self.registry.snapshot.mkdir(parents=True, exist_ok=True)
+        _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+    def _snapshot_complete(self):
+        """Every file of the original installed: the record says so, as fetch_weights.py's does."""
+        installed = self.registry.installed()
+        if not {"base", "transformer-bf16", "text-encoder-bf16"} <= installed:
+            return
+        manifest = self._snapshot_manifest()
+        index = manifest["files"].get(models.TRANSFORMER_INDEX, {})
+        if index.get("converted_sha256"):
+            manifest["converted_index_sha256"] = index["converted_sha256"]
+            _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+    # ---- subprocesses ----
+
+    def _run(self, task, command, timeout=None):
+        """A tool, its output in the task's log; stopped on cancel, and after ``timeout``
+        seconds (Refused)."""
+        task.log.append("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(command)))
+        self.changed()
+        environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   encoding="utf-8", errors="replace", env=environment)
+
+        def read():
+            for line in process.stdout:
+                task.log.append(line.rstrip())
+                self.changed()
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        name = Path(command[1]).name if len(command) > 1 else command[0]
+
+        def stop():
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+        try:
+            while process.poll() is None:
+                if task.cancel.is_set():
+                    stop()
+                    raise Cancelled()
+                if deadline is not None and time.monotonic() > deadline:
+                    stop()
+                    raise Refused(f"{name} did not finish in {timeout:g} s: stopped")
+                time.sleep(0.2)
+        finally:
+            reader.join(timeout=5)
+            process.stdout.close()
+        if process.returncode:
+            last = [line for line in task.log if line][-3:]
+            raise Refused(f"{name} stopped (exit {process.returncode}): " + " | ".join(last))
+
+    # ---- verify, triton, calibrate ----
+
+    def _verify(self, task):
+        task.component, task.phase = task.target, "verify"
+        self.changed()
+        result = self.registry.verify(task.target, progress=task.add, cancelled=task.cancel.is_set)
+        bad = {path: problem for path, problem in result["files"].items() if problem}
+        if bad:
+            raise VerifyError("; ".join(f"{path}: {problem}" for path, problem in bad.items()))
+        if result["unchecked"]:
+            raise VerifyError("cannot check " + ", ".join(Path(p).name for p in result["unchecked"]) +
+                              ": no digest was recorded for them (nothing found wrong; not marked verified)")
+
+    def _triton(self, task):
+        requirement = triton_setup.pin()
+        found = triton_setup.triton_version()
+        record = {"torch": triton_setup.torch_version(), "checked": models._now()}
+        try:
+            if requirement and (found is None or f"{found[0]}=={found[1]}" != requirement):
+                task.phase = "install"
+                self._run(task, triton_setup.install_command(requirement, self.python))
+            with self._exclusive(task, gpu=True):
+                task.phase = "test"
+                self._run(task, triton_setup.test_command(self.python), timeout=self.triton_seconds)
+        except Cancelled:
+            raise
+        except Exception as error:
+            found = _triton_in(self.python)
+            self.registry.record("triton", **record, triton=found, ok=False,
+                                 error=f"{error} (the performance mode keeps the FP8 transformer)")
+            raise
+        self.registry.record("triton", **record, triton=_triton_in(self.python), ok=True, error=None)
+
+    def _calibration_weights(self):
+        """A transformer to read for the disk's speed: the bf16 one, or any installed."""
+        installed = self.registry.installed()
+        for id_ in ("transformer-bf16", "transformer-fp8", "transformer-convrot", "transformer-df11"):
+            if id_ in installed:
+                return self.registry.root / component(id_).directory
+        return None
+
+    def _calibrate(self, task):
+        task.phase = "measure"
+        command = [self.python, str(TOOLS / "calibrate.py"), str(self.registry.snapshot), str(self.profile)]
+        weights = self._calibration_weights()
+        if weights != self.registry.snapshot / "transformer":
+            command += ["--disk-dir", str(weights)]
+        if not self.registry.mode_ready("exact"):
+            command.append("--quick")  # its real image runs in the exact mode
+        with self._exclusive(task, gpu=True):
+            task.phase = "measure"
+            self._run(task, command)
+
+
+def _triton_in(python):
+    """The Triton version installed now (a subprocess may have just installed it)."""
+    import importlib
+    importlib.invalidate_caches()
+    found = triton_setup.triton_version()
+    return found[1] if found else None
+
+
+def _numel(shape):
+    count = 1
+    for dimension in shape:
+        count *= dimension
+    return count
+
+
+def _write_json(path, data):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
+
+
+def _fetch_weights():
+    """tools/fetch_weights.py, for its bf16 cast and its JSON writer."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fetch_weights", TOOLS / "fetch_weights.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
