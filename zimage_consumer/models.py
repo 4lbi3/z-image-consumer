@@ -18,12 +18,15 @@ until Install repairs it (docs/models.md).
 Nothing here imports torch: the registry is read before anything touches the GPU.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
+import threading
+import time
 
 GB = 10**9
 GiB = 2**30
@@ -200,6 +203,10 @@ COMPONENTS = (
               (File(f"{S}-convrot/transformer/diffusion_pytorch_model-00001-of-00003.safetensors", 2551109888),
                File(f"{S}-convrot/transformer/diffusion_pytorch_model-00002-of-00003.safetensors", 2551145840),
                File(f"{S}-convrot/transformer/diffusion_pytorch_model-00003-of-00003.safetensors", 1196833224),
+               # Written by the import too: the snapshot's transformer config, copied, and the
+               # index of the shards (from their headers). The runtime reads both.
+               File(f"{S}-convrot/transformer/config.json"),
+               File(f"{S}-convrot/{TRANSFORMER_INDEX}"),
                File(f"{S}-convrot/transformer/CONVERSION_INT8.json", 104058),
                # Downloaded into the staging area only: Comfy-Org's file, and the Hub's index,
                # whose shard names the import follows.
@@ -262,6 +269,11 @@ def download_bytes(comp):
     if source.kind != "hub":
         return 0
     return sum(f.remote_size or f.size or 0 for f in comp.download_files)
+
+
+def part_path(root, comp, file):
+    """Where the manager keeps the partial download of ``file`` (downloads.Manager._part)."""
+    return Path(root) / STAGING / comp.id / (file.remote.replace("/", "__") + ".part")
 
 
 def staging_peak_bytes(comp):
@@ -409,15 +421,64 @@ class Registry:
             visit(id_)
         return order
 
+    def snapshot_done(self):
+        """The snapshot's files recorded as done in its CONVERSION.json (tools/fetch_weights.py's
+        record, which the manager keeps), as registry paths."""
+        try:
+            manifest = read_json(self.snapshot / "CONVERSION.json")
+        except (OSError, ValueError):
+            return set()
+        if not isinstance(manifest, dict) or \
+                (manifest.get("repo"), manifest.get("revision")) != (TONGYI, TONGYI_REVISION):
+            return set()
+        files = manifest.get("files")
+        return {f"{SNAPSHOT}/{name}" for name, record in (files if isinstance(files, dict) else {}).items()
+                if isinstance(record, dict) and record.get("done")}
+
+    def in_place(self, file, done=None):
+        """A downloaded file an install keeps rather than making it again: in its final
+        place at its size, and recorded as done (``done``: ``snapshot_done()``). The
+        install still hashes it before keeping it."""
+        path = self.path(file)
+        if file.size is None or not path.is_file() or path.stat().st_size != file.size:
+            return False
+        return file.path in (self.snapshot_done() if done is None else done)
+
+    def install_bytes(self, comp, done=None):
+        """(how much more the disk holds once ``comp`` is installed, the most it holds more
+        at once meanwhile), counted from what is on the disk now: the files still to make,
+        less what their partial downloads hold. A file in place counts for nothing (the
+        external review of 0.2.0 found a resume refused with 10 GB free, the two shards
+        already cast counted again with the largest float32 one)."""
+        source = source_of(comp)
+        partial = self.partial_bytes(comp)
+        if source.kind == "hub" and source.step in (None, "cast_bf16"):
+            done = self.snapshot_done() if done is None else done
+            left = [f for f in comp.download_files if not self.in_place(f, done)]
+            if source.step is None:  # each file downloaded into staging, then moved into place
+                new = max(0, sum(f.size or 0 for f in left) - partial)
+                return new, new
+            # One file at a time: its download, and its cast beside it until the download goes.
+            added = peak = 0
+            for file in left:
+                held = part_path(self.root, comp, file)
+                held = held.stat().st_size if held.is_file() else 0
+                peak = max(peak, added + max(0, (file.remote_size or 0) - held) + (file.size or 0))
+                added += (file.size or 0) - held
+            return max(0, added), max(0, peak)
+        new = max(0, comp.disk_bytes - partial)  # a conversion or an import: made whole again
+        return new, new + staging_peak_bytes(comp)
+
     def plan_bytes(self, ids):
         """(download bytes, disk bytes once installed, the most the disk needs at once
         beyond what is there now) of installing ``ids`` in order."""
         download = disk = added = peak = 0
+        done = self.snapshot_done()
         for id_ in ids:
             comp = component(id_)
             download += download_bytes(comp)
-            new = max(0, comp.disk_bytes - self.partial_bytes(comp))  # partial files are on the disk already
-            peak = max(peak, added + new + staging_peak_bytes(comp))
+            new, most = self.install_bytes(comp, done)
+            peak = max(peak, added + most)
             added += new
             disk += comp.disk_bytes
         return download, disk, peak
@@ -443,26 +504,38 @@ class Registry:
 
     def records(self):
         try:
-            data = json.loads((self.root / STATE_FILE).read_text(encoding="utf-8"))
+            data = read_json(self.root / STATE_FILE)
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
 
     def record(self, id_, **fields):
-        """Update the manager's record of one component (atomic)."""
-        data = self.records()
-        data.setdefault(id_, {}).update(fields)
+        """Update the manager's record of one component."""
+        self.update(lambda data: data.setdefault(id_, {}).update(fields))
+
+    def update(self, change):
+        """Read, change (``change(data)``, in place) and replace ``.zic-models.json`` under
+        a lock shared by every process on this models directory (the page's server, the
+        command line), reading it again once the lock is held: two processes recording
+        different components both keep their records. (Found in 0.2.0's external review:
+        each process wrote back what it had read before the other's write.)"""
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.root / STATE_FILE
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, path)
+        with file_lock(self.root / (STATE_FILE + ".lock")):
+            try:
+                data = read_json(path)
+            except ValueError:  # not JSON: replaced by what is recorded from now on
+                data = None
+            data = data if isinstance(data, dict) else {}
+            change(data)
+            write_json(path, data, indent=1, sort_keys=True)
 
     def verify(self, id_, progress=None, cancelled=None):
         """Hash the installed files of a component against, in this order: their pinned
         digests; the digests recorded when this manager made them; the per-tensor digests
         the conversion tool wrote into its marker (a directory converted before the
-        manager kept records). A file with none of these cannot be checked.
+        manager kept records); ConvRot's config and index, against the snapshot's config
+        and the shards' headers. A file with none of these cannot be checked.
 
         Returns ``{"ok": bool, "files": {path: problem or None}, "unchecked": [paths]}``:
         ``ok`` when no file was found wrong. The time is recorded as verified only when
@@ -484,6 +557,9 @@ class Registry:
             elif file.sha256 or recorded.get(file.path, {}).get("sha256"):
                 actual = file_sha256(path, progress=progress, cancelled=cancelled)
                 expected = file.sha256 or recorded[file.path]["sha256"]
+            elif comp.kind == "convrot" and path.name in ("config.json", Path(TRANSFORMER_INDEX).name):
+                problems[file.path] = _convrot_own_file(self, comp, path)
+                continue
             elif marker_name and path.name == marker_name:
                 problems[file.path] = None  # the record the shards are checked against
                 continue
@@ -509,6 +585,92 @@ class Registry:
 
 def _now():
     return datetime.now().isoformat(timespec="seconds")
+
+
+# ---- shared JSON documents: one writer at a time, atomic replacement -----------------------
+
+LOCK_TIMEOUT = 120  # seconds a process waits for another's update of a shared record
+
+
+def try_lock(handle):
+    """An exclusive lock on an open file, without waiting; False when another holds it
+    (another process, or another handle in this one)."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def unlock(handle):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextmanager
+def file_lock(path, timeout=LOCK_TIMEOUT):
+    """Hold the lock file ``path``, waiting for another holder (TimeoutError after
+    ``timeout`` seconds). Kept short: one read, change and write of a small document."""
+    handle = open(path, "a+b")
+    try:
+        deadline = time.monotonic() + timeout
+        while not try_lock(handle):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{path}: held by another process for {timeout} s")
+            time.sleep(0.01)
+        try:
+            yield
+        finally:
+            unlock(handle)
+    finally:
+        handle.close()
+
+
+def _retry_sharing(action, tries=100):
+    """``action()``, again while Windows refuses it because another process has the file
+    open for a moment (a reader of the document being replaced)."""
+    for attempt in range(tries):
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or attempt == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
+def read_json(path):
+    """A JSON document, or None when there is none. ValueError when it is not JSON."""
+    try:
+        text = _retry_sharing(lambda: Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return json.loads(text)
+
+
+def write_json(path, data, **dump):
+    """Replace ``path`` whole: written under a name of this process and thread, then
+    renamed over it (two writers never share a temporary file)."""
+    path = Path(path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        temporary.write_text(json.dumps(data, **dump), encoding="utf-8", newline="\n")
+        _retry_sharing(lambda: os.replace(temporary, path))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def file_sha256(path, chunk=8 << 20, progress=None, cancelled=None):
@@ -635,19 +797,26 @@ def _check_fp8(registry, comp):
 
 
 def _check_convrot(registry, comp):
+    """The runtime's check, and every file the import writes there: its config and its
+    index too (0.2.0's external review: without its config.json ConvRot was called
+    available and verified, and the engine failed to build its inventory)."""
+    if not all(registry.path(f).is_file() for f in comp.files if not f.path.startswith(STAGING)):
+        return False
     return int8_component(registry.path(comp.directory), rotate=256) is not None
 
 
 def int8_component(directory, rotate=None):
     """A complete W8A8 directory (tools/convert_int8.py or tools/import_comfy_int8.py):
-    ``CONVERSION_INT8.json`` (written last) with the rotation asked for, and every shard
-    of the index there with a readable header. None otherwise."""
+    ``CONVERSION_INT8.json`` (written last) with the rotation asked for, its
+    ``config.json`` (the inventory reads it), and every shard of the index there with a
+    readable header. None otherwise."""
     from .weights import index_directory
     directory = Path(directory)
     try:
         record = json.loads((directory / "CONVERSION_INT8.json").read_text(encoding="utf-8"))
         if rotate is not None and (record.get("policy") or {}).get("rotate") != rotate:
             return None
+        json.loads((directory / "config.json").read_text(encoding="utf-8"))
         refs = index_directory(directory, packed=False)
         for index in directory.glob("*.index.json"):
             weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
@@ -656,6 +825,40 @@ def int8_component(directory, rotate=None):
     except (OSError, ValueError, KeyError, AttributeError):
         return None
     return directory if refs else None
+
+
+def int8_index_bytes(directory, shards):
+    """The index tools/import_comfy_int8.py writes for ``shards`` (file names in
+    ``directory``), from their headers: the shards in name order, each one's tensors in
+    name order, and the total of their bytes."""
+    from .weights import read_header
+    weight_map, total = {}, 0
+    for shard in sorted(shards):
+        refs = read_header(Path(directory) / shard)
+        for name in sorted(refs):
+            weight_map[name] = shard
+            total += refs[name].nbytes
+    return json.dumps({"metadata": {"total_size": total}, "weight_map": weight_map}, indent=2).encode("utf-8")
+
+
+def _convrot_own_file(registry, comp, path):
+    """ConvRot's config or index with no digest recorded (an import made before the
+    manager recorded them): the config against the snapshot's, the index against its
+    shards' headers. The problem, or None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == "config.json":
+            if data != json.loads((registry.snapshot / "transformer" / "config.json").read_text(encoding="utf-8")):
+                return "differs from the snapshot's transformer config"
+            return None
+        shards = [Path(f.path).name for f in comp.files
+                  if f.path.endswith(".safetensors") and not f.path.startswith(STAGING)]
+        expected = json.loads(int8_index_bytes(path.parent, shards))
+        if data.get("weight_map") != expected["weight_map"]:
+            return "its weight map differs from the shards' headers"
+    except (OSError, ValueError, KeyError, AttributeError) as error:
+        return f"unreadable: {error}"
+    return None
 
 
 # By kind: a component is complete when its files are at their sizes (base), or when the

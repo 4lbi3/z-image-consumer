@@ -97,6 +97,7 @@ class Task:
         self.started = self.finished = None
         self.error = None
         self.checked = set()  # files whose bytes this task hashed (downloaded, cast, recorded)
+        self.digests = {}  # path: SHA-256 of a file made here, hashed and checked in this task
         self.log = deque(maxlen=40)
         self.cancel = threading.Event()
         self._rate = deque(maxlen=20)  # (time, bytes received)
@@ -426,7 +427,8 @@ class Manager:
             if source.step == "cast_bf16":
                 self._install_cast(task, comp, source)
             elif source.step == "import_comfy":
-                self._install_import(task, comp, source)
+                if not self._repair_import(task, comp):
+                    self._install_import(task, comp, source)
             else:
                 self._install_files(task, comp, source)
         elif source.kind == "convert":
@@ -441,7 +443,7 @@ class Manager:
         files = [f for f in comp.files if not f.path.startswith(STAGING)]
         for file in files:
             path = self.registry.path(file)
-            digest = file.sha256
+            digest = file.sha256 or task.digests.get(file.path)  # hashed earlier in this task
             if digest is None and not file.git_blob and not stopped:  # made here: its digest, for a later verify
                 task.phase, task.file = "record", file.path
                 task.file_done, task.file_total = 0, path.stat().st_size
@@ -469,13 +471,43 @@ class Manager:
     def url(self, source, remote):
         return f"{self.endpoint}/{source.repo}/resolve/{quote(source.revision, safe='')}/{quote(remote)}"
 
+    def _kept(self, task, comp, file):
+        """Whether ``file``, in its final place at its size and recorded as done, is kept
+        rather than made again. Its size is not enough: a file damaged in place keeps its
+        length (a changed header left the component partial and Resume skipped it, review
+        of 0.2.0, item 1). Its bytes are hashed against its pinned digest first; one that
+        differs is moved aside as Verify moves a damaged file, and made again. A file with
+        no pinned digest is kept unchecked (not called verified)."""
+        final = self.registry.path(file)
+        if not (final.is_file() and file.size is not None and final.stat().st_size == file.size
+                and file.path in self._recorded_snapshot_files()):
+            return False
+        if not file.sha256 and not file.git_blob:
+            return True
+        task.phase, task.file = "check", file.path
+        task.file_done, task.file_total = 0, file.size
+        self.changed()
+
+        def seen(count):
+            task.file_done += count
+
+        if file.sha256:
+            actual, expected = models.file_sha256(final, progress=seen, cancelled=task.cancel.is_set), file.sha256
+        else:
+            actual, expected = models.git_blob_sha1(final), file.git_blob
+        if actual == expected:
+            task.checked.add(file.path)
+            return True
+        task.log.append(f"{file.path}: digest {actual[:12]}… differs from {expected[:12]}…: moved aside, made again")
+        self._quarantine(task, comp, [file.path])
+        return False
+
     def _install_files(self, task, comp, source):
         """Files installed as they are downloaded (the index of a component last, as listed)."""
         for file in comp.download_files:
             final = self.registry.path(file)
-            if final.is_file() and file.size is not None and final.stat().st_size == file.size and \
-                    file.path in self._recorded_snapshot_files():
-                task.done_bytes += file.size  # checked when it was put there
+            if self._kept(task, comp, file):
+                task.done_bytes += file.size  # its digest checked now (or none to check it against)
                 continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
@@ -491,10 +523,9 @@ class Manager:
         its pinned digest; the index rewritten for the bf16 shards last (as fetch_weights.py
         does)."""
         fetch = _fetch_weights()
-        manifest = self._snapshot_manifest()
         for file in comp.download_files:
             final = self.registry.path(file)
-            if final.is_file() and final.stat().st_size == file.size and file.path in self._recorded_snapshot_files():
+            if self._kept(task, comp, file):
                 task.done_bytes += file.remote_size
                 continue
             part = self._part(comp, file)
@@ -506,18 +537,21 @@ class Manager:
             final.parent.mkdir(parents=True, exist_ok=True)
             written = final.with_name(final.name + ".zic-new")  # this manager's own output
             tensors = written.with_name(written.name + ".json")  # the cast's tensor records
+            cast = {}
             try:
                 if file.remote == models.TRANSFORMER_INDEX:
                     index = json.loads(part.read_text(encoding="utf-8"))
+                    # The shards' tensors as recorded now (each shard's, once it is in place).
+                    shapes = self._snapshot_manifest()["transformer_tensors"]
                     index.setdefault("metadata", {})["total_size"] = sum(
-                        2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
+                        2 * _numel(t["shape"]) for t in shapes.values())
                     fetch.write_json_atomic(written, index, indent=2)
                 else:
                     with self._exclusive(task, drop=True):  # GBs read and written: not beside an image
                         task.phase = "convert"
                         self._run(task, [self.python, str(TOOLS / "cast_bf16.py"), str(part), str(written),
                                          str(tensors)])
-                    manifest["transformer_tensors"].update(json.loads(tensors.read_text(encoding="utf-8")))
+                    cast = json.loads(tensors.read_text(encoding="utf-8"))
                 task.check()
                 task.phase = "verify"
                 actual = models.file_sha256(written, cancelled=task.cancel.is_set)
@@ -528,14 +562,88 @@ class Manager:
                 os.replace(written, final)
                 task.checked.add(file.path)
             finally:
-                written.unlink(missing_ok=True)  # still there: the cast failed or was stopped
-                tensors.unlink(missing_ok=True)
+                # Still there: the cast failed or was stopped. Its subprocess has exited by now
+                # (``_run`` waits for it): its own temporaries go too, a shard's worth of GB
+                # in the models directory (0.2.0's external review). The float32 download
+                # stays in the staging area, for Resume.
+                for leftover in (written, tensors, *(p.with_name(p.name + ".tmp") for p in (written, tensors))):
+                    _unlink(leftover)
             self._remove_own(part)
             record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
                       "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
                       "converted_size": file.size, "done": True}
-            manifest["files"][file.path.split("/", 1)[1]] = record
-            fetch.write_json_atomic(self.registry.snapshot / "CONVERSION.json", manifest)
+
+            def merge(manifest, name=file.path.split("/", 1)[1], record=record, cast=cast):
+                manifest["transformer_tensors"].update(cast)
+                manifest["files"][name] = record
+
+            self._update_manifest(merge)
+
+    def _repair_import(self, task, comp):
+        """ConvRot's own small files, when only they are missing (removed, or moved aside
+        by a Verify): ``config.json``, the snapshot's transformer config copied, and the
+        index, written from the shards' headers as the import writes it. The shards and
+        the marker must be there and match their records (the digests recorded at the
+        install, or the marker's per-tensor digests), and a file written must match its
+        own record when there is one. Otherwise False: the whole import runs again (6.2 GB
+        downloaded and 7 GB of RAM, for a 473-byte file)."""
+        own = ("config.json", Path(models.TRANSFORMER_INDEX).name)
+        made = [f for f in comp.files if not f.path.startswith(STAGING)]
+        missing = [f for f in made if not self.registry.path(f).is_file()]
+        if not missing or any(Path(f.path).name not in own for f in missing):
+            return False
+        directory = self.registry.path(comp.directory)
+        recorded = self.registry.records().get(comp.id, {}).get("files", {})
+        tensors = models._marker_tensors(directory / models.MARKERS[comp.kind])
+        shards = [f for f in made if f.path.endswith(".safetensors")]
+
+        def seen(count):
+            task.file_done += count
+
+        for file in made:
+            if file in missing:
+                continue
+            path = self.registry.path(file)
+            expected = (recorded.get(file.path) or {}).get("sha256")
+            task.phase, task.file = "check", file.path
+            task.file_done, task.file_total = 0, path.stat().st_size
+            self.changed()
+            if expected:
+                actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
+                ok = actual == expected
+                task.digests[file.path] = actual
+            elif file in shards:
+                problem, unknown = models.tensor_digests(path, tensors, progress=seen, cancelled=task.cancel.is_set)
+                ok = problem is None and not unknown
+            else:  # nothing recorded to check it against (the marker is the shards' record)
+                continue
+            if not ok:
+                task.log.append(f"{file.path} does not match its record: the import runs again")
+                return False
+            task.checked.add(file.path)
+        task.phase = "install"
+        for file in missing:
+            path = self.registry.path(file)
+            if path.name == "config.json":
+                data = (self.registry.snapshot / "transformer" / "config.json").read_bytes()
+            else:
+                data = models.int8_index_bytes(directory, [Path(s.path).name for s in shards])
+            digest = hashlib.sha256(data).hexdigest()
+            expected = (recorded.get(file.path) or {}).get("sha256")
+            if expected and digest != expected:
+                task.log.append(f"{file.path}: made again here it differs from its record: the import runs again")
+                return False
+            written = path.with_name(path.name + ".zic-new")
+            try:
+                written.write_bytes(data)
+                os.replace(written, path)
+            finally:
+                _unlink(written)
+            task.digests[file.path] = digest
+            if expected:
+                task.checked.add(file.path)
+            task.log.append(f"{file.path}: written again")
+        return True
 
     def _install_import(self, task, comp, source):
         """Comfy-Org's ConvRot file and the Hub's transformer index into the staging area,
@@ -564,7 +672,8 @@ class Manager:
     # ---- one download ----
 
     def _part(self, comp, file):
-        return self._staging(comp) / (file.remote.replace("/", "__") + ".part")
+        self._staging(comp)
+        return models.part_path(self.registry.root, comp, file)
 
     def _staging(self, comp):
         directory = self.registry.root / STAGING / comp.id
@@ -738,7 +847,7 @@ class Manager:
     def _snapshot_manifest(self):
         path = self.registry.snapshot / "CONVERSION.json"
         try:
-            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest = models.read_json(path)
         except (OSError, ValueError):
             manifest = None
         if not manifest or (manifest.get("repo"), manifest.get("revision")) != (models.TONGYI, models.TONGYI_REVISION):
@@ -751,30 +860,43 @@ class Manager:
         return manifest
 
     def _recorded_snapshot_files(self):
-        if not self.registry.snapshot.is_dir():
-            return set()
-        files = self._snapshot_manifest()["files"]
-        return {f"{models.SNAPSHOT}/{name}" for name, record in files.items() if record.get("done")}
+        return self.registry.snapshot_done()
+
+    def _update_manifest(self, change):
+        """Read, change (``change(manifest)``, in place) and replace the snapshot's
+        CONVERSION.json under a lock shared by every process on this models directory,
+        reading it again once the lock is held. A cast holding the copy it read before its
+        download wrote back over what another process had recorded meanwhile (0.2.0's
+        external review)."""
+        self.registry.snapshot.mkdir(parents=True, exist_ok=True)
+        with models.file_lock(self.registry.root / ".zic-conversion.lock"):
+            manifest = self._snapshot_manifest()
+            change(manifest)
+            models.write_json(self.registry.snapshot / "CONVERSION.json", manifest, indent=1)
 
     def _snapshot_record(self, file, sha256=None):
         if not file.path.startswith(models.SNAPSHOT + "/"):
             return
-        manifest = self._snapshot_manifest()
-        manifest["files"][file.path.split("/", 1)[1]] = {
-            "size": file.size, "hub_sha256": file.sha256, "git_blob": file.git_blob, "sha256": sha256, "done": True}
-        self.registry.snapshot.mkdir(parents=True, exist_ok=True)
-        _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+        def merge(manifest):
+            manifest["files"][file.path.split("/", 1)[1]] = {
+                "size": file.size, "hub_sha256": file.sha256, "git_blob": file.git_blob, "sha256": sha256,
+                "done": True}
+
+        self._update_manifest(merge)
 
     def _snapshot_complete(self):
         """Every file of the original installed: the record says so, as fetch_weights.py's does."""
         installed = self.registry.installed()
         if not {"base", "transformer-bf16", "text-encoder-bf16"} <= installed:
             return
-        manifest = self._snapshot_manifest()
-        index = manifest["files"].get(models.TRANSFORMER_INDEX, {})
-        if index.get("converted_sha256"):
-            manifest["converted_index_sha256"] = index["converted_sha256"]
-            _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+        def merge(manifest):
+            index = manifest["files"].get(models.TRANSFORMER_INDEX, {})
+            if index.get("converted_sha256"):
+                manifest["converted_index_sha256"] = index["converted_sha256"]
+
+        self._update_manifest(merge)
 
     # ---- subprocesses ----
 
@@ -892,39 +1014,31 @@ class Manager:
         weights = self._calibration_weights()
         if weights != self.registry.snapshot / "transformer":
             command += ["--disk-dir", str(weights)]
-        if not self.registry.mode_ready("exact"):
-            command.append("--quick")  # its real image runs in the exact mode
+        installed = self.registry.installed()
+        if not {"transformer-bf16", "text-encoder-bf16"} <= installed:
+            # Its real image runs on the snapshot's bf16 weights (tools/capture.py): without
+            # them, the quick measure (DF11 alone runs the exact mode, and used to make the
+            # measure fail: 0.2.0's external review).
+            command.append("--quick")
         with self._exclusive(task, drop=True):
             task.phase = "measure"
             self._run(task, command)
 
 
-def _try_lock(handle):
-    """An exclusive lock on an open file, without waiting; False when another holds it."""
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
+_try_lock, _unlock = models.try_lock, models.unlock
 
 
-def _unlock(handle):
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        pass
+def _unlink(path, tries=50):
+    """Remove a file this manager or its subprocess wrote, if there. Windows may refuse
+    for a moment after a stopped process's handles close."""
+    for attempt in range(tries):
+        try:
+            Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.1)
 
 
 def _stop_tree(process, wait=20):
@@ -969,12 +1083,6 @@ def _numel(shape):
     for dimension in shape:
         count *= dimension
     return count
-
-
-def _write_json(path, data):
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
-    os.replace(temporary, path)
 
 
 def _fetch_weights():

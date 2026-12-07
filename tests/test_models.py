@@ -1431,19 +1431,25 @@ class Robustness(ReviewDownloads):
         self.assertTrue(partial.exists())  # "more" is not installed: its partial file is kept to resume
 
     def test_only_the_files_checked_now_are_called_verified(self):
-        # M14: a file kept from before (recorded as done) is not hashed by this install.
+        # M14: a file kept from before (recorded as done) is called verified only when this
+        # install hashed it. Since the external review of 0.2.0 (item 1) a kept file with a
+        # pinned digest is always hashed before it is kept; a cancel during that hash
+        # leaves the component as it was.
         self.finish(self.manager.install("weights"))
         record = Registry(self.root).records()["weights"]
         self.assertIsNotNone(record["verified"])
         self.assertIn("verified", record["files"]["Snap/weights/big.bin"])
+        self.hub.ranges.clear()
         # As if the component were incomplete for another reason, with its file kept.
         with mock.patch.object(self.manager, "_recorded_snapshot_files", return_value={"Snap/weights/big.bin"}), \
                 mock.patch.object(Registry, "available", lambda registry, id_: id_ == "base"):
             task = self.finish(self.manager.install("weights"))
         self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.hub.ranges, [])  # kept, not downloaded again...
+        self.assertIn("Snap/weights/big.bin", task.checked)  # ...once its bytes were hashed
         record = Registry(self.root).records()["weights"]
-        self.assertIsNone(record["verified"])
-        self.assertNotIn("verified", record["files"]["Snap/weights/big.bin"])
+        self.assertIsNotNone(record["verified"])
+        self.assertIn("verified", record["files"]["Snap/weights/big.bin"])
 
 
 class TritonWithoutUv(unittest.TestCase):
