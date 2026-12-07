@@ -236,15 +236,23 @@ class Manager:
         task.total_bytes = download
         return self._enqueue(task)
 
-    def _check_disk(self, plan, before=()):
+    def _check_disk(self, plan, before=(), reason=None):
         """Refused unless the disk holds what installing ``before`` then ``plan`` writes,
-        less what their partial files hold, and ``keep_free`` more."""
+        less what their partial files hold, and ``keep_free`` more. ``reason``: why it is
+        checked again, at the start of the message."""
         peak = self.registry.plan_bytes([*before, *plan])[2]
         free = self.free_bytes()
         if free < peak + self.keep_free:
             queued = f" after the {len(before)} component(s) already queued" if before else ""
-            raise Refused(f"{free / GB:.1f} GB free on the models' disk: installing {', '.join(plan)}{queued} "
-                          f"needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must stay free")
+            raise Refused(f"{reason + ': ' if reason else ''}{free / GB:.1f} GB free on the models' disk: installing "
+                          f"{', '.join(plan)}{queued} needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB "
+                          "must stay free")
+
+    def _check_disk_from(self, task, comp, reason=None):
+        """The disk checked again, in the task, for ``comp`` as it is on the disk now and the
+        components the task installs after it."""
+        later = task.components[task.components.index(comp.id) + 1:]
+        self._check_disk([comp.id, *(c for c in later if not self.registry.available(c))], reason=reason)
 
     def verify(self, id_):
         comp = component(id_)
@@ -502,13 +510,28 @@ class Manager:
         self._quarantine(task, comp, [file.path])
         return False
 
+    def _to_make(self, task, comp, counted):
+        """The files of ``comp`` to download (and cast) again: those not kept. Every file in
+        place is hashed first (``_kept``), and one found damaged is moved aside; then the
+        disk is checked again for what is actually to be made, before a byte is written.
+        A damaged file costs nothing in the estimate made before the task: it was in place
+        at its length and recorded as done (re-review of 0.2.0, finding 1: a Resume with
+        exactly the reserve free downloaded the shard, and the cast of a bf16 shard needs
+        its float32 source and its output together, 14.96 GB for the catalog's first)."""
+        left = []
+        for file in comp.download_files:
+            if self._kept(task, comp, file):
+                task.done_bytes += counted(file)  # its digest checked now (or none to check it against)
+            else:
+                left.append(file)
+        if left:
+            self._check_disk_from(task, comp, reason=f"{len(left)} file(s) of {comp.id} to make again")
+        return left
+
     def _install_files(self, task, comp, source):
         """Files installed as they are downloaded (the index of a component last, as listed)."""
-        for file in comp.download_files:
+        for file in self._to_make(task, comp, lambda f: f.size):
             final = self.registry.path(file)
-            if self._kept(task, comp, file):
-                task.done_bytes += file.size  # its digest checked now (or none to check it against)
-                continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
             self._place(part, final, file.size)
@@ -523,11 +546,8 @@ class Manager:
         its pinned digest; the index rewritten for the bf16 shards last (as fetch_weights.py
         does)."""
         fetch = _fetch_weights()
-        for file in comp.download_files:
+        for file in self._to_make(task, comp, lambda f: f.remote_size):
             final = self.registry.path(file)
-            if self._kept(task, comp, file):
-                task.done_bytes += file.remote_size
-                continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.remote_size, file.remote_digest(),
                            file.path)

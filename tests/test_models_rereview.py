@@ -49,6 +49,80 @@ class RepairSpace(fixtures.Isolated):
         self.assertEqual(self.hub.ranges, [], "the download spent the reserve")
         self.assertNotEqual(status, "done")
 
+    RESERVE = 4096
+
+    def damaged(self, fixture, which):
+        """``fixture`` installed, then the files ``which`` (indexes) damaged in place."""
+        comp, hub = fixture(self.tmp)
+        self.use(comp)
+        self.serve(hub)
+        self.assertEqual(self.finish(self.manager.install(comp.id)).status, "done")
+        for i in which:
+            fixtures.damage_header(self.manager.registry.path(comp.files[i]))
+        self.assertEqual(self.manager.registry.plan_bytes([comp.id])[2], 0)  # what the page's estimate sees
+        self.hub.ranges.clear()
+        self.manager.keep_free = self.RESERVE
+        return comp
+
+    def repair(self, comp, free):
+        with mock.patch.object(self.manager, "free_bytes", return_value=free):
+            task = self.finish(self.manager.install(comp.id))
+        return task
+
+    def downloaded(self):
+        return [path for path, _ in self.hub.ranges]
+
+    def test_refused_with_the_reserve_only_and_nothing_downloaded(self):
+        comp = self.damaged(fixtures.text_fixture, [0])
+        task = self.repair(comp, self.RESERVE)
+        self.assertEqual(task.status, "failed")
+        self.assertIn("to make again", task.error)
+        self.assertIn("must stay free", task.error)
+        self.assertEqual(self.downloaded(), [])
+        registry = Registry(self.root)
+        self.assertFalse(registry.path(comp.files[0]).exists())  # moved aside: Resume makes it again
+        self.assertEqual(registry.state(comp.id)["state"], "partial")
+        # Resume with the room it needs: that shard only.
+        task = self.repair(comp, self.RESERVE + comp.files[0].size)
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.downloaded(), [comp.files[0].remote])
+        self.assertTrue(registry.available(comp.id))
+
+    def test_a_bf16_shard_needs_its_float32_source_and_its_cast(self):
+        comp = self.damaged(fixtures.cast_fixture, [0])
+        shard = comp.files[0]
+        task = self.repair(comp, self.RESERVE + shard.remote_size + shard.size - 1)
+        self.assertEqual(task.status, "failed")
+        self.assertEqual(self.downloaded(), [])
+        task = self.repair(comp, self.RESERVE + shard.remote_size + shard.size)
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.downloaded(), [shard.remote])
+        self.assertEqual(models.file_sha256(Registry(self.root).path(shard)), shard.sha256)
+
+    def test_several_damaged_shards_keep_the_reserve(self):
+        comp = self.damaged(fixtures.cast_fixture, [0, 1])
+        first, second = comp.files[:2]
+        one = first.remote_size + first.size  # enough for one shard
+        both = first.size + second.remote_size + second.size  # the first's cast stays while the second is made
+        self.assertGreater(both, one)
+        task = self.repair(comp, self.RESERVE + both - 1)
+        self.assertEqual(task.status, "failed")
+        self.assertIn("2 file(s)", task.error)
+        self.assertEqual(self.downloaded(), [])
+        task = self.repair(comp, self.RESERVE + both)
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.downloaded(), [first.remote, second.remote])
+        self.assertTrue(Registry(self.root).available(comp.id))
+
+    def test_the_catalogs_first_bf16_shard(self):
+        """The reviewer's figure: the first bf16 shard of the catalog made again needs
+        14,960,551,472 bytes at once (its float32 download and its cast)."""
+        shards = models.component("transformer-bf16").files
+        kept = {f.path for f in shards[1:]}
+        with mock.patch.object(Registry, "in_place", lambda registry, file, done=None: file.path in kept):
+            peak = Registry(self.root).plan_bytes(["transformer-bf16"])[2]
+        self.assertEqual(peak, 14_960_551_472)
+
 
 # ---- findings 2-4: ConvRot's local repair and the planner ----------------------------------
 
