@@ -18,6 +18,18 @@ other web pages cannot start images.
     GET  /api/events        server-sent events with the state
     GET  /api/history       the PNGs of the output directory, newest first, with their metadata
     GET  /outputs/NAME      a PNG; /outputs/NAME?thumb=1 a small JPEG of it
+
+The models (docs/models.md):
+
+    GET  /api/models            every component's state, the packs, the running task's progress
+    POST /api/models/install    {target: component id or "pack:exact" / "pack:performance"} -> {task}
+    POST /api/models/cancel     {task?} -> cancels it (partial downloads are kept, to resume)
+    POST /api/models/verify     {component} -> {task}: hashes its files
+    POST /api/models/triton     {} -> {task}: installs and checks Triton (ConvRot)
+    POST /api/models/calibrate  {} -> {task}: measures this computer (tools/calibrate.py)
+
+The server starts without models: the page then shows what to download, and the
+engine is built once the base files, some weights and the machine profile are there.
 """
 
 from collections import deque
@@ -36,6 +48,9 @@ import webbrowser
 
 from . import budget
 from .engine import STEPS, Cancelled, Request, read_metadata
+
+SETUP_DEFAULTS = {"vram_gib": 5.5, "ram_gib": 8.0, "device_total_gib": 6.0, "ram_total_gib": 16.0,
+                  "ram_available_gib": 8.0}  # before the engine exists: only to draw the sliders
 
 PAGE = Path(__file__).with_name("ui") / "index.html"
 PLAN_PLACEHOLDER = "a photograph"  # planning before a prompt is typed: a short prompt's tokens
@@ -125,9 +140,22 @@ class Job:
                 "elapsed": round((self.finished or time.monotonic()) - self.started, 2) if self.started else None}
 
 
+class NotReady(Exception):
+    """No engine yet: the models or the machine profile are missing (HTTP 409)."""
+
+
 class App:
-    def __init__(self, engine, out):
+    def __init__(self, engine, out, manager=None, make_engine=None, can_build=None):
+        """``engine`` may be None (no models yet): ``make_engine`` builds it once
+        ``can_build()`` says the base files and the machine profile are there, after a
+        task of ``manager`` (downloads.Manager) has finished."""
         self.engine = engine
+        self.manager = manager
+        self.make_engine = make_engine
+        self.can_build = can_build or (lambda: False)
+        self.engine_error = None
+        self.building = False
+        self.engine_lock = threading.Lock()
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.queue = deque()
@@ -136,9 +164,83 @@ class App:
         self.version = 0
         self.changed = threading.Condition()
         self.ready = False  # the planner has run once
-        self.defaults = engine.defaults()
-        threading.Thread(target=self._warm, daemon=True).start()
+        self.defaults = engine.defaults() if engine is not None else dict(SETUP_DEFAULTS)
+        if engine is not None:
+            threading.Thread(target=self._warm, daemon=True).start()
         threading.Thread(target=self._work, daemon=True).start()
+        if manager is not None:
+            manager.on_change = self._models_changed
+            self._models_idle = manager.current is None and not manager.queue
+
+    # ---- models ---------------------------------------------------------------------
+
+    def _models_changed(self):
+        """After a task of the manager: build the engine, or tell it which weights are there."""
+        manager = self.manager
+        idle = manager.current is None and not manager.queue
+        if idle and not self._models_idle:
+            threading.Thread(target=self.refresh_engine, daemon=True).start()
+        self._models_idle = idle
+
+    def refresh_engine(self):
+        with self.engine_lock:
+            if self.engine is not None:
+                try:
+                    self.engine.refresh_weights()
+                except Exception as error:
+                    self.engine_error = f"{type(error).__name__}: {error}"
+            elif self.make_engine is not None and self.can_build():
+                self.building = True
+                self.notify()
+                try:
+                    engine = self.make_engine()
+                    self.defaults = engine.defaults()
+                    self.engine, self.engine_error = engine, None
+                except (Exception, SystemExit) as error:
+                    self.engine_error = f"{type(error).__name__}: {error}"
+                finally:
+                    self.building = False
+                if self.engine is not None:
+                    self._warm()
+        self.notify()
+
+    def models(self):
+        if self.manager is None:
+            raise NotReady("no model manager in this server")
+        state = self.manager.state()
+        engine = self.engine
+        state["engine"] = {"ready": engine is not None, "building": self.building, "error": self.engine_error,
+                           "modes": self.modes()}
+        return state
+
+    def modes(self):
+        engine = self.engine
+        if engine is None:
+            return {"exact": False, "performance": False}
+        return {mode: bool(engine.mode_ready(mode)) for mode in ("exact", "performance")}
+
+    def models_post(self, path, data):
+        from .downloads import Refused
+        manager = self.manager
+        if manager is None:
+            raise NotReady("no model manager in this server")
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        try:
+            if path == "/api/models/install":
+                return {"task": manager.install(data.get("target")).id}
+            if path == "/api/models/cancel":
+                task = data.get("task")
+                return {"cancelled": manager.cancel(None if task is None else int(task))}
+            if path == "/api/models/verify":
+                return {"task": manager.verify(data.get("component")).id}
+            if path == "/api/models/triton":
+                return {"task": manager.install_triton().id}
+            if path == "/api/models/calibrate":
+                return {"task": manager.calibrate().id}
+        except Refused as error:
+            raise NotReady(str(error)) from None
+        raise KeyError(path)
 
     # ---- state ----------------------------------------------------------------------
 
@@ -148,20 +250,23 @@ class App:
             self.changed.notify_all()
 
     def state(self):
-        return {"version": self.version, "ready": self.ready,
+        return {"version": self.version, "ready": self.ready, "engine": self.engine is not None,
                 "current": self.current.state() if self.current else None,
                 "queue": [job.state() for job in self.queue],
                 "recent": [job.state() for job in self.recent]}
 
     def info(self):
-        import torch
         engine = self.engine
+        common = {"sizes": [{"label": label, "width": w, "height": h} for label, w, h in SIZES], "steps": STEPS,
+                  "out": str(self.out.resolve()), "models": self.manager is not None, "modes": self.modes()}
+        if engine is None:  # setup: nothing touches the GPU yet
+            return {**common, "setup": True, "device": None, "machine": None, "defaults": self.defaults,
+                    "fp8_available": False, "lossless_available": False, "error": self.engine_error}
+        import torch
         self.defaults = engine.defaults()  # what is free now, not at start
-        return {"device": torch.cuda.get_device_name(0), "machine": engine.machine.name,
+        return {**common, "setup": False, "device": torch.cuda.get_device_name(0), "machine": engine.machine.name,
                 "defaults": self.defaults, "fp8_available": engine.fp8 is not None,
-                "lossless_available": engine.lossless is not None,
-                "sizes": [{"label": label, "width": w, "height": h} for label, w, h in SIZES],
-                "steps": STEPS, "out": str(self.out.resolve())}
+                "lossless_available": engine.lossless is not None}
 
     def _warm(self):
         self.engine.warm()
@@ -178,6 +283,9 @@ class App:
         if prompt is None or isinstance(prompt, str) and not prompt.strip():
             data["prompt"] = PLAN_PLACEHOLDER
         request = Request.from_dict(data)
+        if self.engine is None:
+            return {"ok": False, "reason": "the models are not installed yet, or this computer is not measured",
+                    "needs": {"models": request.mode}, "minimum": {}}
         try:
             answer = summarize(self.engine.plan(request))
         except budget.Infeasible as error:
@@ -189,6 +297,8 @@ class App:
         """The least VRAM (with RAM to spare) and the least RAM (with the VRAM asked
         for, or the whole device when that does not fit) for this request."""
         engine = self.engine
+        if hasattr(engine, "mode_ready") and not engine.mode_ready(request.mode):
+            return {}
         device = engine.machine.device_total / 2**30
         least = {}
         for key, probes in (("vram", [dict(vram_gib=0.1, ram_gib=1024.0)]),
@@ -199,7 +309,8 @@ class App:
                     budget.plan(engine.inventory, engine.machine, trial.width, trial.height, trial.vram_gib,
                                 trial.ram_gib, mode=trial.mode, caption_tokens=engine.caption_tokens(trial.prompt),
                                 fp8=engine.fp8 if trial.mode == "performance" else None,
-                                prompt_cache_entries=engine.prompt_cache[0], lossless=engine.lossless)
+                                prompt_cache_entries=engine.prompt_cache[0], lossless=engine.lossless,
+                                allowed=engine.allowed)
                 except budget.Infeasible as error:
                     if f"{key}_GiB" in error.needs:
                         least[key] = error.needs[f"{key}_GiB"]
@@ -211,6 +322,8 @@ class App:
 
     def submit(self, data):
         request = Request.from_dict(data)
+        if self.engine is None:
+            raise NotReady("install the models first (Models)")
         job = Job(request)
         with self.changed:
             self.queue.append(job)
@@ -344,8 +457,14 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/info":
             self._send(HTTPStatus.OK, app.info())
         elif url.path == "/api/defaults":
-            app.defaults = app.engine.defaults()
+            if app.engine is not None:
+                app.defaults = app.engine.defaults()
             self._send(HTTPStatus.OK, app.defaults)
+        elif url.path == "/api/models":
+            try:
+                self._send(HTTPStatus.OK, app.models())
+            except NotReady as error:
+                self._send(HTTPStatus.CONFLICT, {"error": str(error)})
         elif url.path == "/api/history":
             self._send(HTTPStatus.OK, app.history())
         elif url.path == "/api/events":
@@ -374,8 +493,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.OK, {"job": app.submit(data)})
             elif self.path == "/api/cancel":
                 self._send(HTTPStatus.OK, {"cancelled": app.cancel(int(data["job"]))})
+            elif self.path.startswith("/api/models/"):
+                self._send(HTTPStatus.OK, app.models_post(self.path, data))
             else:
                 self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        except NotReady as error:
+            self._send(HTTPStatus.CONFLICT, {"error": str(error)})
         except (ValueError, KeyError, TypeError, OverflowError) as error:
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except Exception as error:  # a bug: answer it rather than drop the connection
@@ -415,9 +538,12 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False):
+def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False, manager=None,
+          can_build=None):
     """The web UI. ``make_engine`` builds the engine, once the port is held: a busy port
-    is said before any CUDA work."""
+    is said before any CUDA work. With ``manager`` (downloads.Manager) the page also
+    installs the models; when ``can_build()`` is false (no models or no machine profile
+    yet) the server starts without an engine and builds it after the downloads."""
     local = host in ("127.0.0.1", "localhost", "::1")
     Handler.hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost", "[::1]")} if local else ()
     try:
@@ -428,7 +554,9 @@ def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=
                          f"such as AUTOMATIC1111, Forge or ComfyUI). Start on another port: --port {port + 1} "
                          f"(start.bat --port {port + 1}).") from None
     try:
-        app = App(make_engine(), out)
+        ready = can_build is None or can_build()
+        app = App(make_engine() if ready else None, out, manager=manager, make_engine=make_engine,
+                  can_build=can_build)
     except BaseException:
         server.server_close()
         raise

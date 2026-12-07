@@ -665,7 +665,8 @@ def score(result):
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
          caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
-         prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1, lossless=None):
+         prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1, lossless=None,
+         allowed=None):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``images``: a group of that many images at this size, run together
@@ -691,7 +692,14 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     there are none). In both modes each component whose compressed copy is complete
     is planned with either weights, and the faster wins: both give the original's
     bits, so the choice has no loss (``result["profile"]`` says ``lossless``). With
-    ``loaded``, the other weights cost a rebuild, as in the performance mode."""
+    ``loaded``, the other weights cost a rebuild, as in the performance mode.
+
+    ``allowed``: ``{"dit": kinds, "text": kinds}``, the weights that are installed
+    (docs/models.md); None: all of the inventories given, the bf16 ones included. When
+    the bf16 weights are not installed, ``inventory`` still gives the VAE and the shape
+    of the model, and its transformer or text encoder may be any installed kind: only
+    the allowed kinds are planned. Raises ``Infeasible`` (``needs["models"]``) when the
+    mode has no allowed transformer or text encoder."""
     if mode not in ("exact", "performance"):
         raise ValueError(mode)
     weights = {"bf16": inventory}
@@ -701,6 +709,12 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         weights["fp8"] = fp8
     dits = [k for k, w in weights.items() if k == "bf16" or w.weights("dit") == k]
     texts = [k for k, w in weights.items() if k == "bf16" or w.weights("text") == k]
+    if allowed is not None:
+        dits = [k for k in dits if k in allowed.get("dit", ())]
+        texts = [k for k in texts if k in allowed.get("text", ())]
+        if not dits or not texts:
+            what = " and ".join(name for name, kinds in (("transformer", dits), ("text encoder", texts)) if not kinds)
+            raise Infeasible(f"the {mode} mode has no {what} installed", {"models": mode})
     if mode == "exact" and dits == texts == ["bf16"]:
         result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
                                caption_tokens, first_image, cached_now, prompt_cache_entries, slots, staging,
@@ -1011,7 +1025,10 @@ def lossless_component(snapshot, lossless_dir, component):
             if any(name not in stored or Path(stored[name].path).name != shard for name, shard in weight_map.items()):
                 return None
         refs = gather_packed(stored)
-        if set(index_directory(Path(snapshot) / component, packed=False)) != set(refs):
+        # Against the bf16 component when it is installed; a copy downloaded alone
+        # (docs/models.md) was checked by its files' digests instead.
+        original = Path(snapshot) / component
+        if any(original.glob("*.safetensors")) and set(index_directory(original, packed=False)) != set(refs):
             return None
     except (OSError, ValueError, KeyError):
         return None

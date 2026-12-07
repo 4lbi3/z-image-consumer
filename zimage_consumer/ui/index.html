@@ -149,6 +149,43 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel-2); border: 1px solid var(--line-2); border-left: 3px solid var(--bad);
          padding: 10px 14px; border-radius: 8px; max-width: 420px; display: none; }
 .warming { color: var(--faint); font-size: 12px; }
+
+/* ---- models ---- */
+.brand .right { display: flex; gap: 8px; align-items: center; }
+.models-btn { position: relative; }
+.models-btn .dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--approx); display: none; }
+.models-btn.attention .dot { display: block; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+.models { position: fixed; inset: 0; background: rgba(5, 7, 10, .6); display: flex; justify-content: flex-end; z-index: 5; }
+.models .sheet { width: min(720px, 100%); height: 100%; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line-2); padding: 18px 20px 28px; }
+.models .top { display: flex; justify-content: space-between; align-items: center; }
+.models h2 { font-size: 16px; margin: 0; }
+.models h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin: 20px 0 8px; font-weight: 600; }
+.models .free { color: var(--faint); font-size: 12.5px; margin-top: 4px; }
+.packs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+@media (max-width: 640px) { .packs { grid-template-columns: 1fr; } }
+.pack { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 13px; display: grid; gap: 7px; align-content: start; }
+.pack .name { display: flex; justify-content: space-between; align-items: center; font-weight: 650; }
+.pack .what { color: var(--muted); font-size: 12.5px; }
+.pack button { justify-self: start; }
+.comp { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.comp .title { font-weight: 600; }
+.comp .title .tag { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--line); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
+.comp .sub { color: var(--faint); font-size: 12px; grid-column: 1; }
+.comp .act { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.comp .bar2 { grid-column: 1 / -1; }
+.state { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; white-space: nowrap; }
+.state.available { color: var(--exact); background: var(--exact-soft); }
+.state.missing { color: var(--muted); background: var(--line); }
+.state.partial, .state.installed { color: var(--approx); background: var(--approx-soft); }
+.state.failed { color: var(--bad); background: var(--bad-soft); }
+.state.running { color: var(--accent); background: var(--accent-soft); }
+.bar2 .track { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.bar2 .track span { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s linear; }
+.bar2 .nums { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.task-log { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--faint); white-space: pre-wrap; margin-top: 6px; max-height: 110px; overflow-y: auto; }
+.setup-note { color: var(--muted); }
+.setup-note b { color: var(--text); }
 </style>
 </head>
 <body>
@@ -156,7 +193,10 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   <aside class="side">
     <div class="brand">
       <h1>z-image-consumer</h1>
-      <div class="device" id="device">…</div>
+      <div class="right">
+        <div class="device" id="device">…</div>
+        <button class="chip models-btn" id="modelsBtn" title="Download and check the models">Models<i class="dot"></i></button>
+      </div>
     </div>
 
     <div class="section">
@@ -239,6 +279,20 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<div class="models" id="models" hidden>
+  <div class="sheet" role="dialog" aria-label="Models">
+    <div class="top"><h2>Models</h2><button class="small-btn" id="modelsClose">Close</button></div>
+    <div class="free num" id="modelsFree"></div>
+    <div class="packs" id="packs"></div>
+    <div id="task"></div>
+    <h3>Components</h3>
+    <div id="components"></div>
+    <h3>ConvRot runtime</h3>
+    <div id="triton"></div>
+    <h3>This computer</h3>
+    <div id="calibration"></div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -292,9 +346,17 @@ function render() {
   $("seed").value = settings.seed; $("newSeed").checked = settings.newSeed;
   for (const chip of $("sizes").children)
     chip.classList.toggle("on", +chip.dataset.w === settings.width && +chip.dataset.h === settings.height);
-  for (const b of $("mode").children) b.classList.toggle("on", b.dataset.mode === settings.mode);
+  for (const b of $("mode").children) {
+    b.classList.toggle("on", b.dataset.mode === settings.mode);
+    const pack = models && models.packs[b.dataset.mode];
+    const off = Boolean(pack && !pack.ready);
+    b.disabled = off && b.dataset.mode !== settings.mode;
+    b.title = off ? `Download ${gb(pack.download_bytes)} to enable (Models)` : "";
+  }
   let note = NOTES[settings.mode];
-  if (settings.mode === "performance" && info && !info.fp8_available)
+  const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
+  if (missing) note = `Not installed: download ${gb(missing.download_bytes)} to enable this mode (Models).`;
+  else if (settings.mode === "performance" && info && !info.setup && !info.fp8_available)
     note += " No FP8 weights found (tools/convert_fp8.py): only the tiled decode can be chosen.";
   $("modeNote").textContent = note;
   $("vram").value = settings.vram; $("ram").value = settings.ram;
@@ -350,6 +412,16 @@ function renderPlan() {
   if (!plan.ok) {
     box.className = "plan refused";
     const div = document.createElement("div"); div.className = "refusal";
+    if (plan.needs && plan.needs.models) {
+      div.className = "setup-note";
+      div.textContent = `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.`;
+      const b = document.createElement("button"); b.className = "small-btn"; b.textContent = "Open Models";
+      b.onclick = openModels;
+      div.append(document.createElement("br"), b);
+      box.append(div);
+      $("generate").disabled = true;
+      return;
+    }
     div.textContent = `Does not fit. ${plan.reason}.`;
     box.append(div);
     const [key, need] = Object.entries(plan.needs)[0] || [];
@@ -453,6 +525,7 @@ function onState(state) {
   const previous = lastState;
   lastState = state;
   lastState.received = performance.now();
+  if (previous && previous.engine === false && state.engine) { location.reload(); return; }
   $("warming").textContent = state.ready ? "" : "warming up the planner…";
   const current = state.current;
   $("progress").hidden = !current;
@@ -553,11 +626,161 @@ function showImage(file) {
   actions.append(reuse, open); meta.append(actions);
 }
 
+// ---- models --------------------------------------------------------------------
+// The page polls /api/models: every second while a task runs or the panel is open.
+let models = null, modelsTimer = null;
+const GB = 1e9;
+const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
+const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed" };
+const PHASE_TEXT = { download: "Downloading", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
+                     install: "Installing", test: "Testing", measure: "Measuring" };
+
+async function pollModels() {
+  clearTimeout(modelsTimer);
+  try { models = await api("/api/models"); } catch (error) { models = null; }
+  if (models) renderModels();
+  const busy = models && (models.current || models.queue.length);
+  modelsTimer = setTimeout(pollModels, busy || !$("models").hidden ? 1000 : 5000);
+}
+
+function openModels() { $("models").hidden = false; pollModels(); }
+function closeModels() { $("models").hidden = true; }
+
+async function modelsAction(path, body = {}) {
+  try { await api(path, body); } catch (error) { toast(error.message); }
+  pollModels();
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(text, onclick, primary) {
+  const b = el("button", primary ? "small-btn primary-small" : "small-btn", text);
+  b.onclick = onclick;
+  return b;
+}
+
+function progressBar(task) {
+  const wrap = el("div", "bar2");
+  const track = el("div", "track"), fill = el("span");
+  const total = task.total_bytes || task.file_total;
+  const done = task.total_bytes ? task.done_bytes : task.file_done;
+  fill.style.width = total ? `${Math.min(100, done / total * 100)}%` : "100%";
+  if (!total) fill.style.opacity = ".35";
+  track.append(fill);
+  const nums = el("div", "nums num");
+  const left = `${PHASE_TEXT[task.phase] || "Waiting"}${task.file ? " · " + task.file.split("/").pop() : ""}`;
+  const right = total ? `${gb(done)} of ${gb(total)}` + (task.speed_Bps ? ` · ${fmt(task.speed_Bps / 1e6, 0)} MB/s` : "") +
+    (task.eta_s ? ` · ${secs(task.eta_s)} left` : "") : (task.elapsed ? `${secs(task.elapsed)}` : "");
+  nums.append(el("span", "", left), el("span", "", right));
+  wrap.append(track, nums);
+  return wrap;
+}
+
+function renderModels() {
+  const m = models;
+  const engine = m.engine || {};
+  // The modes' buttons and the dot on the Models button follow what is installed.
+  const attention = !m.packs.exact.ready && !m.packs.performance.ready || !m.profile;
+  $("modelsBtn").classList.toggle("attention", attention);
+  render();
+  $("modelsFree").textContent = `${gb(m.free_bytes)} free on the disk of ${m.root}` +
+    (engine.building ? " · starting the engine…" : "") + (engine.error ? ` · ${engine.error}` : "");
+
+  const running = m.current;
+  const packs = $("packs"); packs.replaceChildren();
+  for (const [name, pack] of Object.entries(m.packs)) {
+    const card = el("div", "pack");
+    const head = el("div", "name"); head.append(el("span", "", `${pack.title} mode`),
+      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : "Not installed"));
+    card.append(head);
+    if (pack.plan.length) {
+      card.append(el("div", "what", `${pack.ready ? "Adds" : "Downloads"} ${gb(pack.download_bytes)}: ${pack.plan.map(titleOf).join(", ")}. ` +
+        `Needs ${gb(pack.peak_bytes)} of disk while installing, ${gb(pack.disk_bytes)} after.`));
+      const busy = running && running.kind === "install" && running.target === `pack:${name}`;
+      if (!busy) card.append(button(pack.ready ? "Download the rest" : `Download ${gb(pack.download_bytes)}`,
+                                    () => modelsAction("/api/models/install", { target: `pack:${name}` })));
+    } else card.append(el("div", "what", "Everything this mode needs is here."));
+    packs.append(card);
+  }
+
+  const task = $("task"); task.replaceChildren();
+  if (running) {
+    const box = el("div", "pack"); box.style.marginTop = "12px";
+    const head = el("div", "name");
+    const what = running.kind === "install" ? `Installing ${running.components.map(titleOf).join(", ")}` :
+      running.kind === "verify" ? `Checking ${titleOf(running.target)}` : running.kind === "triton" ? "Installing Triton" : "Measuring this computer";
+    head.append(el("span", "", what), button("Cancel", () => modelsAction("/api/models/cancel", { task: running.id })));
+    box.append(head, progressBar(running));
+    if (running.log.length && running.phase !== "download") box.append(el("div", "task-log", running.log.join("\n")));
+    task.append(box);
+  }
+  const failed = m.recent.find((t) => t.status === "failed");
+  if (failed && (!running || failed.id > running.id) && !(m.recent[0] && m.recent[0].status === "done" && m.recent[0].id > failed.id)) {
+    const box = el("div", "refusal", `Last task failed: ${failed.error}`); box.style.marginTop = "10px";
+    task.append(box);
+  }
+
+  const list = $("components"); list.replaceChildren();
+  for (const c of m.components) {
+    const row = el("div", "comp");
+    const title = el("div", "title", c.title);
+    title.append(el("span", "tag", c.pack));
+    const active = running && running.component === c.id;
+    const sub = el("div", "sub", `${gb(c.disk_bytes)} on disk` + (c.download_bytes ? `, ${gb(c.download_bytes)} to download` : "") +
+      ` · ${c.source}` + (c.note ? ` · ${c.note}` : "") + (c.partial_bytes && !active ? ` · ${gb(c.partial_bytes)} already downloaded` : ""));
+    const act = el("div", "act");
+    const stateName = active ? "running" : c.state;
+    act.append(el("span", `state ${stateName}`, active ? "Installing" : STATE_TEXT[c.state] || c.state));
+    if (c.state === "available") act.append(button("Verify", () => modelsAction("/api/models/verify", { component: c.id })));
+    else if (!active) act.append(button(c.state === "partial" ? "Resume" : "Download", () => modelsAction("/api/models/install", { target: c.id })));
+    row.append(title, act, sub);
+    if (active) row.append(progressBar(running));
+    list.append(row);
+  }
+
+  const t = m.triton, tr = $("triton"); tr.replaceChildren();
+  const trow = el("div", "comp");
+  const ttitle = el("div", "title", "Triton"); ttitle.append(el("span", "tag", "performance"));
+  const tsub = el("div", "sub", t.pin ? `${t.pin} for PyTorch ${t.torch}, installed into this program's environment and checked by compiling a small function on the GPU. ConvRot needs it.`
+    : t.problem ? t.problem : `comes with PyTorch ${t.torch} on this system; checked by compiling a small function on the GPU.`);
+  const tact = el("div", "act");
+  tact.append(el("span", `state ${t.state}`, STATE_TEXT[t.state] || t.state));
+  if (t.state !== "available" && !t.problem && !(running && running.kind === "triton"))
+    tact.append(button(t.state === "missing" ? "Install" : "Check again", () => modelsAction("/api/models/triton")));
+  trow.append(ttitle, tact, tsub);
+  if (t.state === "failed") trow.append(el("div", "sub refusal", `${t.error} — the performance mode keeps the FP8 transformer.`));
+  tr.append(trow);
+
+  const cal = $("calibration"); cal.replaceChildren();
+  const crow = el("div", "comp");
+  const ctitle = el("div", "title", "Machine profile");
+  const hasWeights = m.components.some((c) => c.role === "dit" && c.state === "available");
+  const csub = el("div", "sub", m.profile ? "Measured: the planner's times come from it." :
+    hasWeights ? "Not measured yet: about two minutes on the GPU, reading the installed transformer from the disk." :
+    "Measured after the first download: it reads a transformer from the disk.");
+  const cact = el("div", "act");
+  cact.append(el("span", `state ${m.profile ? "available" : "missing"}`, m.profile ? "Available" : "Not measured"));
+  if (!(running && running.kind === "calibrate") && hasWeights)
+    cact.append(button(m.profile ? "Measure again" : "Measure now", () => modelsAction("/api/models/calibrate")));
+  crow.append(ctitle, cact, csub);
+  cal.append(crow);
+}
+
+function titleOf(id) {
+  const c = models && models.components.find((x) => x.id === id);
+  return c ? c.title : id;
+}
+
 // ---- start ---------------------------------------------------------------------
 async function start() {
   info = await api("/api/info");
   const d = info.defaults;
-  $("device").textContent = `${info.device}\nprofile: ${info.machine}`;
+  $("device").textContent = info.setup ? "models not installed yet" : `${info.device}\nprofile: ${info.machine}`;
   $("device").style.whiteSpace = "pre-line";
   const vram = $("vram"), ram = $("ram");
   vram.min = 2.5; vram.max = d.device_total_gib.toFixed(1);
@@ -571,6 +794,7 @@ async function start() {
     $("sizes").append(chip);
   }
   render(); updatePlan(); loadHistory();
+  if (info.models) { await pollModels(); if (info.setup) openModels(); }
   const events = new EventSource("/api/events");
   events.onmessage = (e) => onState(JSON.parse(e.data));
 }
@@ -602,6 +826,10 @@ $("presetLeast").onclick = async () => {
   if (minimum.ram) change({ ram: Math.ceil(minimum.ram * 2) / 2 });
 };
 $("generate").onclick = generate;
+$("modelsBtn").onclick = openModels;
+$("modelsClose").onclick = closeModels;
+$("models").addEventListener("click", (e) => { if (e.target === $("models")) closeModels(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModels(); });
 $("cancel").onclick = () => lastState && lastState.current && api("/api/cancel", { job: lastState.current.id });
 start().catch((error) => showPlanError(`Cannot reach the server: ${error.message}`));
 </script>

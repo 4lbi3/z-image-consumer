@@ -1,0 +1,622 @@
+"""The registry of the models: what can be installed, from where, and what is installed now.
+
+The app installs without weights; the user downloads them from the UI, per mode
+(docs/models.md). Each **component** is one set of files in the models directory
+(``models/`` by default): the base files every mode needs, a transformer or a text
+encoder in one format. A **pack** is what one mode needs: the base, a transformer and a
+text encoder among the pack's variants.
+
+A component is **available** when its files are complete in their final place. The
+download manager (``zimage_consumer/downloads.py``) puts a file there only after its
+size and SHA-256 were checked, and writes the file that completes a component (an
+index, or a conversion tool's marker) last, so a component is never seen half
+installed. The checks here read sizes and headers, never whole files: they run at
+every start and after every download. ``verify`` hashes the files, on request.
+
+Nothing here imports torch: the registry is read before anything touches the GPU.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+
+GB = 10**9
+GiB = 2**30
+
+TONGYI = "Tongyi-MAI/Z-Image-Turbo"
+TONGYI_REVISION = "f332072aa78be7aecdf3ee76d5c247082da564a6"  # the pin of tools/fetch_weights.py
+COMFY = "Comfy-Org/Z-Image-Turbo"
+# Comfy-Org's file is pinned by its SHA-256 (docs/convrot.md, step 5); its repository's
+# revision is not, until one is recorded here.
+COMFY_REVISION = "main"
+# Our own Hugging Face repository for the files made here (FP8, DF11). It does not exist
+# yet: until it does, those components are converted locally from the bf16 originals.
+# When it is created, set it to {"repo": "OWNER/NAME", "revision": "COMMIT"} and give
+# each of those components its ``ours`` files with their sizes and SHA-256.
+OURS = None
+
+SNAPSHOT = "Z-Image-Turbo"
+STATE_FILE = ".zic-models.json"  # what the manager installed and verified, in the models directory
+STAGING = ".zic-staging"  # the manager's own partial files, in the models directory
+KEEP_FREE = GiB  # the disk keeps at least this much free after a download
+
+# Weight kinds the planner can choose today (budget.plan). ConvRot is registered and
+# downloadable, but the planner does not offer it yet: it runs through
+# compiled.CompiledBlocks, opt-in (docs/compiled.md). Wiring it is a separate task:
+# add "convrot" here and give budget.plan an inventory for it.
+PLANNER_KINDS = ("bf16", "lossless", "fp8")
+EXACT_KINDS = ("bf16", "lossless")
+ROLES = {"dit": "transformer", "text": "text_encoder"}
+
+
+@dataclass(frozen=True)
+class File:
+    """One file of a component, as installed (``path`` relative to the models directory)."""
+    path: str
+    size: int = None  # None: made here, its size is known only once made
+    sha256: str = None  # of the installed file; None: no pinned digest
+    git_blob: str = None  # a git file of a Hub repository: the blob id the Hub publishes
+    remote: str = None  # its path in the source repository; None: made here
+    remote_size: int = None  # downloaded in another form (float32), then converted: the download's size
+    remote_sha256: str = None  # ... and its SHA-256
+    remote_git_blob: str = None  # ... or its git blob id
+
+    def remote_digest(self):
+        """("sha256" or "git", digest) the download is checked against; None: unchecked."""
+        if self.remote_sha256:
+            return "sha256", self.remote_sha256
+        if self.remote_git_blob:
+            return "git", self.remote_git_blob
+        if self.remote_size is None:  # downloaded as it is installed
+            if self.sha256:
+                return "sha256", self.sha256
+            if self.git_blob:
+                return "git", self.git_blob
+        return None
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a component comes from.
+
+    ``hub``: files of a Hugging Face repository at a revision; ``step`` says what is done
+    to them: None (installed as they are), ``cast_bf16`` (float32 shards cast to bf16,
+    as tools/fetch_weights.py does), ``import_comfy`` (tools/import_comfy_int8.py).
+    ``convert``: made here by a tool from other components (``requires``)."""
+    kind: str
+    repo: str = None
+    revision: str = None
+    step: str = None
+    tool: str = None  # convert: the tool under tools/
+    args: tuple = ()  # convert: its arguments; {snapshot} and {models} are replaced
+    requires: tuple = ()  # components that must be available first
+
+    def describe(self):
+        if self.kind == "hub":
+            return f"{self.repo}" + {"cast_bf16": " (float32, cast to bf16 here)",
+                                     "import_comfy": " (imported with tools/import_comfy_int8.py)"}.get(self.step, "")
+        return f"local conversion from {', '.join(self.requires)} (tools/{self.tool})"
+
+
+@dataclass(frozen=True)
+class Component:
+    id: str
+    title: str
+    pack: str  # base, exact or performance
+    role: str  # base, dit or text
+    kind: str  # bf16, lossless, fp8, convrot (base: None)
+    directory: str  # relative to the models directory
+    files: tuple  # File; for a conversion, the files it makes (sizes approximate)
+    sources: tuple  # Source, preferred first
+    disk_bytes: int  # what it takes once installed
+    note: str = ""
+    needs: tuple = ()  # other components it needs to run (not to install)
+
+    @property
+    def download_files(self):
+        return [f for f in self.files if f.remote]
+
+
+def _f(path, size, sha256=None, git_blob=None, remote=None, **more):
+    return File(path, size, sha256, git_blob, remote if remote is not None else path.split("/", 1)[1], **more)
+
+
+S = SNAPSHOT
+BASE_FILES = (
+    _f(f"{S}/model_index.json", 467, git_blob="570c63a7c5580f63d0a8ed622324f50015dcf914"),
+    _f(f"{S}/scheduler/scheduler_config.json", 173, git_blob="2349bc43351afa730341d07dd44fce4ace1c4257"),
+    _f(f"{S}/tokenizer/merges.txt", 1671853, git_blob="31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"),
+    _f(f"{S}/tokenizer/tokenizer.json", 11422654,
+       "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"),
+    _f(f"{S}/tokenizer/tokenizer_config.json", 9732, git_blob="417d038a63fa3de29cfde265caedae14d1a58d92"),
+    _f(f"{S}/tokenizer/vocab.json", 2776833, git_blob="4783fe10ac3adce15ac8f358ef5462739852c569"),
+    _f(f"{S}/transformer/config.json", 473, git_blob="c579190a5e03d602a2fd9647221c9d0d9441f150"),
+    _f(f"{S}/text_encoder/config.json", 726, git_blob="e49eccdc32f36da9c09cfa0e737084f9e0105e5e"),
+    _f(f"{S}/text_encoder/generation_config.json", 239, git_blob="20a8a9156fc8c3f25295ca067f61fdf120d517c5"),
+    _f(f"{S}/vae/config.json", 805, git_blob="894fa30ac1950cef422189d2d4cef11043c62875"),
+    _f(f"{S}/vae/diffusion_pytorch_model.safetensors", 167666902,
+       "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"),
+)
+TRANSFORMER_INDEX = "transformer/diffusion_pytorch_model.safetensors.index.json"
+TRANSFORMER_BF16_FILES = (
+    _f(f"{S}/transformer/diffusion_pytorch_model-00001-of-00003.safetensors", 4986858288,
+       "d951913d91e986f773fdc91068c899bb05e509c35d3b966a42cc2d09615fd1ab", remote_size=9973693184,
+       remote_sha256="95facd593e2549e8252acb571c653d57f7ddb7f1060d4e81712f152555a88804"),
+    _f(f"{S}/transformer/diffusion_pytorch_model-00002-of-00003.safetensors", 4986868776,
+       "3a729995f12c2167215e8034320e5888caad95290feb6a95245b3095f7baeae7", remote_size=9973714824,
+       remote_sha256="a4bbe43ee184a1fb5af4b412d27555f532893bdc3165b1149e304ed82b5d7015"),
+    _f(f"{S}/transformer/diffusion_pytorch_model-00003-of-00003.safetensors", 2336146728,
+       "f55225d74a9e0d8208c8a5f9c9e22e35af00caac150b67316e4205f579de15ef", remote_size=4672282880,
+       remote_sha256="aba4e37a590e63210878160a718d916d80398f4e1f78ab6c9b2b2a00d92769fa"),
+    # Last: it completes the component. Its total_size is rewritten for the bf16 shards
+    # (tools/fetch_weights.py): the Hub's file has another digest.
+    _f(f"{S}/{TRANSFORMER_INDEX}", 48968, "636853b50f38193b962aff0da4cf3e919f5ddca1d57684f32d7479bbe8fe540b",
+       remote_size=48969, remote_git_blob="a3cadc1ed28e334ef58d4e6bbda107e25168ef47"),
+)
+TRANSFORMER_INDEX_BLOB = "a3cadc1ed28e334ef58d4e6bbda107e25168ef47"  # the Hub's index, before the rewrite
+TEXT_BF16_FILES = (
+    _f(f"{S}/text_encoder/model-00001-of-00003.safetensors", 3957900840,
+       "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"),
+    _f(f"{S}/text_encoder/model-00002-of-00003.safetensors", 3987450520,
+       "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"),
+    _f(f"{S}/text_encoder/model-00003-of-00003.safetensors", 99630640,
+       "7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52"),
+    _f(f"{S}/text_encoder/model.safetensors.index.json", 32819, git_blob="95c0a0059df040d75dc6c396b174382cf61d2f91"),
+)
+COMFY_FILE = "split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors"
+COMFY_SHA256 = "be517ebd47c912a5626a588e1aeea43e6be4a43c0cdcd2b48a2a780d9f358635"
+
+
+def _made(directory, sizes):
+    """Files a tool makes in ``directory``: (name, approximate size); no remote, no digest."""
+    return tuple(File(f"{directory}/{name}", size) for name, size in sizes)
+
+
+COMPONENTS = (
+    Component("base", "Base files", "base", "base", None, S, BASE_FILES,
+              (Source("hub", TONGYI, TONGYI_REVISION),), 184 * 10**6,
+              "VAE, tokenizer, scheduler and configs: every mode needs them"),
+    Component("transformer-bf16", "Transformer, bf16 (original)", "exact", "dit", "bf16", f"{S}/transformer",
+              TRANSFORMER_BF16_FILES, (Source("hub", TONGYI, TONGYI_REVISION, step="cast_bf16"),), 12_310_000_000,
+              "published in float32 (24.6 GB): each shard is downloaded and cast to bf16 here, one at a time"),
+    Component("transformer-df11", "Transformer, bf16 compressed (DF11)", "exact", "dit", "lossless",
+              f"{S}-lossless/transformer",
+              _made(f"{S}-lossless/transformer", (("diffusion_pytorch_model-00001-of-00003.safetensors", 3350648204),
+                                                  ("diffusion_pytorch_model-00002-of-00003.safetensors", 3339133092),
+                                                  ("diffusion_pytorch_model-00003-of-00003.safetensors", 1576052580),
+                                                  ("CONVERSION_LOSSLESS.json", 131519))),
+              (Source("convert", tool="convert_lossless.py", args=("{snapshot}", "{models}/" + S + "-lossless",
+                                                                    "--component", "transformer"),
+                      requires=("base", "transformer-bf16")),), 8_270_000_000,
+              "the same bits as bf16 in two thirds of the bytes; its GPU decoder needs triton (docs/compression.md)"),
+    Component("text-encoder-bf16", "Text encoder, bf16 (original)", "exact", "text", "bf16", f"{S}/text_encoder",
+              TEXT_BF16_FILES, (Source("hub", TONGYI, TONGYI_REVISION),), 8_045_014_819),
+    Component("transformer-convrot", "Transformer, int8 ConvRot", "performance", "dit", "convrot",
+              f"{S}-convrot/transformer",
+              (File(f"{S}-convrot/transformer/diffusion_pytorch_model-00001-of-00003.safetensors", 2551109888),
+               File(f"{S}-convrot/transformer/diffusion_pytorch_model-00002-of-00003.safetensors", 2551145840),
+               File(f"{S}-convrot/transformer/diffusion_pytorch_model-00003-of-00003.safetensors", 1196833224),
+               File(f"{S}-convrot/transformer/CONVERSION_INT8.json", 104058),
+               # Downloaded into the staging area only: Comfy-Org's file, and the Hub's index,
+               # whose shard names the import follows.
+               File(f"{STAGING}/transformer-convrot/z_image_turbo_int8_convrot.safetensors", 6201001296,
+                    COMFY_SHA256, remote=COMFY_FILE),
+               File(f"{STAGING}/transformer-convrot/snapshot/{TRANSFORMER_INDEX}", 48969,
+                    git_blob=TRANSFORMER_INDEX_BLOB, remote=TRANSFORMER_INDEX)),
+              (Source("hub", COMFY, COMFY_REVISION, step="import_comfy", requires=("base",)),), 6_299_200_000,
+              "Comfy-Org's ConvRot file (6.2 GB), imported into our layout (10 s, about 7 GB of RAM); runs through "
+              "torch.compile, which needs triton. Not chosen by the planner yet", needs=("triton",)),
+    Component("text-encoder-fp8", "Text encoder, FP8", "performance", "text", "fp8", f"{S}-fp8/text_encoder",
+              _made(f"{S}-fp8/text_encoder", (("model-00001-of-00003.safetensors", 2368989016),
+                                              ("model-00002-of-00003.safetensors", 1995070656),
+                                              ("model-00003-of-00003.safetensors", 49848072),
+                                              ("CONVERSION_FP8.json", 97830))),
+              (Source("convert", tool="convert_fp8.py", args=("{snapshot}", "{models}/" + S + "-fp8", "--component",
+                                                               "text_encoder"),
+                      requires=("base", "text-encoder-bf16")),), 4_414_000_000),
+    Component("transformer-fp8", "Transformer, FP8", "performance", "dit", "fp8", f"{S}-fp8/transformer",
+              _made(f"{S}-fp8/transformer", (("diffusion_pytorch_model-00001-of-00003.safetensors", 2507106248),
+                                             ("diffusion_pytorch_model-00002-of-00003.safetensors", 2495424856),
+                                             ("diffusion_pytorch_model-00003-of-00003.safetensors", 1169020032),
+                                             ("CONVERSION_FP8.json", 112985))),
+              (Source("convert", tool="convert_fp8.py", args=("{snapshot}", "{models}/" + S + "-fp8", "--component",
+                                                               "transformer"),
+                      requires=("base", "transformer-bf16")),), 6_172_000_000,
+              "the performance mode's transformer while ConvRot is not in the planner, and its fallback without "
+              "triton"),
+)
+BY_ID = {c.id: c for c in COMPONENTS}
+
+# What each mode needs: the base, one transformer and one text encoder of these, in the
+# order of preference for a new download.
+PACKS = {
+    "exact": {"title": "Exact", "dit": ("transformer-df11", "transformer-bf16"), "text": ("text-encoder-bf16",)},
+    "performance": {"title": "Performance", "dit": ("transformer-convrot", "transformer-fp8"),
+                    "text": ("text-encoder-fp8",)},
+}
+
+
+def component(id_):
+    try:
+        return BY_ID[id_]
+    except KeyError:
+        raise ValueError(f"unknown component {id_!r}") from None
+
+
+def source_of(comp):
+    """The source a download uses now: our repository when it publishes the component,
+    otherwise the first of the registry's."""
+    return comp.sources[0]
+
+
+def download_bytes(comp):
+    """Bytes downloaded for this component alone (its requirements not counted)."""
+    source = source_of(comp)
+    if source.kind != "hub":
+        return 0
+    return sum(f.remote_size or f.size or 0 for f in comp.download_files)
+
+
+def staging_peak_bytes(comp):
+    """The most the staging area holds at once while this component installs."""
+    source = source_of(comp)
+    if source.kind != "hub":
+        return 0
+    if source.step == "cast_bf16":  # one float32 shard at a time
+        return max(f.remote_size or 0 for f in comp.download_files)
+    if source.step == "import_comfy":  # the downloads stay until the import is done
+        return sum(f.size or 0 for f in comp.download_files)
+    return 0  # moved into place one by one
+
+
+# ---- what is installed ---------------------------------------------------------------------
+
+
+class Registry:
+    """The components' state in one models directory."""
+
+    def __init__(self, models_dir="models"):
+        self.root = Path(models_dir)
+
+    @property
+    def snapshot(self):
+        return self.root / SNAPSHOT
+
+    def path(self, file):
+        return self.root / (file.path if isinstance(file, File) else file)
+
+    def available(self, id_):
+        comp = component(id_)
+        try:
+            return bool(_CHECKS[comp.kind](self, comp))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def installed(self):
+        """The ids of the available components."""
+        return {c.id for c in COMPONENTS if self.available(c.id)}
+
+    def partial_bytes(self, comp):
+        """Bytes of an interrupted download of ``comp`` that a new one resumes from."""
+        directory = self.root / STAGING / comp.id
+        if not directory.is_dir():
+            return 0
+        return sum(p.stat().st_size for p in directory.rglob("*.part") if p.is_file())
+
+    def state(self, id_, installed=None):
+        comp = component(id_)
+        installed = self.installed() if installed is None else installed
+        if comp.id in installed:
+            status = "available"
+        elif self.partial_bytes(comp) or any(self.path(f).exists() for f in comp.files
+                                             if not f.path.startswith(STAGING)):
+            status = "partial"
+        else:
+            status = "missing"
+        source = source_of(comp)
+        record = self.records().get(comp.id, {})
+        return {"id": comp.id, "title": comp.title, "pack": comp.pack, "role": comp.role, "kind": comp.kind,
+                "state": status, "disk_bytes": comp.disk_bytes, "download_bytes": download_bytes(comp),
+                "partial_bytes": self.partial_bytes(comp), "source": source.describe(),
+                "requires": list(source.requires), "needs": list(comp.needs), "note": comp.note,
+                "planner": comp.kind in PLANNER_KINDS or comp.kind is None,
+                "verified": record.get("verified"), "installed_at": record.get("installed")}
+
+    # ---- packs ----
+
+    def usable_kinds(self, installed=None):
+        """{"dit": {kind: component id}, "text": {...}} of the available weights the planner can use."""
+        installed = self.installed() if installed is None else installed
+        found = {"dit": {}, "text": {}}
+        if "base" not in installed:
+            return found
+        for comp in COMPONENTS:
+            if comp.id in installed and comp.role in found and comp.kind in PLANNER_KINDS:
+                found[comp.role].setdefault(comp.kind, comp.id)
+        return found
+
+    def mode_ready(self, mode, installed=None):
+        """Whether the mode can run: the base, and a transformer and a text encoder it may use."""
+        kinds = self.usable_kinds(installed)
+        allowed = EXACT_KINDS if mode == "exact" else PLANNER_KINDS
+        return all(any(k in allowed for k in kinds[role]) for role in ("dit", "text"))
+
+    def pack_plan(self, pack, installed=None):
+        """The components to install, dependencies first, for the mode of ``pack`` to run."""
+        installed = set(self.installed() if installed is None else installed)
+        spec = PACKS[pack]
+        wanted = ["base"]
+        for role in ("dit", "text"):
+            choices = [component(i) for i in spec[role]]
+            if not choices:
+                continue
+            if any(c.id in installed for c in choices if c.kind in PLANNER_KINDS):
+                continue
+            # The first variant that installs without another weight component; failing
+            # that, the last (the original). ConvRot is fetched too, but while the planner
+            # cannot choose it the mode also needs a variant it can.
+            direct = [c for c in choices if not set(source_of(c).requires) - {"base"}]
+            first = direct[0] if direct else choices[-1]
+            wanted.append(first.id)
+            if first.kind not in PLANNER_KINDS:
+                usable = [c for c in choices if c.kind in PLANNER_KINDS]
+                if usable:
+                    wanted.append(usable[0].id)
+        return self.resolve(wanted, installed)
+
+    def resolve(self, ids, installed=None):
+        """``ids`` and what they require, in install order, without what is available."""
+        installed = set(self.installed() if installed is None else installed)
+        order = []
+
+        def visit(id_, path=()):
+            if id_ in path:
+                raise ValueError(f"circular requirement: {' -> '.join(path + (id_,))}")
+            if id_ in installed or id_ in order:
+                return
+            for required in source_of(component(id_)).requires:
+                visit(required, path + (id_,))
+            order.append(id_)
+
+        for id_ in ids:
+            component(id_)
+            visit(id_)
+        return order
+
+    def plan_bytes(self, ids):
+        """(download bytes, disk bytes once installed, the most the disk needs at once
+        beyond what is there now) of installing ``ids`` in order."""
+        download = disk = added = peak = 0
+        for id_ in ids:
+            comp = component(id_)
+            download += download_bytes(comp)
+            new = max(0, comp.disk_bytes - self.partial_bytes(comp))  # partial files are on the disk already
+            peak = max(peak, added + new + staging_peak_bytes(comp))
+            added += new
+            disk += comp.disk_bytes
+        return download, disk, peak
+
+    def summary(self):
+        """What the UI shows: every component's state, and per pack whether its mode runs
+        and what it would download."""
+        installed = self.installed()
+        packs = {}
+        for name, spec in PACKS.items():
+            plan = self.pack_plan(name, installed)
+            download, disk, peak = self.plan_bytes(plan)
+            packs[name] = {"title": spec["title"], "ready": self.mode_ready(name, installed), "plan": plan,
+                           "download_bytes": download, "disk_bytes": disk, "peak_bytes": peak,
+                           "components": ["base", *spec["dit"], *spec["text"]]}
+        return {"root": str(self.root), "components": [self.state(c.id, installed) for c in COMPONENTS],
+                "packs": packs, "planner_kinds": list(PLANNER_KINDS)}
+
+    # ---- records ----
+
+    def records(self):
+        try:
+            data = json.loads((self.root / STATE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def record(self, id_, **fields):
+        """Update the manager's record of one component (atomic)."""
+        data = self.records()
+        data.setdefault(id_, {}).update(fields)
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self.root / STATE_FILE
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(temporary, path)
+
+    def verify(self, id_, progress=None, cancelled=None):
+        """Hash the installed files of a component against their pinned digests (or, for
+        files made here, against the digests recorded when they were made). Returns
+        ``{"ok": bool, "files": {path: problem or None}}``; records the time when ok."""
+        comp = component(id_)
+        recorded = self.records().get(comp.id, {}).get("files", {})
+        problems = {}
+        for file in comp.files:
+            if file.path.startswith(STAGING):
+                continue
+            path = self.path(file)
+            if not path.is_file():
+                problems[file.path] = "missing"
+                continue
+            if file.size is not None and file.sha256 is None and file.git_blob is None and \
+                    file.path not in recorded:
+                problems[file.path] = None  # made here before the manager kept records: nothing to compare
+                continue
+            if file.git_blob:
+                actual, expected = git_blob_sha1(path), file.git_blob
+            else:
+                actual = file_sha256(path, progress=progress, cancelled=cancelled)
+                expected = file.sha256 or recorded.get(file.path, {}).get("sha256")
+            problems[file.path] = None if expected is None or actual == expected else \
+                f"digest {actual[:12]}… differs from {expected[:12]}…"
+        ok = not any(problems.values())
+        if ok:
+            self.record(comp.id, verified=_now())
+        return {"ok": ok, "files": problems}
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def file_sha256(path, chunk=8 << 20, progress=None, cancelled=None):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while block := handle.read(chunk):
+            digest.update(block)
+            if progress:
+                progress(len(block))
+            if cancelled and cancelled():
+                raise InterruptedError("cancelled")
+    return digest.hexdigest()
+
+
+def git_blob_sha1(path):
+    """The id git gives a file's content (tools/fetch_weights.py)."""
+    digest = hashlib.sha1(f"blob {os.path.getsize(path)}\0".encode())
+    with open(path, "rb") as handle:
+        while block := handle.read(8 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+# ---- completeness checks (sizes and headers only) ---------------------------------------
+
+
+def _sizes_match(registry, comp, files=None):
+    for file in files if files is not None else comp.files:
+        path = registry.path(file)
+        if not path.is_file() or (file.size is not None and path.stat().st_size != file.size):
+            return False
+    return True
+
+
+def _check_base(registry, comp):
+    return _sizes_match(registry, comp)
+
+
+def _check_bf16(registry, comp):
+    """Every shard and the index at their installed sizes (the index, written last, is
+    what completes it), and the headers readable."""
+    if not _sizes_match(registry, comp):
+        return False
+    from .weights import index_directory
+    return bool(index_directory(registry.path(comp.directory), packed=False))
+
+
+def _check_lossless(registry, comp):
+    from . import budget
+    directory = registry.path(comp.directory)
+    return budget.lossless_component(registry.snapshot, directory.parent, directory.name) is not None
+
+
+def _check_fp8(registry, comp):
+    from . import budget
+    directory = registry.path(comp.directory)
+    return budget.fp8_component(registry.snapshot, directory.parent, directory.name) is not None
+
+
+def _check_convrot(registry, comp):
+    return int8_component(registry.path(comp.directory), rotate=256) is not None
+
+
+def int8_component(directory, rotate=None):
+    """A complete W8A8 directory (tools/convert_int8.py or tools/import_comfy_int8.py):
+    ``CONVERSION_INT8.json`` (written last) with the rotation asked for, and every shard
+    of the index there with a readable header. None otherwise."""
+    from .weights import index_directory
+    directory = Path(directory)
+    try:
+        record = json.loads((directory / "CONVERSION_INT8.json").read_text(encoding="utf-8"))
+        if rotate is not None and (record.get("policy") or {}).get("rotate") != rotate:
+            return None
+        refs = index_directory(directory, packed=False)
+        for index in directory.glob("*.index.json"):
+            weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+            if any(name not in refs or Path(refs[name].path).name != shard for name, shard in weight_map.items()):
+                return None
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+    return directory if refs else None
+
+
+# By kind: a component is complete when its files are at their sizes (base), or when the
+# check the runtime itself uses says so.
+_CHECKS = {None: _check_base, "bf16": _check_bf16, "lossless": _check_lossless, "fp8": _check_fp8,
+           "convrot": _check_convrot}
+
+
+# ---- what the engine sees ------------------------------------------------------------------
+
+
+@dataclass
+class Weights:
+    """The weights a planner may use, per role: kind -> directory."""
+    dit: dict = field(default_factory=dict)
+    text: dict = field(default_factory=dict)
+
+    def allowed(self):
+        return {"dit": set(self.dit), "text": set(self.text)}
+
+
+def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True):
+    """The complete weights the planner may choose from, wherever they are (the engine's
+    own directories, which the command line may point elsewhere than the registry)."""
+    from . import budget
+    snapshot = Path(snapshot)
+    fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(snapshot) + "-fp8")
+    lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(snapshot) + "-lossless")
+    found = Weights()
+    for role, name in ROLES.items():
+        kinds = getattr(found, role)
+        if bf16_component(snapshot, name):
+            kinds["bf16"] = snapshot / name
+        if lossless and (directory := budget.lossless_component(snapshot, lossless_dir, name)) is not None:
+            kinds["lossless"] = directory
+        if (directory := budget.fp8_component(snapshot, fp8_dir, name)) is not None:
+            kinds["fp8"] = directory
+    return found
+
+
+def bf16_component(snapshot, name):
+    """The snapshot's bf16 component, when complete: its index (the last file a download
+    writes) and every shard it names, with readable headers."""
+    from .weights import index_directory
+    directory = Path(snapshot) / name
+    try:
+        indexes = list(directory.glob("*.index.json"))
+        if not indexes:
+            return None
+        refs = index_directory(directory, packed=False)
+        for index in indexes:
+            weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+            if any(key not in refs or Path(refs[key].path).name != shard for key, shard in weight_map.items()):
+                return None
+    except (OSError, ValueError, KeyError):
+        return None
+    return directory if refs else None
+
+
+def missing_for(mode, registry):
+    """What the UI says when ``mode`` cannot run: the bytes to download and the components."""
+    plan = registry.pack_plan(mode)
+    download, disk, _ = registry.plan_bytes(plan)
+    return {"pack": mode, "components": plan, "download_GB": round(download / GB, 1), "disk_GB": round(disk / GB, 1)}
+
+
+def base_ready(snapshot):
+    """The base files in ``snapshot`` (any directory with the snapshot's layout), at their sizes."""
+    snapshot = Path(snapshot)
+    for file in BASE_FILES:
+        path = snapshot / file.path.split("/", 1)[1]
+        if not path.is_file() or path.stat().st_size != file.size:
+            return False
+    return True
