@@ -450,6 +450,8 @@ class App:
                 job.plan = summarize(event["plan"])
             elif event["phase"] == "step":
                 job.step = event["step"]
+            elif event["phase"] == "retry":  # ConvRot failed: the image starts over without it
+                job.step = 0
             self.notify()
 
         try:

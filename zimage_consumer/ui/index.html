@@ -304,7 +304,7 @@ const NOTES = {
   exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
   performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
 };
-const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding" };
+const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
 let selected = null, history = [], minimum = {};
