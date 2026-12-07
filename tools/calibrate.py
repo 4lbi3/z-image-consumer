@@ -474,7 +474,8 @@ def measure_into(machine, snapshot, convrot_dir, measured=None):
     try:
         result = measure_convrot(snapshot, [1056, 2080, 4128])
     except Exception as error:
-        message = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
+        from zimage_consumer.engine import error_line
+        message = error_line(error)
         measured.pop("convrot", None)
         measured["convrot_error"] = message
         try:

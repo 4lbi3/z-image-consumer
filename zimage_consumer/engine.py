@@ -56,6 +56,22 @@ class Cancelled(Exception):
     """The image was stopped between two denoising steps."""
 
 
+def error_line(error, limit=300):
+    """An error in one line for the page: its type and its first line, with the error it
+    wraps when it says only that another was raised (dynamo's ``BackendCompilerFailed``:
+    "backend='backend' raised:", the cause on the next line). Found in 0.2.0's re-review's
+    GPU check: ConvRot's failure showed as that first line alone, without its cause."""
+    def line(e):
+        text = str(e).strip()
+        return f"{type(e).__name__}: {text.splitlines()[0] if text else ''}".rstrip(": ")
+
+    shown = line(error)
+    inner = getattr(error, "inner_exception", None) or error.__cause__
+    if isinstance(inner, BaseException) and (str(error).strip().splitlines() or [""])[0].endswith(":"):
+        shown = f"{type(error).__name__}: {line(inner)}"
+    return shown[:limit]
+
+
 def generator(seed):
     """The CUDA generator of one image, seeded with its own seed (a group has one per image)."""
     return torch.Generator("cuda").manual_seed(seed)
@@ -370,7 +386,7 @@ class Engine:
         if not (getattr(error, "zic_compiled_block", False)
                 or type(error).__module__.startswith(("torch._dynamo", "torch._inductor", "triton"))):
             return False
-        self.convrot_error = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
+        self.convrot_error = error_line(error)
         if self.allowed is not None:
             self.allowed = {role: kinds - {"convrot"} for role, kinds in self.allowed.items()}
         return True

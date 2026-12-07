@@ -413,5 +413,35 @@ class RetryMetrics(unittest.TestCase):
         self.assertEqual(result.memory, memory)
 
 
+# ---- the GPU check: ConvRot's error as the page says it ----------------------------------------
+
+
+class ConvRotErrorLine(unittest.TestCase):
+    """A compile that fails in inductor reaches the engine as dynamo's BackendCompilerFailed,
+    whose first line is "backend='backend' raised:": the page and the refusal say the cause."""
+
+    def failure(self):
+        from torch._dynamo.exc import BackendCompilerFailed
+        inner = RuntimeError("inductor: ConvRot's block failed to compile (injected)")
+        return BackendCompilerFailed(lambda graph, inputs: None, inner, None)
+
+    def test_the_cause_is_said(self):
+        engine = Engine.__new__(Engine)
+        engine.convrot_error, engine.convrot = None, object()
+        engine.allowed = {"dit": {"convrot"}, "text": {"bf16"}}
+        engine.inventory = object()
+        self.assertTrue(engine._compile_failed({"profile": {"dit": "convrot"}}, self.failure()))
+        self.assertIn("RuntimeError: inductor: ConvRot's block failed to compile (injected)", engine.convrot_error)
+        self.assertTrue(engine.convrot_error.startswith("BackendCompilerFailed: "))
+        reason = engine.missing("performance").reason
+        self.assertIn("failed to compile (injected)", reason)
+        self.assertIn("install another transformer", reason)
+
+    def test_other_errors_keep_their_first_line(self):
+        from zimage_consumer.engine import error_line
+        self.assertEqual(error_line(RuntimeError("triton: launch failed\nmore")), "RuntimeError: triton: launch failed")
+        self.assertEqual(error_line(RuntimeError()), "RuntimeError")
+
+
 if __name__ == "__main__":
     unittest.main()
