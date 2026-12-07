@@ -8,7 +8,10 @@ December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, sm_86, torch 2.15.0+cu132, t
 - **The kernel is correct.** It matches its float32 arithmetic to 2–4·10⁻⁵ and the simulation to 1·10⁻⁴, and it runs inside the compiled block as one graph.
 - **The block takes 53.3–53.6 ms,** against 57.7 ms for the finalist and 42.1 ms for all-int8, measured in the same process. That is 7.5% faster than the finalist, not the ≤ 48 ms the plan asked for.
 - **Triton on this GPU is the limit, not the scales.** A plain Triton int8 GEMM, with no group scales at all, is already 1.35–1.4× slower than cuBLAS's `_int_mm` at these shapes. Even a free scaling would leave the block at about 51 ms.
-- So steps 4–6 (the proxy with the real kernel, full images, crops) were not run.
+- So steps 4–6 (the proxy with the real kernel, full images, crops) were not run in the first pass.
+- **They were measured afterwards anyway, at the user's request, despite the step-3 gate** (branch `exp/group-scales-images`, [below](#steps-46-measured-despite-the-step-3-gate)).
+  - Against the finalist the per-group configuration wins on every measure: warm 1024² in 18.30 s against 19.18 s (−4.6%), 8-item mean 25.40 dB / 0.914 against 23.37 dB / 0.879, peak VRAM 5,077 against 5,135 MiB, and 29.0 against 40.7 GB read from disk per image.
+  - **Go against the finalist**; the speed margin is small (0.9 s).
 
 ## Step 0: a ready-made kernel?
 
@@ -87,22 +90,97 @@ Tests, in [tests/test_group_gemm.py](../tests/test_group_gemm.py):
 - The scaling itself adds 0.3–1.2 ms per Linear.
 - The transposed scales and unmasked loads changed the block by less than the noise (53.4 → 53.3–53.9 ms).
 
-## Steps 4–6
+## Steps 4–6, measured despite the step-3 gate
 
-Not run: step 3 failed its gate (≤ ~48 ms). The baseline, FP8 and the old configurations were not re-run.
+Steps 4–6 were not run in the first pass: step 3 failed its gate (≤ ~48 ms). The user asked for them anyway, as a measurement to keep ready, on the branch `exp/group-scales-images`.
+- The protocol is the one of [w8a8-quality.md](w8a8-quality.md#full-images).
+- The kernel is used with the all-int8 file (`models/Z-Image-Turbo-int8`) and `--act-group 128`.
+- Every historical number below is quoted from [evidence/w8a8-quality](evidence/w8a8-quality/), not re-run: the baseline, FP8 and the finalist.
+
+### Step 4: the proxy with the real kernel
+
+| item | simulated (`fake=w8a8-g128`) | real kernel | finalist (historical) | FP8 (historical) |
+|---|---:|---:|---:|---:|
+| hanfu-512 / neon_sign-512, mean | 0.0376 | 0.0396 (0.0390 / 0.0401) | 0.0541 | 0.0600 |
+| cat-1024-s42 | 0.0287 | 0.0297 | 0.0414 | 0.0497 |
+| hanfu-1024-s42 | 0.0343 | 0.0341 | 0.0504 | 0.0555 |
+| neon_sign-wide-s42 | 0.0378 | 0.0362 | 0.0523 | 0.0605 |
+
+- The real kernel is within 0.002 of the simulation, as asked: at 512² it is 0.002 higher, and on the evaluation items within 0.0016 either way.
+- Its likely source is the fused quantization in the compiled graph (1·10⁻³ relative per Linear against eager, step 2).
+- It is 28–35% below the finalist on every item.
+
+### Step 5: full images
+
+One process, cold: fresh inductor and Triton caches, so the autotuning is included. The run was the 4 evaluation items, the 4 extra seeds, then 3 warm `hanfu-1024-s42`, at 5.5 GiB VRAM and 8 GiB RAM (`--block-ms 53` for the planner). Evidence: [full/run.json](evidence/group-scales/full/run.json), [summary-images.json](evidence/group-scales/summary-images.json).
+
+| | baseline (historical) | all int8, per token (historical) | finalist (historical) | **per-group scales** |
+|---|---:|---:|---:|---:|
+| Warm hanfu-1024 | 29.27, 29.26, 29.84 s | 16.02, 15.18, 14.79 s | 19.41, 19.10, 19.18 s | **18.18, 18.30, 18.33 s** |
+| **Warm median** | 29.27 s | 15.18 s | 19.18 s | **18.30 s** (−37% vs baseline, −4.6% vs finalist) |
+| First image (cold) | — | 48.35 s | 45.27 s | 66.97 s (with the Triton autotuning) |
+| Compiles (whole run) | — | 6, 44.0 s | 6, 49.5 s | 6, 92.5 s |
+| Compiles after warm-up (same token count) | — | 0 | 0 | **0** |
+| Block measured in the run (4224 tokens) | — | 31–39 ms | 53–54 ms | 48–52 ms |
+| Resident blocks | — | 16 | 11 | 16 |
+| Disk read per warm image | 51.2 GB | 29.0 GB | 40.7 GB | **29.0 GB** |
+| Peak VRAM | — | 5,155 MiB | 5,135 MiB | **5,077 MiB** |
+
+- The 6 compiles are one graph per token count (4224, 4128, 4096, 4032, 1152, 1024), as for the finalist. None came after the first image of a token count.
+- The second to fourth items compiled because their token counts were new.
+- The cold first image is 22 s slower than the finalist's. It is the Triton autotuning, about 10 s per new GEMM shape and M bucket (compile time 92.5 against 49.5 s). The Triton cache keeps it for later processes.
+
+**Quality against the exact images** (PSNR dB / SSIM; FP8 and the finalist's second compile over the same 8 items, historical):
+
+| item | FP8 | finalist | **per-group scales** |
+|---|---:|---:|---:|
+| cat-1024-s42 | 31.06 / 0.966 | 25.50 / 0.911 | 29.43 / 0.951 |
+| hanfu-1024-s42 | 25.15 / 0.922 | 24.35 / 0.909 | **27.92 / 0.949** |
+| hanfu-512-s42 | 24.68 / 0.914 | 25.59 / 0.926 | **26.32 / 0.932** |
+| neon_sign-wide-s42 | 21.78 / 0.769 | 22.82 / 0.843 | **25.20 / 0.875** |
+| cat-1024-s7 | 25.52 / 0.920 | 23.65 / 0.891 | 24.37 / 0.901 |
+| hanfu-1024-s7 | 21.59 / 0.876 | 23.51 / 0.919 | **23.76 / 0.929** |
+| hanfu-1024-s1234 | 19.67 / 0.854 | 18.95 / 0.832 | **22.28 / 0.926** |
+| neon_sign-wide-s7 | 20.18 / 0.739 | 22.58 / 0.803 | **23.94 / 0.845** |
+| **mean** | 23.70 / 0.870 | 23.37 / 0.879 | **25.40 / 0.914** |
+
+- Better than the finalist on all 8 items, in PSNR and in SSIM.
+- Better than FP8 on 6 of 8: not on the two cats.
+- The mean is 1.7 dB and 0.044 SSIM over FP8. One image moves by up to ±2 dB between two compiles, but the mean moves much less: the finalist's two compiles differed by 0.3 dB on the mean of their 4 shared items, and by up to 1.7 dB on one item.
+
+### Step 6: crops
+
+[crops-exact-fp8-finalist-group128.png](evidence/group-scales/crops-exact-fp8-finalist-group128.png): exact, FP8, the finalist (first compile) and per-group scales, at full resolution, on the same crops as [w8a8-quality.md](w8a8-quality.md).
+
+### Against the finalist's gate
+
+| gate | per-group scales | result |
+|---|---|---|
+| proxy ≤ 0.0541 at 512², ≤ the finalist on the evaluation items | 0.0396; 0.030 / 0.034 / 0.036 against 0.041 / 0.050 / 0.052 | pass |
+| 8-item PSNR / SSIM ≥ FP8 (23.70 / 0.870) within noise | 25.40 / 0.914 | pass |
+| warm 1024² clearly under 19.18 s | 18.30 s (18.18–18.33), −0.88 s | pass, by a small margin |
+| ≤ 5.5 GiB | 5,077 MiB | pass |
+| 0 recompiles after warm-up | 0 | pass |
+| (step 3) block ≤ ~48 ms at 4224 tokens | 53.3–53.6 ms synthetic, 48–52 ms in the run | fail |
 
 ## Gate
 
 | gate | per-group W8A8, all seven Linears | result |
 |---|---|---|
 | block clearly faster than the finalist, ≤ ~48 ms | 53.3–53.6 ms (finalist 57.7, same run) | **fail** |
-| proxy ≤ 0.0541, ≤ the finalist on the eval items | 0.0376; 0.029 / 0.034 / 0.038 (simulated, [w2-outliers.md](w2-outliers.md)) | pass in simulation, real kernel not run |
-| 8-item PSNR / SSIM ≥ FP8, warm 1024² < 19.18 s, ≤ 5.5 GiB, 0 recompiles | not run | — |
+| proxy ≤ 0.0541, ≤ the finalist on the eval items | 0.0376; 0.029 / 0.034 / 0.038 (simulated, [w2-outliers.md](w2-outliers.md)) | pass in simulation; real kernel measured later (above) |
+| 8-item PSNR / SSIM ≥ FP8, warm 1024² < 19.18 s, ≤ 5.5 GiB, 0 recompiles | not run in the first pass | measured later: all pass (above) |
 
 ## Verdict
 
-- **No-go as specified:** a Triton int8 GEMM on sm_86 cannot keep the block near `_int_mm`'s 38–42 ms. Per-group scales cost about 11 ms per block over per-token W8A8.
-- **What the numbers still say.** Against the finalist, the per-group configuration is the better trade on both axes measured: its block is 4.3 ms (7.5%) faster, and its simulated proxy is 30% lower (0.0376 against 0.0541). The estimate from the block alone: 30 blocks × 4.3 ms × 8 steps ≈ 1 s per 1024² image, so about 18.2 s warm against 19.2 s, at better quality. That is not clearly under 19.18 s; only a full-image run would show it.
+- **First pass, no-go as specified:** a Triton int8 GEMM on sm_86 cannot keep the block near `_int_mm`'s 38–42 ms. Per-group scales cost about 11 ms per block over per-token W8A8.
+- **Measured anyway (steps 4–6): go against the finalist.** It passes every gate of the finalist's own comparison except step 3's block target:
+  - quality clearly better: 25.40 dB / 0.914 against 23.37 / 0.879, better on all 8 items, and above FP8's 23.70 / 0.870;
+  - a little faster: 18.30 against 19.18 s;
+  - less disk read (29.0 against 40.7 GB per image) and slightly less VRAM;
+  - no conversion beyond today's all-int8 file.
+  - The cost: a cold first image 22 s slower (the autotuning, once per machine), and a Triton kernel to keep.
+- **What the numbers still say.** Against the finalist, the per-group configuration is the better trade on both axes measured: its block is 4.3 ms (7.5%) faster, and its simulated proxy is 30% lower (0.0376 against 0.0541). The estimate from the block alone: 30 blocks × 4.3 ms × 8 steps ≈ 1 s per 1024² image, so about 18.2 s warm against 19.2 s, at better quality. That is not clearly under 19.18 s; only a full-image run would show it. The full-image run later measured 18.30 s (steps 4–6 above).
 - **What could change the answer:**
   - an int8 GEMM nearer to cuBLAS on Ampere (CUTLASS with a per-group epilogue: a C++/CUDA build, not available here);
   - a newer Triton whose int8 path on sm_86 is faster.
