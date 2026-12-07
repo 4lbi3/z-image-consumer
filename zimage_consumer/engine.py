@@ -621,7 +621,12 @@ class Engine:
         plan = self.plan(request)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
-        load = self._runtime_for(plan, request)
+        rss = self._start_measure()
+        try:
+            load = self._runtime_for(plan, request)
+        except BaseException:
+            rss.stop()
+            raise
         runtime = self.runtime
         pipe = runtime.pipeline
         marks = {"start": started, "loaded": time.monotonic()}
@@ -646,8 +651,6 @@ class Engine:
 
         handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
-        torch.cuda.reset_peak_memory_stats()
-        rss = PeakRss()
         try:
             with torch.inference_mode():
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
@@ -687,10 +690,7 @@ class Engine:
                    "denoise": round(marks.get("decode", finished) - marks.get("denoise", finished), 2),
                    "decode": round(finished - marks.get("decode", finished), 2),
                    "total": round(finished - started, 2)}
-        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
-                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+        memory = _memory_report(report, rss)
         return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
                       exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
 
@@ -717,7 +717,12 @@ class Engine:
         plan = self.plan_group(requests)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
-        load = self._runtime_for(plan, requests[0])
+        rss = self._start_measure()
+        try:
+            load = self._runtime_for(plan, requests[0])
+        except BaseException:
+            rss.stop()
+            raise
         runtime = self.runtime
         count = len(requests)
         marks = {"start": started, "loaded": time.monotonic(), "done": [None] * count}
@@ -755,8 +760,6 @@ class Engine:
 
         handles = [runtime.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    runtime.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
-        torch.cuda.reset_peak_memory_stats()
-        rss = PeakRss()
         try:
             with torch.inference_mode():
                 images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
@@ -792,15 +795,20 @@ class Engine:
                    "decode": round(finished - marks.get("decode", finished), 2),
                    "total": round(finished - started, 2), "images": count,
                    "per_image": round((finished - started) / count, 2)}
-        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
-                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+        memory = _memory_report(report, rss)
         created = datetime.now().isoformat(timespec="seconds")
         return [Result(request=request, image=image, plan=plan,
                        seconds={**seconds, "image": index, "ready": round(marks["done"][index] - started, 2)},
                        pixels_sha256=pixels_sha256(image), exact=plan["exact"], memory=memory, created=created)
                 for index, (request, image) in enumerate(zip(requests, images))]
+
+    @staticmethod
+    def _start_measure():
+        """Start an image's measurement window, before its runtime is built (a cold
+        request's loads count): the CUDA allocator's peaks are reset, and the RSS
+        sampler starts. Returns the sampler."""
+        torch.cuda.reset_peak_memory_stats()
+        return PeakRss()
 
     def drop_runtime(self):
         if self.runtime is not None:
@@ -819,6 +827,23 @@ def _triton_version():
     from . import triton_setup
     found = triton_setup.triton_version()
     return found[1] if found else None
+
+
+def _memory_report(report, rss):
+    """An image's memory, measured from before its runtime was built to its end.
+
+    ``gpu_peak_GiB`` is the PyTorch caching allocator's reserved peak
+    (``torch.cuda.max_memory_reserved``): what this process's tensors held at most,
+    rounded to the allocator's blocks; not the CUDA context, and not other processes
+    (``nvidia-smi`` counts both). ``process_rss_peak_GiB`` is the RSS sampled every 50 ms
+    (``PeakRss``); ``process_rss_GiB`` the RSS after the image."""
+    reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
+    return {"gpu_peak_GiB": reserved, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+            "measured_from": "before the runtime",
+            "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+            "torch_max_reserved_GiB": reserved,
+            "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
+            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
 
 
 def _rss_gib():

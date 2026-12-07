@@ -44,6 +44,18 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
   - the machine profile is written atomically;
   - the page keeps its state when it loses the server.
 
+## Fixed after the external review
+
+The external review of the 0.2.0 candidate asked for changes before the merge. These are fixed, each with a test that fails on the candidate (e59ed15):
+
+- **A failed DF11 start.** A read error while the transformer phase loaded its base or resident blocks left its weight-loader thread and its GPU slots behind. The phase now closes itself on any error before it starts.
+- **The DF11 decoder's check.** The decoder is compiled and checked once per GPU, one caller at a time, and no caller gets it before its check passed.
+- **DF11 and a quarantined bf16 shard.** A bf16 shard set aside by Verify no longer hides a healthy DF11 copy: the copy is judged by its own conversion record, and compared with the bf16 original only when that is complete and not damaged.
+- **The budget command line** plans from the installed weights, as the engine does: with the performance pack alone it no longer fails.
+- **A ConvRot failure with the performance pack alone** says what helps instead of retrying (see the ConvRot line above).
+- **The Least preset** of the page probes with the same weights as the real plan, so it works with ConvRot alone, and its RAM fits with the VRAM it set.
+- **The memory window.** An image's GPU peak and RSS peak are measured from before its runtime is built. The GPU figure is the PyTorch allocator's reserved peak ([performance.md](performance.md#measured-on-the-laptop)).
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
