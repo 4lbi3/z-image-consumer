@@ -37,7 +37,7 @@ sys.path.insert(0, str(REPO))
 # Models, logs and the machine profile: relative to the working directory (the main checkout).
 
 from zimage_consumer import budget  # noqa: E402
-from zimage_consumer.compiled import CompiledBlocks  # noqa: E402
+from zimage_consumer.compiled import CompiledBlocks, policy_from  # noqa: E402
 
 MiB = 2**20
 GiB = 2**30
@@ -237,8 +237,13 @@ def plan_for(config, args, width, height, caption_tokens):
     text = Path(args.fp8_dir) / "text_encoder" if profile["text"] == "fp8" else None
     blocks = None
     if config.startswith("compiled"):
+        policy = None
+        if "w8a8" in config:  # a variant may keep some Linears in bf16 (docs/w8a8-quality.md)
+            marker = json.loads((Path(args.int8_dir) / "transformer" / "CONVERSION_INT8.json").read_text(
+                encoding="utf-8"))
+            policy = policy_from(marker.get("policy"))
         blocks = CompiledBlocks("w8a8" if "w8a8" in config else "bf16", sage="sage" in config,
-                                real_rope=not args.complex_rope)
+                                real_rope=not args.complex_rope, policy=policy)
     return plan, transformer, text, blocks
 
 

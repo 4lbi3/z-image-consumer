@@ -172,6 +172,7 @@ Sage (sageattention 1.0.6, a Triton kernel) is installed in the venv but was not
 - **Compiled bf16: no-go.** Disk-bound at 8 GiB, it gains 8%.
 - **Compiled W8A8: go on speed, no-go on quality as it stands.** It halves the image (29.7 → 14.6 s), it is no longer disk-bound, and it fits; but its images drift further from the exact ones than FP8's. It should not enter the performance mode until the quantization is better or the user, who looked at the sheets, accepts this drift for a 2× speed.
 - **What would improve it, cheapest first:** keep the most sensitive Linears in bf16 (after measuring each Linear's error, which this prototype did not), smooth the activations (SmoothQuant: per-channel scales moved from the activations to the weights, free at run time), per-group weight scales. Each costs some of the 2×; the room is large (25.0 s is the bar).
+- **Follow-up, [w8a8-quality.md](w8a8-quality.md):** with `w2`, `k` and `v` kept in bf16, the compiled image is as close to exact as FP8's at 19.2 s; SmoothQuant made it worse.
 - **Sage stays out.** INT8 passes the time threshold by a wide margin but not the quality one, and Sage adds its own error for about 0.1 s a step ([int8.md](int8.md): 1.34 against 1.46 s for the W8A8 step).
 
 ## Limits

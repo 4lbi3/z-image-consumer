@@ -15,7 +15,13 @@ error of each quantized one. It is removed first and written last, so its presen
 means a complete conversion. Each shard is written under another name and renamed
 when whole. The source is never written.
 
-Usage: convert_int8.py SNAPSHOT OUTPUT
+Variants (docs/w8a8-quality.md): ``--policy`` keeps some Linears in bf16
+(``compiled.parse_policy``: ``linears=q,k;layers=0-4;refiners=0``), and ``--calibration``
+with ``--alpha`` folds SmoothQuant's scales into the weights and the norms
+(``compiled.smooth``), with the activation maxima of ``tools/w8a8_quality.py calibrate``.
+The marker records both; the runtime reads the policy from it.
+
+Usage: convert_int8.py SNAPSHOT OUTPUT [--policy SPEC] [--calibration FILE --alpha A]
 """
 
 import argparse
@@ -30,17 +36,36 @@ from safetensors.torch import save_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from zimage_consumer.compiled import INT8_LINEARS, quantize_rows  # noqa: E402
+from zimage_consumer.compiled import (INT8_LINEARS, parse_policy, policy_from, quantize_rows,  # noqa: E402
+                                      smooth_one, smoothing_scales)
 from zimage_consumer.weights import read_header  # noqa: E402
 
 BLOCK_PREFIXES = ("layers.", "noise_refiner.", "context_refiner.")
 
 
-def quantized(name):
+SMOOTHED_NORMS = ("attention_norm1", "ffn_norm1")
+
+
+def split(name):
+    """(block, inner) of a block tensor's weight (``layers.3``, ``attention.to_q``), else None."""
     if not name.startswith(BLOCK_PREFIXES) or not name.endswith(".weight"):
+        return None
+    prefix, index, inner = name.split(".", 2)
+    return f"{prefix}.{index}", inner[:-len(".weight")]
+
+
+def quantized(name, policy=None):
+    parts = split(name)
+    if parts is None or parts[1] not in INT8_LINEARS:
         return False
-    inner = name.split(".", 2)[2][:-len(".weight")]
-    return inner in INT8_LINEARS
+    return policy is None or policy(*parts)
+
+
+def smoothing(calibration, alpha, groups=None):
+    """Block name -> group -> s, from the calibration's activation and weight maxima."""
+    return {name: smoothing_scales({g: v for g, v in act.items() if groups is None or g in groups},
+                                   calibration["weight"][name], alpha)
+            for name, act in calibration["act"].items()}
 
 
 def read(handle, ref):
@@ -59,7 +84,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--policy", default="", help="which Linears are int8 (compiled.parse_policy)")
+    parser.add_argument("--calibration", type=Path, help="tools/w8a8_quality.py calibrate's file")
+    parser.add_argument("--alpha", type=float, help="SmoothQuant's alpha (needs --calibration)")
+    parser.add_argument("--groups", help="smoothed groups, of qkv,out,ffn,w2 (default all)")
     args = parser.parse_args()
+    spec = parse_policy(args.policy)
+    policy = policy_from(spec)
+    groups = args.groups.split(",") if args.groups else None
+    scales = {}
+    if args.alpha is not None:
+        if args.calibration is None:
+            raise SystemExit("--alpha needs --calibration")
+        calibration = torch.load(args.calibration)
+        scales = smoothing(calibration, args.alpha, groups)
     source = args.snapshot / "transformer"
     target = args.output / "transformer"
     if target.resolve() == source.resolve():
@@ -72,17 +110,28 @@ def main():
             shutil.copy2(path, target / path.name)
 
     record = {"source": source.name, "format": "int8, float32 scale per output row (amax / 127), "
-                                               "seven Linears of each block", "tensors": {}}
+                                               "seven Linears of each block", "policy": spec,
+              "smoothing": None if args.alpha is None else {"alpha": args.alpha, "groups": groups,
+                                                            "calibration_items": calibration["items"]},
+              "tensors": {}}
     weight_map, total = {}, 0
     for shard in sorted(source.glob("*.safetensors")):
         out = {}
         with open(shard, "rb") as handle:
             for name, ref in read_header(shard).items():
                 tensor = read(handle, ref)
-                if quantized(name):
-                    q, scale = quantize_rows(tensor)
+                parts = split(name)
+                block_scales = scales.get(parts[0]) if parts else None
+                if block_scales and parts[1] in INT8_LINEARS + SMOOTHED_NORMS:
+                    smoothed = smooth_one(parts[1], tensor, block_scales)
+                    if not quantized(name, policy):
+                        tensor = smoothed.to(torch.bfloat16)
+                else:
+                    smoothed = tensor
+                if quantized(name, policy):
+                    q, scale = quantize_rows(smoothed)
                     restored = q.float() * scale.view(-1, 1)
-                    w = tensor.float()
+                    w = smoothed.float()
                     error = ((restored - w).norm() / w.norm().clamp(min=1e-30)).item()
                     out[name], out[name + "_scale"] = q, scale.contiguous()
                     record["tensors"][name] = {"relative_error": round(error, 6)}
