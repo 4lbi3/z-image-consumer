@@ -40,8 +40,9 @@ from safetensors.torch import save_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from zimage_consumer.compiled import (INT8_LINEARS, outlier_channels, parse_policy, policy_from,  # noqa: E402
-                                      quantize_rows, smooth_one, smoothing_scales, split_columns)
+from zimage_consumer.compiled import (INT8_LINEARS, hadamard_regular, outlier_channels, parse_policy,  # noqa: E402
+                                      policy_from, quantize_rows, rotate_groups, smooth_one, smoothing_scales,
+                                      split_columns)
 from zimage_consumer.weights import read_header  # noqa: E402
 
 BLOCK_PREFIXES = ("layers.", "noise_refiner.", "context_refiner.")
@@ -93,10 +94,17 @@ def main():
     parser.add_argument("--alpha", type=float, help="SmoothQuant's alpha (needs --calibration)")
     parser.add_argument("--groups", help="smoothed groups, of qkv,out,ffn,w2 (default all)")
     parser.add_argument("--outliers", type=int, default=0, help="decompose w2 with this many channels")
+    parser.add_argument("--rotate", type=int, default=0,
+                        help="rotate the int8 weights per this many input channels (ConvRot, docs/convrot.md)")
     args = parser.parse_args()
     spec = parse_policy(args.policy)
-    if spec.get("fake") or spec.get("outliers") or spec.get("act_group"):
-        raise SystemExit("fake= and act_group= are not conversions; give outliers with --outliers")
+    if spec.get("fake") or spec.get("outliers") or spec.get("act_group") or spec.get("rotate") or spec.get("kitchen"):
+        raise SystemExit("fake= and act_group= are not conversions; give --outliers and --rotate as options")
+    if args.rotate:
+        if args.alpha is not None or args.outliers:
+            raise SystemExit("--rotate with neither --alpha nor --outliers")
+        hadamard_regular(args.rotate)
+        spec["rotate"] = args.rotate
     policy = policy_from(spec)
     groups = args.groups.split(",") if args.groups else None
     scales = {}
@@ -157,6 +165,8 @@ def main():
                     out[name], out[name + "_scale"] = q, scale.contiguous()
                     record["tensors"][name] = {"relative_error": round(error, 6)}
                 elif quantized(name, policy):
+                    if args.rotate:
+                        smoothed = rotate_groups(smoothed.float(), args.rotate)
                     q, scale = quantize_rows(smoothed)
                     restored = q.float() * scale.view(-1, 1)
                     w = smoothed.float()

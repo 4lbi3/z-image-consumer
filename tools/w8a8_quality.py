@@ -308,11 +308,13 @@ def time_blocks(args):
         results += time_linears(args, tokens, dim, hidden, device)
     for text in args.config:
         config = parse_config(text)
-        group = config["policy"].get("act_group", 0)
-        if group not in functions:
-            functions[group] = torch.compile(make_block_function(heads, 1e-5, 1e-5, "w8a8", real_rope=True,
-                                                                 act_group=group), dynamic=False)
-        function = functions[group]
+        key = (config["policy"].get("act_group", 0), config["policy"].get("rotate", 0),
+               config["policy"].get("kitchen", False))
+        if key not in functions:
+            functions[key] = torch.compile(make_block_function(heads, 1e-5, 1e-5, "w8a8", real_rope=True,
+                                                               act_group=key[0], rotate=key[1], kitchen=key[2]),
+                                           dynamic=False)
+        function = functions[key]
         policy, k = policy_from(config["policy"]), config["policy"].get("outliers")
         tensors, split = list(norms) + ada, [None, None]
         for linear in INT8_LINEARS:
@@ -363,6 +365,8 @@ def main():
     parser.add_argument("--sim-reserve-mib", type=int, default=768)
     parser.add_argument("--act-group", type=int, default=0,
                         help="compiled-w8a8: activation scales per token and per this many channels")
+    parser.add_argument("--kitchen", action="store_true",
+                        help="compiled-w8a8 of a rotated file: comfy-kitchen's fused Linear (docs/convrot.md)")
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("reference")
     r.add_argument("--items", nargs="+", required=True)

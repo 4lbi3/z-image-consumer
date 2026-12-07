@@ -329,6 +329,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/w8a8-quality.md](docs/w8a8-quality.md) | W8A8 quality: per-Linear sensitivity and SmoothQuant; with w2, k, v in bf16 the compiled image is as close to exact as FP8 at 19.2 s against 29.3 s (prototype, not wired) |
 | [docs/w2-outliers.md](docs/w2-outliers.md) | `w2` back to int8: the static outlier decomposition is a no-go (the error is in the per-token activation scales); per-128-channel activation scales on every Linear simulate at 0.038 against the finalist's 0.054, kernel not written (prototype, not wired) |
 | [docs/group-scales.md](docs/group-scales.md) | W8A8 with per-token, per-128-channel activation scales (Triton kernel, the all-int8 file): 53.4 ms per block misses the 48 ms target, but the full images beat the finalist on every measure: 18.30 s against 19.18 s warm 1024², 25.4 dB / 0.914 against 23.4 / 0.879 over 8 items (FP8 23.7 / 0.870) (prototype, not wired) |
+| [docs/convrot.md](docs/convrot.md) | ConvRot: W8A8 with a regular Hadamard rotation per 256 channels, all seven Linears int8 with cuBLAS `_int_mm`: warm 1024² in 15.9 s (finalist 19.2, group scales 18.3, baseline 29.3), 26.7 dB / 0.930 over 8 items against FP8's 23.7 / 0.870; the new W8A8 candidate (prototype, not wired) |
 
 ## Roadmap
 
