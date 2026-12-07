@@ -453,6 +453,13 @@ class Engine:
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
                                     f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
+        return self.plan_budgets(requests)
+
+    def plan_budgets(self, requests):
+        """``plan_group`` without the check of the VRAM free now: the planner's answer for
+        these budgets, with the same inventories and constraints (installed weights,
+        ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
+        request = requests[0]
         fresh = self._fresh(request)
         result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))

@@ -892,10 +892,14 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                     result["seconds"]["per_image"] = round(result["seconds"]["total"] / images, 2)
                     candidates.append(result)
     if not candidates:
-        # The refusal of the profile that asks least beyond the budgets
+        # The refusal of the profile that asks least beyond the budgets; every profile's
+        # refusal stays on it (``refusals``), for a caller that looks for the least of one
+        # budget with the other one fixed (the page's minimum).
         budgets = {"vram_GiB": vram_gib, "ram_GiB": ram_gib}
-        raise min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
-                                              for key, need in e.needs.items()))
+        chosen = min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
+                                                 for key, need in e.needs.items()))
+        chosen.refusals = list(refusals)
+        raise chosen
     # Equal scores: the least loss, then the bf16 weights (the reference's own path).
     best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"]),
                                           (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
