@@ -83,20 +83,26 @@ class Drift:
         model.noise_refiner[-1].register_forward_hook(self.refiners_out)
         self.final.register_forward_pre_hook(self.final_in, with_kwargs=True)
         self.history = []  # per step: (stack residual, noise refiner residual), float32 on the GPU
+        self.active = False  # only for the full 8 steps, without a step cache
 
-    def begin(self, item):
-        self.item, self.history, self.state = item, [], {}
+    def begin(self, item, active):
+        self.item, self.history, self.state, self.active = item, [], {"step": 0}, active
 
     def refiners_in(self, module, args):
-        self.state["nr_in"] = args[0]
+        if self.active:
+            self.state["nr_in"] = args[0]
 
     def refiners_out(self, module, args, output):
-        self.state["nr_residual"] = output.float() - self.state.pop("nr_in").float()
+        if self.active:
+            self.state["nr_residual"] = output.float() - self.state.pop("nr_in").float()
 
     def layers_in(self, module, args):
-        self.state["in"] = args[0]
+        if self.active:
+            self.state["in"] = args[0]
 
     def final_in(self, module, args, kwargs):
+        if not self.active:
+            return
         from diffusers.models.transformers.transformer_z_image import FinalLayer
         from zimage_consumer.runtime import apply_residual
         stack_in, out = self.state.pop("in"), args[0]
@@ -110,7 +116,7 @@ class Drift:
             return FinalLayer.forward(module, x, c=c).float()
 
         real = velocity(out)
-        step = len(self.history) + 1
+        self.state["step"] = step = self.state.get("step", 0) + 1
         row = {"item": self.item, "step": step, "tokens": stack_in.shape[1], "image_tokens": tokens,
                "residual_over_input": (residual.norm() / stack_in.float().norm()).item(),
                "nr_residual_over_input": (nr_residual.norm() / (stack_in[:, :tokens].float() - nr_residual).norm()).item()}
@@ -164,7 +170,7 @@ def run(args):
             for item_id in args.items:
                 item = items[item_id]
                 if drift is not None:
-                    drift.begin(item_id)
+                    drift.begin(item_id, schedule == "full")
                 started = time.perf_counter()
                 image = generate(runtime, item, steps)
                 seconds = time.perf_counter() - started
@@ -247,7 +253,7 @@ def planner(args):
                "h2d_bytes_not_read_per_skip": sum(u.host_bytes for u in layers),
                "disk_bytes_not_read_per_skip": sum(u.host_bytes for u in layers if u.name not in cached),
                "saving_s": {}}
-        for skipped in ((4,), (5,), (3, 5), (4, 6), (3, 5, 7)):
+        for skipped in ((5,), (6,), (7,), (5, 7), (6, 7), (4, 6), (4, 6, 7)):
             for noise_refiners in (False, True):
                 name = ("nrskip:" if noise_refiners else "skip:") + ",".join(map(str, skipped))
                 row["saving_s"][name] = round(full - steps(skipped, noise_refiners), 3)
@@ -255,6 +261,80 @@ def planner(args):
         print(json.dumps(row))
     if args.json:
         Path(args.json).write_text(json.dumps(rows, indent=1), encoding="utf-8")
+
+
+def report(args):
+    """PSNR, SSIM and pixels > 16 of every schedule's images against the reference, the
+    drift rows reduced per step, and the per-image records of ``runs.jsonl``."""
+    import quality
+    reference = Path(args.reference)
+    rows = []
+    sources = [(d.name, d) for root in map(Path, args.roots) for d in sorted(root.iterdir())
+               if d.is_dir() and any(d.glob("*/image.png"))]
+    sources += [(f"fp8:{Path(d).name}", Path(d)) for d in args.fp8]
+    for name, directory in sources:
+        for path in sorted(directory.glob("*/image.png")):
+            if args.items and path.parent.name not in args.items:
+                continue
+            ref = reference / path.parent.name / "image.png"
+            if not ref.exists():
+                continue
+            a, b = quality.load(ref), quality.load(path)
+            rows.append({"schedule": name, "item": path.parent.name, "size": f"{a.shape[1]}x{a.shape[0]}",
+                         "identical": a.shape == b.shape and bool((a == b).all()), **quality.measure(a, b)})
+    drift = []
+    for root in map(Path, args.roots):
+        if (root / "drift.jsonl").exists():
+            drift += [json.loads(line) for line in (root / "drift.jsonl").read_text(encoding="utf-8").splitlines()]
+    runs = []
+    for root in map(Path, args.roots):
+        if (root / "runs.jsonl").exists():
+            runs += [json.loads(line) for line in (root / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    Path(args.json).write_text(json.dumps({"quality": rows, "drift": drift, "runs": runs}, indent=1),
+                               encoding="utf-8")
+    by = {}
+    for row in rows:
+        by.setdefault(row["schedule"], []).append(row)
+    for name, group in by.items():
+        finite = [r["psnr_db"] for r in group if r["psnr_db"] != float("inf")]
+        print(f"{name:>14}: n={len(group):2d} PSNR {sum(finite) / max(1, len(finite)):6.2f} "
+              f"SSIM {sum(r['ssim'] for r in group) / len(group):.4f} "
+              f">16 {sum(r['share_over_16'] for r in group) / len(group):.4f} identical {sum(r['identical'] for r in group)}")
+
+
+def sheet(args):
+    """Columns of images (label=directory), one row per item, scaled to ``--height``;
+    with ``--crop`` (item:fx:fy:size) a native-resolution crop of each instead."""
+    from PIL import Image, ImageDraw
+    columns = [c.split("=", 1) for c in args.columns]
+    crops = {c.split(":")[0]: tuple(float(v) for v in c.split(":")[1:]) for c in args.crop or []}
+    tiles = []
+    for item in args.items:
+        row = []
+        for label, directory in columns:
+            image = Image.open(Path(directory) / item / "image.png").convert("RGB")
+            if item in crops:
+                fx, fy, size = crops[item]
+                x, y = int(fx * image.width), int(fy * image.height)
+                image = image.crop((x, y, x + int(size), y + int(size)))
+            image = image.resize((round(image.width * args.height / image.height), args.height), Image.LANCZOS)
+            row.append(image)
+        tiles.append(row)
+    width = max(sum(t.width for t in row) + 8 * (len(row) - 1) for row in tiles)
+    sheet = Image.new("RGB", (width, 24 + sum(args.height + 8 for _ in tiles)), "white")
+    draw = ImageDraw.Draw(sheet)
+    x = 0
+    for (label, _), tile in zip(columns, tiles[0]):
+        draw.text((x + 4, 6), label, fill="black")
+        x += tile.width + 8
+    y = 24
+    for row in tiles:
+        x = 0
+        for tile in row:
+            sheet.paste(tile, (x, y))
+            x += tile.width + 8
+        y += args.height + 8
+    sheet.save(args.out)
 
 
 def main():
@@ -274,8 +354,20 @@ def main():
     p.add_argument("--json")
     p.add_argument("--cases", type=lambda s: tuple(float(v) if "." in v else int(v) for v in s.split(",")),
                    nargs="+", default=[(512, 512, 5.5, 8.0), (1024, 1024, 5.5, 8.0), (1024, 1024, 5.5, 4.0)])
+    q = sub.add_parser("report")
+    q.add_argument("roots", nargs="+")
+    q.add_argument("--reference", default="runs/reference-group")
+    q.add_argument("--fp8", nargs="*", default=[])
+    q.add_argument("--items", nargs="*")
+    q.add_argument("--json", required=True)
+    g = sub.add_parser("sheet")
+    g.add_argument("--items", nargs="+", required=True)
+    g.add_argument("--columns", nargs="+", required=True, help="label=directory")
+    g.add_argument("--crop", nargs="*", help="item:fx:fy:size")
+    g.add_argument("--height", type=int, default=320)
+    g.add_argument("--out", required=True)
     args = parser.parse_args()
-    {"run": run, "planner": planner}[args.command](args)
+    {"run": run, "planner": planner, "report": report, "sheet": sheet}[args.command](args)
 
 
 if __name__ == "__main__":
