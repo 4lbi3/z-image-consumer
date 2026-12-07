@@ -131,7 +131,8 @@ class Manager:
         self.lock = threading.Condition()
         self.version = 0
         self._worker = None
-        self._summary = None  # the registry's summary, read again after every task
+        self._summary = None  # the registry's summary: read again after every component, and when idle
+        self._summary_at = 0.0
 
     # ---- state ----
 
@@ -145,9 +146,14 @@ class Manager:
             except Exception:
                 pass
 
-    def summary(self, fresh=False):
-        if fresh or self._summary is None:
+    def summary(self, fresh=False, max_age=5.0):
+        """The registry's summary. Read again when asked, or when no task runs and it is
+        older than ``max_age`` (files may change outside the manager); reading it reads
+        safetensors headers, not files."""
+        stale = self.current is None and time.monotonic() - self._summary_at > max_age
+        if fresh or stale or self._summary is None:
             self._summary = self.registry.summary()
+            self._summary_at = time.monotonic()
         return self._summary
 
     def state(self):
@@ -186,7 +192,8 @@ class Manager:
         free = self.free_bytes()
         if free < peak + self.keep_free:
             raise Refused(f"{free / GB:.1f} GB free on the disk of {self.registry.root}: installing "
-                          f"{', '.join(plan)} needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must stay free")
+                          f"{', '.join(plan)} needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must "
+                          "stay free")
         task = Task("install", target, plan)
         task.total_bytes = download
         return self._enqueue(task)
@@ -565,7 +572,8 @@ class Manager:
         except (OSError, ValueError):
             manifest = None
         if not manifest or (manifest.get("repo"), manifest.get("revision")) != (models.TONGYI, models.TONGYI_REVISION):
-            manifest = {"repo": models.TONGYI, "revision": models.TONGYI_REVISION, "torch": triton_setup.torch_version(),
+            manifest = {"repo": models.TONGYI, "revision": models.TONGYI_REVISION,
+                        "torch": triton_setup.torch_version(),
                         "platform": platform.system(), "cast": "Tensor.to(torch.bfloat16) on CPU",
                         "files": {}, "transformer_tensors": {}}
         manifest.setdefault("files", {})

@@ -191,7 +191,8 @@ COMPONENTS = (
               (Source("convert", tool="convert_lossless.py", args=("{snapshot}", "{models}/" + S + "-lossless",
                                                                     "--component", "transformer"),
                       requires=("base", "transformer-bf16")),), 8_270_000_000,
-              "the same bits as bf16 in two thirds of the bytes; its GPU decoder needs triton (docs/compression.md)"),
+              "the same bits as bf16 in two thirds of the bytes, decoded on the GPU by a kernel compiled with NVRTC "
+              "(docs/compression.md)"),
     Component("text-encoder-bf16", "Text encoder, bf16 (original)", "exact", "text", "bf16", f"{S}/text_encoder",
               TEXT_BF16_FILES, (Source("hub", TONGYI, TONGYI_REVISION),), 8_045_014_819),
     Component("transformer-convrot", "Transformer, int8 ConvRot", "performance", "dit", "convrot",

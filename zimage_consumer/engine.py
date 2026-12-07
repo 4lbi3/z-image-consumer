@@ -293,7 +293,8 @@ class Engine:
             if kind not in found.dit and kind not in found.text:
                 return None
             try:
-                return budget.Inventory.from_snapshot(self.snapshot, found.dit.get(kind, dit), found.text.get(kind, text))
+                return budget.Inventory.from_snapshot(self.snapshot, found.dit.get(kind, dit),
+                                                      found.text.get(kind, text))
             except (OSError, ValueError, KeyError):
                 return None
 

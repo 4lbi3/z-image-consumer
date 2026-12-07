@@ -297,7 +297,8 @@ class Downloads(unittest.TestCase):
     def test_never_removes_outside_its_staging_area(self):
         (self.root / models.STAGING).mkdir(parents=True)
         (self.root / models.STAGING / downloads.MARKER).touch()
-        for path in (self.outside, self.root / "Snap" / "x.part", self.root / models.STAGING / ".." / ".." / "keep.part"):
+        for path in (self.outside, self.root / "Snap" / "x.part",
+                     self.root / models.STAGING / ".." / ".." / "keep.part"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.manager._remove_own(path)
         self.assertTrue(self.outside.exists())

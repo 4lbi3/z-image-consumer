@@ -688,7 +688,7 @@ function renderModels() {
   const attention = !m.packs.exact.ready && !m.packs.performance.ready || !m.profile;
   $("modelsBtn").classList.toggle("attention", attention);
   render();
-  $("modelsFree").textContent = `${gb(m.free_bytes)} free on the disk of ${m.root}` +
+  $("modelsFree").textContent = `${gb(m.free_bytes)} free on the disk of the models` +
     (engine.building ? " · starting the engine…" : "") + (engine.error ? ` · ${engine.error}` : "");
 
   const running = m.current;
@@ -749,7 +749,7 @@ function renderModels() {
   const tsub = el("div", "sub", t.pin ? `${t.pin} for PyTorch ${t.torch}, installed into this program's environment and checked by compiling a small function on the GPU. ConvRot needs it.`
     : t.problem ? t.problem : `comes with PyTorch ${t.torch} on this system; checked by compiling a small function on the GPU.`);
   const tact = el("div", "act");
-  tact.append(el("span", `state ${t.state}`, STATE_TEXT[t.state] || t.state));
+  tact.append(el("span", `state ${t.state}`, t.state === "missing" ? "Not installed" : STATE_TEXT[t.state] || t.state));
   if (t.state !== "available" && !t.problem && !(running && running.kind === "triton"))
     tact.append(button(t.state === "missing" ? "Install" : "Check again", () => modelsAction("/api/models/triton")));
   trow.append(ttitle, tact, tsub);

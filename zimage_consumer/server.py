@@ -163,7 +163,7 @@ class App:
         self.recent = deque(maxlen=20)  # finished jobs
         self.version = 0
         self.changed = threading.Condition()
-        self.ready = False  # the planner has run once
+        self.ready = engine is None  # the planner has run once (nothing to warm without an engine)
         self.defaults = engine.defaults() if engine is not None else dict(SETUP_DEFAULTS)
         if engine is not None:
             threading.Thread(target=self._warm, daemon=True).start()
