@@ -4,8 +4,9 @@ Exact mode ([exact.md](exact.md), [budget.md](budget.md)) never changes a bit: a
 
 | Choice | Options | What changes in the image |
 |---|---|---|
-| Transformer (DiT) weights | bf16 or FP8 | the details: a variant of the same image, about 24 dB from the original ([profiles.md](profiles.md#fp8)) |
+| Transformer (DiT) weights | bf16, FP8, or ConvRot int8 (compiled, needs Triton) | the details: a variant of the same image, about 24 dB from the original in FP8 ([profiles.md](profiles.md#fp8)), 26.7 dB with ConvRot ([convrot.md](convrot.md)) |
 | Text encoder weights | bf16 or FP8 | the same as the transformer: a variant, about 24 dB |
+| Step cache | off, or step 7 reused (one image at a time) | the 30 main layers skip step 7 and reuse step 6's residual: 33.7 dB alone, 25.5 dB with ConvRot ([step-cache.md](step-cache.md), [convrot-step-cache.md](convrot-step-cache.md)) |
 | VAE decode | full frame or in 1024-pixel tiles | only above 1024², at the borders between tiles, about 42 dB |
 
 For scale, the natural variation (the same exact computation with another attention backend) is 32 dB ([profiles.md](profiles.md#how-quality-is-measured)).
@@ -14,10 +15,10 @@ The rule agreed for this mode: **a lossy option is taken only when it saves meas
 
 ## How the planner chooses
 
-For each request the planner evaluates every combination (DiT × text encoder × decode; the tiled decode only when the image is larger than one tile) with the same time and memory model as exact mode, the FP8 weights read from their own safetensors headers. Then:
+For each request the planner evaluates every combination (DiT × text encoder × step cache × decode; the tiled decode only when the image is larger than one tile, the step cache only for one image) with the same time and memory model as exact mode, the FP8 weights read from their own safetensors headers. Then:
 
-1. Every profile that fits the budgets gets a loss (`LOSS`): tiled decode 1; FP8, of the transformer or of the text encoder, 4; both in FP8, 5; the exact profile 0.
-2. Its score is its predicted time made dearer by the loss (`LOSS_PRICE`): time × (1 + 2.5% × loss) + 0.5 s × loss. The lowest score wins. Against the exact profile, the tiled decode must save 2.5% + 0.5 s; FP8 must save 10% + 2 s, because it makes a variant of the image, about three times farther from the original than the natural variation.
+1. Every profile that fits the budgets gets a loss (`LOSS`): tiled decode 1; step cache 1; ConvRot 3; FP8, of the transformer or of the text encoder, 4; lossy weights in both, +1; the exact profile 0. The losses add up: ConvRot with the step cache is 4. ([Profiles](#profiles) explains ConvRot's and the step cache's.)
+2. Its score is its predicted time made dearer by the loss (`LOSS_PRICE`): time × (1 + 2.5% × loss) + 0.5 s × loss. A compile ConvRot still needs counts there for a quarter of its seconds (`COMPILE_SHARE`, [below](#the-first-image-pays-the-compile)), and fully in the predicted time. The lowest score wins. Against the exact profile, the tiled decode must save 2.5% + 0.5 s; FP8 must save 10% + 2 s, because it makes a variant of the image, about three times farther from the original than the natural variation.
 3. If no profile fits, the request is refused with the reason of the profile that needs least.
 
 Changing weights means building the runtime again: the RAM cache and the prompt cache start empty, and the plan adds the rebuild (`rebuild_s` in the machine profile, 3 s by default; 2.4 s measured on the laptop). A profile with other weights must therefore save more than that to be chosen.
@@ -43,7 +44,90 @@ Checked with `tools/decode_check.py --method tiles`, which compares it with diff
 
 So the only loss of the tiled profile is tiling itself, the same at any budget.
 
+## Profiles
+
+Version 0.2.0 adds two choices to the performance mode: ConvRot's int8 transformer and the step cache. With them the performance pack needs no original weights (14.4 GB, [models.md](models.md#packs-today-and-what-our-repository-changes)).
+
+### What they are
+
+- **ConvRot** ([convrot.md](convrot.md)): Comfy-Org's W8A8 int8 transformer with Hadamard rotations of 256 channels, imported into our layout. Its blocks run through `compiled.CompiledBlocks("w8a8", rotate=256)`: one `torch.compile` function for all the blocks, one graph per token count. Against exact, 26.7 dB / SSIM 0.930 on 8 items, where FP8 gives 23.7 dB / 0.870. It needs Triton ([models.md](models.md#triton)).
+- **The step cache, skip 7** ([step-cache.md](step-cache.md), [convrot-step-cache.md](convrot-step-cache.md)): at step 7 the 30 main layers do not run; their input plus step 6's float32 residual stands for their output. Alone, in bf16, 33.7 dB against exact. With ConvRot, 25.5 dB / 0.904 (1.2 dB under ConvRot alone). One image at a time only: its residual is one per stack, so a group never uses it (`plan` plans it only when `images == 1`, and the runtime refuses it in a group).
+
+### How the planner prices them
+
+- **Loss** (`LOSS`). ConvRot 3, under FP8's 4: it is 3 dB closer to the original. The step cache 1, like the tiled decode: alone it is near the natural variation (33.7 against 32 dB). They add up (ConvRot with skip 7 is 4), and lossy weights in both the transformer and the text encoder add 1. So the step cache is taken only when it saves 2.5% + 0.5 s.
+- **Block time.** `Machine.convrot_block_a/b`, measured by `tools/calibrate.py` when Triton and the ConvRot weights are there (the Triton task runs `--convrot-only` after its check). Without a measure, `CONVROT_BLOCK_RATIO` = 0.48 of the bf16 block (45 ms against 94.5 ms at 4224 tokens, convrot.md). Laptop, measured: 8 ms at 1056 tokens, 17 ms at 2080, 43 ms at 4128.
+- **The step cache's time.** A skipped step runs only the noise refiners and the final layer; the prefetch leaves out the 30 layers, and the step after it starts from an empty pipeline (`_estimate`).
+
+### The first image pays the compile
+
+`budget.compile_keys(width, height, caption_tokens)` are the token counts an image needs: the image tokens (noise refiners) and the image and caption tokens (main layers). All blocks share one compiled function, so a token count is one graph whichever blocks run it: the wide 1344×768's layers (4096 tokens with a short prompt) reuse 1024²'s noise graph. Each count the process has not compiled costs `compile_s` (9.8 s measured on the laptop), or `compile_cached_s` (0.6 s) when the inductor's cache on disk has it:
+- the cache is `models/.zic-compile/inductor` (`TORCHINDUCTOR_CACHE_DIR`, unless the user set it), and `models/.zic-compile/graphs.json` lists the token counts compiled, with the PyTorch and Triton versions (another version compiles again);
+- the engine keeps one `CompiledBlocks` for the process, so a runtime rebuilt for other weights recompiles nothing;
+- the compile is in the predicted time of the image that pays it (`seconds["compile"]`, a segment of its own on the page: "Compile (first image of this size)").
+
+**A design choice: `COMPILE_SHARE` = 0.25.** The ranking counts a quarter of the compile's seconds, the predicted time all of it. Counted fully, a cold compile (two graphs, about 20 s) would make FP8 or bf16 win the first image of every new size, then lose the next one: a rebuild (3 s and empty caches) to change weights, every time. A quarter treats the compile as shared by about four images of that size; the reviewer may prefer another share, or none.
+
+### Memory
+
+Three things are kept free beside the activations, in the planner and in the runtime alike:
+- **The step cache's tensors** (`step_cache_reserve`): 3840 × 14 bytes per token, about 217 MiB at 1024² (the float32 residual, the stack's bf16 input, two float32 temporaries; convrot-step-cache.md).
+- **Compiled blocks** (`compiled_reserve`, `COMPILED_RESERVE_MIB_PER_TOKEN` = 0.06): 253 MiB at 1024². A compiled block's own peak is close to the eager one (446 against 423 MiB at 4224 tokens, cold compile 449), but its buffers change size between graphs and images and the allocator fragments: 150–330 MiB stayed reserved and unallocated at the peak. Without it, a 1024² image after a wide one ran out of memory once in a few tries; with it, 13–15 blocks stay resident at 5.5 GiB instead of 15–16.
+- **Garbage between images.** A new prompt left about 250 MiB of CUDA tensors at 1024² in reference cycles until Python's collector ran, so the next image could start with them. After each ConvRot image the engine now collects (`gc.collect()`): the memory allocated between images is back to 0.
+
+### Triton, and without it
+
+ConvRot is planned only when the manager's Triton check passed with the PyTorch and Triton installed now, and when this process can use it ([models.md](models.md#the-planner-and-the-engine-see-only-installed-components)). Without it the performance mode plans what else is installed: the FP8 transformer if present (an extra of the pack), otherwise the exact weights (bf16 or DF11), still with the step cache and the tiled decode. A ConvRot image whose compile fails takes ConvRot out of the plans until the server restarts. PyTorch decides once per process whether Triton is there, so a Triton installed from the page is used after a restart; the page says so.
+
+### Measured on the laptop
+
+RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack downloaded from the page into an empty models directory, then Triton installed, checked and measured from the page. `tools/release_perf_check.py matrix`: three sizes (the corpus's hanfu-512-s42, hanfu-1024-s42, neon_sign-wide-s42 at 1344×768) under three budgets, each request twice in one process, with an empty inductor cache at the start. Seconds from the request to the image, measured (predicted); the first image of each size includes its compiles. Evidence in [evidence/release-perf](evidence/release-perf/) (`matrix.jsonl`).
+
+| Size | VRAM / RAM | Chosen | First image | Second image | Resident blocks | Peak VRAM | Peak RSS |
+|---|---|---|---:|---:|---:|---:|---:|
+| 512² | 5.5 / 8 GiB | ConvRot | **32.1** (34.9), 2 compiles | 6.4 (7.2) | 18 | 4.81 GiB | 7.58 GiB |
+| 512² | 4.0 / 6 GiB | ConvRot + skip 7 | 8.3 (8.7) | 7.2 (8.2) | 9 | 3.35 GiB | 5.61 GiB |
+| 512² | 5.5 / 4 GiB | ConvRot | 7.1 (7.4) | 6.7 (7.4) | 18 | 4.81 GiB | 3.71 GiB |
+| 1024² | 5.5 / 8 GiB | ConvRot + skip 7 | **28.8** (34.1), 2 compiles | 12.8 (13.9) | 13 | 4.70 GiB | 5.47 GiB |
+| 1024² | 4.0 / 6 GiB | ConvRot + skip 7 | 12.7 (12.8) | 12.9 (12.8) | 5 | 3.35 GiB | 5.47 GiB |
+| 1024² | 5.5 / 4 GiB | ConvRot + skip 7 | 13.7 (13.5) | 13.4 (13.5) | 13 | 4.70 GiB | 3.75 GiB |
+| 1344×768 | 5.5 / 8 GiB | ConvRot + skip 7 | **24.4** (27.0), 1 compile | 12.7 (13.0) | 14 | 4.83 GiB | 7.74 GiB |
+| 1344×768 | 4.0 / 6 GiB | ConvRot + skip 7 | 12.8 (12.3) | 12.4 (12.3) | 5 | 3.32 GiB | 5.67 GiB |
+| 1344×768 | 5.5 / 4 GiB | ConvRot + skip 7 | 13.4 (13.2) | 13.2 (13.2) | 14 | 4.83 GiB | 3.78 GiB |
+
+- **Time:** in the 15 images without a compile, the median error against the plan is 2.5%. 512² is overestimated by 10–14%, 1024² and wide are within 9%. The three cold first images are overestimated by 9–18%: the real model's compiles took about 8 s each at 1024², the calibrated block 9.8 s.
+- **Compiles:** 0 once a size is compiled, in all 15 later images (`torch._dynamo` counters). The wide size compiled one graph only (above).
+- **Memory:** every peak within its budget: VRAM at most 4.83 of 5.5 GiB and 3.35 of 4.0, RSS at most 7.74 of 8.
+- **Choices:** ConvRot everywhere; the step cache except at 512² with 5.5 GiB, where the time skipping step 7 saves does not pay its loss.
+- **Against 0.1.0:** at 1024², exact mode takes 31–42 s on this laptop and FP8 29–31 s (above); ConvRot with skip 7 takes 13 s.
+
+### The inductor's cache on disk
+
+A second process (`release_perf_check.py quality`, the cache left by the matrix) loaded the graphs it had: the wide image's new graph cost 2.6 s over a warm image (15.2 s against 12.7; predicted 15.7), where the first process paid 11.7 s for it (24.4 s). A graph from the disk saves about 9 s; a cold first 1024² image costs about 16 s more than a warm one, a first image whose graphs are on disk 1–3 s. The calibration's single block: 9.8 s cold, 0.6 s cached.
+
+### Quality, checked again through the engine
+
+The probe's numbers (convrot-step-cache.md) came from `tools/compiled_probe.py`. The same four items made by the engine in the performance mode at 5.5 / 8 GiB (ConvRot + skip 7 chosen for each), against the exact references, and against the probe's own images (`quality-second-process.jsonl`):
+
+| Item | Engine vs exact | Probe vs exact (documented) | Difference | Engine vs probe |
+|---|---:|---:|---:|---:|
+| cat-1024-s42 | 31.50 dB / 0.973 | 32.78 dB / 0.972 | −1.3 dB | 32.9 dB |
+| hanfu-1024-s42 | 25.07 dB / 0.910 | 24.87 dB / 0.910 | +0.2 dB | 26.7 dB |
+| neon_sign-wide-s42 | 25.35 dB / 0.864 | 23.58 dB / 0.834 | +1.8 dB | 24.6 dB |
+| hanfu-1024-s7 | 23.60 dB / 0.903 | 24.21 dB / 0.912 | −0.6 dB | 27.7 dB |
+
+All four within ±2 dB of the probe, the noise between two compiles (convrot.md). Recomputed here, the probe's images give exactly the documented numbers, so the references are the same.
+
+### Limits
+
+- One laptop. The VAST was not rerun with these profiles.
+- The FP8 fallback without Triton is tested on the CPU (the planner and the engine's gate), not run on the GPU in this matrix.
+- Groups with ConvRot are planned (never with the step cache) but were not in this matrix.
+- A Triton installed from the page needs a server restart (above).
+
 ## What the planner chooses
+
+The tables of this section and of "Measured" are 0.1.0's profiles, without ConvRot and the step cache: what an install without Triton gets. With them, see [Profiles](#profiles).
 
 Predicted seconds per image (`python -m zimage_consumer.budget --machine profile.json --size 1024x1024 --table --mode performance`). The letters say what the profile gives up: d = FP8 transformer, x = FP8 text encoder, t = tiled decode; no letter = exact. Exact mode in parentheses, "–" = refused.
 

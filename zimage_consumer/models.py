@@ -43,11 +43,9 @@ STATE_FILE = ".zic-models.json"  # what the manager installed and verified, in t
 STAGING = ".zic-staging"  # the manager's own partial files, in the models directory
 KEEP_FREE = GiB  # the disk keeps at least this much free after a download
 
-# Weight kinds the planner can choose today (budget.plan). ConvRot is registered and
-# downloadable, but the planner does not offer it yet: it runs through
-# compiled.CompiledBlocks, opt-in (docs/compiled.md). Wiring it is a separate task:
-# add "convrot" here and give budget.plan an inventory for it.
-PLANNER_KINDS = ("bf16", "lossless", "fp8")
+# Weight kinds the planner can choose (budget.plan). ConvRot runs through compiled blocks
+# (compiled.CompiledBlocks): usable only once Triton is checked (``Registry.triton_ok``).
+PLANNER_KINDS = ("bf16", "lossless", "fp8", "convrot")
 EXACT_KINDS = ("bf16", "lossless")
 ROLES = {"dit": "transformer", "text": "text_encoder"}
 
@@ -209,7 +207,7 @@ COMPONENTS = (
                     git_blob=TRANSFORMER_INDEX_BLOB, remote=TRANSFORMER_INDEX)),
               (Source("hub", COMFY, COMFY_REVISION, step="import_comfy", requires=("base",)),), 6_299_200_000,
               "Comfy-Org's ConvRot file (6.2 GB), imported into our layout (10 s, about 7 GB of RAM); runs through "
-              "torch.compile, which needs triton. Not chosen by the planner yet", needs=("triton",)),
+              "torch.compile, which needs triton (the panel installs and checks it)", needs=("triton",)),
     Component("text-encoder-fp8", "Text encoder, FP8", "performance", "text", "fp8", f"{S}-fp8/text_encoder",
               _made(f"{S}-fp8/text_encoder", (("model-00001-of-00003.safetensors", 2368989016),
                                               ("model-00002-of-00003.safetensors", 1995070656),
@@ -226,8 +224,8 @@ COMPONENTS = (
               (Source("convert", tool="convert_fp8.py", args=("{snapshot}", "{models}/" + S + "-fp8", "--component",
                                                                "transformer"),
                       requires=("base", "transformer-bf16")),), 6_172_000_000,
-              "the performance mode's transformer while ConvRot is not in the planner, and its fallback without "
-              "triton"),
+              "optional: the performance mode's transformer without Triton (converted from the original until "
+              "our repository publishes it)"),
 )
 BY_ID = {c.id: c for c in COMPONENTS}
 
@@ -235,8 +233,11 @@ BY_ID = {c.id: c for c in COMPONENTS}
 # order of preference for a new download.
 PACKS = {
     "exact": {"title": "Exact", "dit": ("transformer-df11", "transformer-bf16"), "text": ("text-encoder-bf16",)},
-    "performance": {"title": "Performance", "dit": ("transformer-convrot", "transformer-fp8"),
-                    "text": ("text-encoder-fp8",)},
+    # ConvRot (Comfy-Org's file, imported) and the original text encoder: no transformer
+    # original. The FP8 transformer and text encoder are optional extras: they are
+    # converted from the originals until our repository publishes them (OURS).
+    "performance": {"title": "Performance", "dit": ("transformer-convrot",), "text": ("text-encoder-bf16",),
+                    "extras": ("transformer-fp8", "text-encoder-fp8")},
 }
 
 
@@ -323,10 +324,19 @@ class Registry:
                 "state": status, "disk_bytes": comp.disk_bytes, "download_bytes": download_bytes(comp),
                 "partial_bytes": self.partial_bytes(comp), "source": source.describe(),
                 "requires": list(source.requires), "needs": list(comp.needs), "note": comp.note,
-                "planner": comp.kind in PLANNER_KINDS or comp.kind is None,
+                "planner": comp.kind in PLANNER_KINDS or comp.kind is None, "usable": self.usable(comp),
                 "verified": record.get("verified"), "installed_at": record.get("installed")}
 
     # ---- packs ----
+
+    def triton_ok(self):
+        """Triton installed and checked with this PyTorch (the manager's record)."""
+        from . import triton_setup
+        return triton_setup.state(self.records().get("triton"))["state"] == "available"
+
+    def usable(self, comp):
+        """Whether the planner can use ``comp`` once installed: ConvRot needs Triton checked."""
+        return comp.kind in PLANNER_KINDS and ("triton" not in comp.needs or self.triton_ok())
 
     def usable_kinds(self, installed=None):
         """{"dit": {kind: component id}, "text": {...}} of the available weights the planner can use."""
@@ -335,7 +345,7 @@ class Registry:
         if "base" not in installed:
             return found
         for comp in COMPONENTS:
-            if comp.id in installed and comp.role in found and comp.kind in PLANNER_KINDS:
+            if comp.id in installed and comp.role in found and self.usable(comp):
                 found[comp.role].setdefault(comp.kind, comp.id)
         return found
 
@@ -355,17 +365,12 @@ class Registry:
             if not choices:
                 continue
             if any(c.id in installed for c in choices if c.kind in PLANNER_KINDS):
-                continue
+                continue  # installed (ConvRot may still wait for Triton: not a download)
             # The first variant that installs without another weight component; failing
-            # that, the last (the original). ConvRot is fetched too, but while the planner
-            # cannot choose it the mode also needs a variant it can.
+            # that, the last (the original).
             direct = [c for c in choices if not set(source_of(c).requires) - {"base"}]
             first = direct[0] if direct else choices[-1]
             wanted.append(first.id)
-            if first.kind not in PLANNER_KINDS:
-                usable = [c for c in choices if c.kind in PLANNER_KINDS]
-                if usable:
-                    wanted.append(usable[0].id)
         return self.resolve(wanted, installed)
 
     def resolve(self, ids, installed=None):
@@ -410,7 +415,10 @@ class Registry:
             download, disk, peak = self.plan_bytes(plan)
             packs[name] = {"title": spec["title"], "ready": self.mode_ready(name, installed), "plan": plan,
                            "download_bytes": download, "disk_bytes": disk, "peak_bytes": peak,
-                           "components": ["base", *spec["dit"], *spec["text"]]}
+                           "components": ["base", *spec["dit"], *spec["text"]],
+                           "extras": list(spec.get("extras", ())),
+                           "needs_triton": any(component(i).needs and i in installed and not self.usable(component(i))
+                                               for i in spec["dit"])}
         return {"root": str(self.root), "components": [self.state(c.id, installed) for c in COMPONENTS],
                 "packs": packs, "planner_kinds": list(PLANNER_KINDS)}
 
@@ -652,14 +660,19 @@ class Weights:
         return {"dit": set(self.dit), "text": set(self.text)}
 
 
-def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True):
+def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, convrot_dir=None):
     """The complete weights the planner may choose from, wherever they are (the engine's
-    own directories, which the command line may point elsewhere than the registry)."""
+    own directories, which the command line may point elsewhere than the registry).
+    ConvRot is listed when complete; whether Triton lets the planner use it is the
+    caller's to check."""
     from . import budget
     snapshot = Path(snapshot)
     fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(snapshot) + "-fp8")
     lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(snapshot) + "-lossless")
+    convrot_dir = Path(convrot_dir) if convrot_dir else Path(str(snapshot) + "-convrot")
     found = Weights()
+    if int8_component(convrot_dir / "transformer", rotate=256) is not None:
+        found.dit["convrot"] = convrot_dir / "transformer"
     for role, name in ROLES.items():
         kinds = getattr(found, role)
         if bf16_component(snapshot, name):

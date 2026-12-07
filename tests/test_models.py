@@ -180,6 +180,17 @@ class Downloads(unittest.TestCase):
         record = registry.records()["weights"]
         self.assertEqual(record["files"]["Snap/weights/big.bin"]["sha256"], sha256(BIG))
 
+    def test_a_partial_file_in_a_staging_subdirectory_is_written(self):
+        # The ConvRot import stages the Hub's index in snapshot/transformer/: a folder
+        # that does not exist yet (the first real download failed there).
+        self.run_task(self.manager.install("base"))
+        staging = self.manager._staging(models.BY_ID["weights"])
+        part = staging / "snapshot" / "transformer" / "big.bin.part"
+        task = downloads.Task("install", "weights", ["weights"])
+        url = self.manager.url(models.BY_ID["weights"].sources[0], "weights/big.bin")
+        self.manager._download(task, url, part, len(BIG), ("sha256", sha256(BIG)), "big.bin")
+        self.assertEqual(part.read_bytes(), BIG)
+
     def test_an_interrupted_download_resumes_from_its_partial_file(self):
         self.run_task(self.manager.install("base"))
         self.part().parent.mkdir(parents=True, exist_ok=True)
@@ -439,13 +450,12 @@ class RegistryState(unittest.TestCase):
         # Until our own repository exists, the exact mode downloads the originals...
         self.assertEqual(summary["packs"]["exact"]["plan"], ["base", "transformer-bf16", "text-encoder-bf16"])
         self.assertAlmostEqual(summary["packs"]["exact"]["download_bytes"] / models.GB, 32.8, delta=0.1)
-        # ...and the performance mode fetches ConvRot, and FP8 converted from them while
-        # the planner cannot choose ConvRot.
-        plan = summary["packs"]["performance"]["plan"]
-        self.assertEqual(plan[0], "base")
-        self.assertIn("transformer-convrot", plan)
-        self.assertLess(plan.index("transformer-bf16"), plan.index("transformer-fp8"))
-        self.assertLess(plan.index("text-encoder-bf16"), plan.index("text-encoder-fp8"))
+        # ...and the performance mode ConvRot (Comfy-Org's file) and the original text
+        # encoder: no transformer original, about 14.5 GB.
+        performance = summary["packs"]["performance"]
+        self.assertEqual(performance["plan"], ["base", "transformer-convrot", "text-encoder-bf16"])
+        self.assertAlmostEqual(performance["download_bytes"] / models.GB, 14.4, delta=0.2)
+        self.assertEqual(performance["extras"], ["transformer-fp8", "text-encoder-fp8"])
 
     def test_every_component_has_a_source_and_its_files(self):
         for comp in models.COMPONENTS:
@@ -459,11 +469,14 @@ class RegistryState(unittest.TestCase):
             for id_ in (*pack["dit"], *pack["text"]):
                 models.component(id_)
 
-    def test_convrot_is_registered_but_not_planned(self):
-        self.assertNotIn("convrot", models.PLANNER_KINDS)
+    def test_convrot_is_planned_only_once_triton_is_checked(self):
+        self.assertIn("convrot", models.PLANNER_KINDS)
         state = self.registry.state("transformer-convrot")
-        self.assertFalse(state["planner"])
+        self.assertTrue(state["planner"])
+        self.assertFalse(state["usable"])  # no Triton record
         self.assertEqual(state["needs"], ["triton"])
+        with mock.patch.object(Registry, "triton_ok", return_value=True):
+            self.assertTrue(self.registry.state("transformer-convrot")["usable"])
 
     def test_bf16_detection_needs_the_index_and_its_shards(self):
         snapshot = self.root / models.SNAPSHOT
@@ -491,10 +504,14 @@ class RegistryState(unittest.TestCase):
             self.assertTrue(self.registry.mode_ready("performance"))  # bf16 and lossless run there too
             self.assertEqual(self.registry.pack_plan("exact"), [])
         with mock.patch.object(Registry, "installed",
-                               return_value={"base", "transformer-convrot", "text-encoder-fp8"}):
+                               return_value={"base", "transformer-convrot", "text-encoder-bf16"}):
             self.assertFalse(self.registry.mode_ready("exact"))
-            self.assertFalse(self.registry.mode_ready("performance"))  # ConvRot is not planned yet
-            self.assertIn("transformer-fp8", self.registry.pack_plan("performance"))
+            self.assertFalse(self.registry.mode_ready("performance"))  # ConvRot waits for Triton
+            self.assertEqual(self.registry.pack_plan("performance"), [])  # nothing more to download
+            self.assertTrue(self.registry.summary()["packs"]["performance"]["needs_triton"])
+            with mock.patch.object(Registry, "triton_ok", return_value=True):
+                self.assertTrue(self.registry.mode_ready("performance"))
+                self.assertFalse(self.registry.summary()["packs"]["performance"]["needs_triton"])
         with mock.patch.object(Registry, "installed",
                                return_value={"base", "transformer-fp8", "text-encoder-fp8"}):
             self.assertFalse(self.registry.mode_ready("exact"))  # FP8 is planned, but never in the exact mode

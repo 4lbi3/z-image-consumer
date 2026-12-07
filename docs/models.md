@@ -10,7 +10,7 @@ Code: [zimage_consumer/models.py](../zimage_consumer/models.py) (registry), [zim
 
 ## Registry
 
-A **component** is one set of files in the models directory (`models/` by default). A **pack** is what one mode needs: the base files, one transformer and one text encoder among the pack's variants.
+A **component** is one set of files in the models directory (`models/` by default). A **pack** is what one mode needs: the base files, one transformer and one text encoder among the pack's variants. A pack's **extras** are offered beside it, never installed by it: the performance pack's FP8 weights, which still need the originals (below).
 
 | id | Pack | Kind | Disk | Download | Source |
 |---|---|---|---:|---:|---|
@@ -19,8 +19,8 @@ A **component** is one set of files in the models directory (`models/` by defaul
 | `transformer-df11` | exact | lossless | 8.3 GB | – | our repository (not yet); until then a local conversion from `transformer-bf16` (`tools/convert_lossless.py`) |
 | `text-encoder-bf16` | exact | bf16 | 8.0 GB | 8.0 GB | Tongyi-MAI |
 | `transformer-convrot` | performance | convrot | 6.3 GB | 6.2 GB | Comfy-Org/Z-Image-Turbo `split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors`, imported with `tools/import_comfy_int8.py` |
-| `text-encoder-fp8` | performance | fp8 | 4.4 GB | – | our repository (not yet); until then a local conversion from `text-encoder-bf16` (`tools/convert_fp8.py`) |
-| `transformer-fp8` | performance | fp8 | 6.2 GB | – | the same, from `transformer-bf16`: the performance mode's transformer while ConvRot is not in the planner, and its fallback without Triton |
+| `text-encoder-fp8` | performance (extra) | fp8 | 4.4 GB | – | our repository (not yet); until then a local conversion from `text-encoder-bf16` (`tools/convert_fp8.py`) |
+| `transformer-fp8` | performance (extra) | fp8 | 6.2 GB | – | the same, from `transformer-bf16`: the performance mode's fallback when Triton is missing or failed |
 
 Each component records:
 - its id, pack, role (base, transformer, text encoder) and kind (bf16, lossless, fp8, convrot);
@@ -90,14 +90,13 @@ Such a step waits (phase `waiting`) until no image is being made or queued. New 
 ## The planner and the engine see only installed components
 
 - `budget.plan(..., allowed={"dit": kinds, "text": kinds})` plans only those kinds. Without bf16 weights, its `inventory` argument still gives the VAE and the model's shape, built from whatever is installed. A mode with no allowed transformer or text encoder is refused with `needs={"models": mode}`. With `allowed=None` nothing changes: the command line and the tools behave as before.
-- `Engine.refresh_weights` reads the installed weights where the engine looks for them (`models.planner_weights`: the snapshot, `--fp8-dir`, `--lossless-dir`). It builds one inventory per kind, filling a component that is missing in that kind with the installed one, and sets `allowed`. The planner may use `models.PLANNER_KINDS = ("bf16", "lossless", "fp8")`; the exact mode may use bf16 and lossless.
+- `Engine.refresh_weights` reads the installed weights where the engine looks for them (`models.planner_weights`: the snapshot, `--fp8-dir`, `--lossless-dir`, `--convrot-dir`). It builds one inventory per kind, filling a component that is missing in that kind with the installed one, and sets `allowed`. The planner may use `models.PLANNER_KINDS = ("bf16", "lossless", "fp8", "convrot")`; the exact mode may use bf16 and lossless.
 - A mode without its models is refused before any planning. The reason says how much to download (`download_GB`), from the registry's plan for its pack. The page disables that mode's button, with "Download X GB to enable (Models)".
-- **ConvRot** is registered and downloadable but not planned: its kind `convrot` is not in `PLANNER_KINDS`, and the registry marks it `planner: false`. The hook for the later task:
-  - add `convrot` to `PLANNER_KINDS`;
-  - give `budget.plan` an inventory for it, built like the FP8 one;
-  - in `Engine._runtime_for`, pass `ConsumerRuntime(transformer_dir=…, compiled=CompiledBlocks(…))` for that profile.
+- **ConvRot** is planned only when Triton is usable (`Registry.usable`, `Engine.triton_ready`):
+  - the manager's last check passed with the PyTorch and Triton installed now (below);
+  - and this process can compile with it (`triton_setup.usable_here`). PyTorch decides once per process whether Triton is there: `torch._dynamo` asks when it is imported, and building the engine imports it. So a Triton installed from the page while the server runs is used only after a restart. The Triton row then says "Checked. Restart the server to use it", a performance request is refused with "restart the server to use Triton" when ConvRot is its only transformer, and otherwise it plans without ConvRot. (Found in the release work: without this check, the first ConvRot image after the install failed with PyTorch's `TritonMissing`.)
 
-  Until then, the performance pack also installs `transformer-fp8`, so that the mode runs.
+  A ConvRot image whose compile fails takes ConvRot out of the plans for the rest of the process (`Engine.convrot_error`, shown in the Triton row). The performance mode then plans what else is installed: the FP8 transformer if installed, otherwise the exact weights (bf16 or DF11), with the step cache and the tiled decode still available. The profiles themselves are in [performance.md](performance.md#profiles).
 
 ## Packs today, and what our repository changes
 
@@ -106,11 +105,10 @@ What each mode downloads from an empty models directory, today and once our repo
 | Mode | Today (no own repository) | With our repository |
 |---|---|---|
 | Exact | base, `transformer-bf16`, `text-encoder-bf16`: 32.8 GB down, 20.5 GB on disk | base, `transformer-df11`, `text-encoder-bf16`: about 16.5 GB down and on disk |
-| Performance | base, `transformer-convrot`, `transformer-bf16` → `transformer-fp8`, `text-encoder-bf16` → `text-encoder-fp8`: 39 GB down, 37 GB at most on disk | base, `transformer-convrot`, `text-encoder-fp8`, and `transformer-fp8` until ConvRot is planned: about 11–17 GB |
+| Performance | base, `transformer-convrot`, `text-encoder-bf16`: 14.4 GB down, 14.5 GB on disk, no transformer original | base, `transformer-convrot`, `text-encoder-fp8`: about 10.8 GB |
+| Performance extras | `transformer-fp8` (from `transformer-bf16`: 24.6 GB down), `text-encoder-fp8` (from `text-encoder-bf16`) | downloaded as they are: 6.2 and 4.4 GB |
 
-Without our repository, the performance mode cannot avoid the originals: its FP8 files are converted from them. The goal of performance-only installs without 20–40 GB of downloads needs:
-- the repository, for the FP8 text encoder;
-- ConvRot in the planner, so that the FP8 transformer becomes only the fallback without Triton.
+The performance pack no longer needs an original: Comfy-Org's ConvRot file is imported as it is, and the text encoder is Tongyi's bf16. Its two FP8 weights are **extras**: the pack card lists them, the pack does not install them. Until our repository exists they are converted from the originals, so the FP8 transformer, the fallback without Triton, costs the 24.6 GB float32 download. With the repository, the FP8 text encoder replaces the bf16 one in the pack (`models.OURS`, a stub).
 
 ## Triton
 
@@ -119,8 +117,9 @@ ConvRot runs through `torch.compile`, whose kernels are Triton's. On Linux, PyTo
 1. **An explicit click.** "Install" in the panel's ConvRot runtime row (`POST /api/models/triton`). Nothing installs it otherwise.
 2. **Pinned to the installed PyTorch.** `triton_setup.PINS` maps the PyTorch minor version to a release: today `2.15 → triton-windows==3.9.0.post30`. A PyTorch without a pin is refused, with the reason. The package goes into the project's environment, through `uv pip install --python <the environment's python>`, or `python -m pip` when uv is not found.
 3. **Checked.** A subprocess compiles one small function with `torch.compile` on the GPU and compares it with eager. It is stopped after `triton_setup.TEST_SECONDS` (15 minutes: the first compile on Windows builds Triton's runtime), and that counts as a failed check. The result, with the PyTorch and Triton versions, goes into `.zic-models.json`. Triton counts as available only after a check that passed with the versions installed now. A PyTorch upgrade asks for a new check.
-4. **A clear failure.** If the install or the check fails, the panel shows the error: "the performance mode keeps the FP8 transformer". ConvRot is not offered then, and `transformer-fp8` is the performance mode's transformer.
-5. **`pyproject.toml` and `uv.lock` are not changed.** Re-locking with the installed uv rewrites the NVIDIA markers of the lock. Two consequences:
+4. **Measured.** After a check that passed, with ConvRot installed and `profile.json` there, the task runs `tools/calibrate.py SNAPSHOT PROFILE --convrot-only` (GPU to itself, same deadline): ConvRot's compiled block at three token counts and the seconds of one compile, cold and from the inductor's cache on disk, into the machine profile. A failed measure is only logged: the planner then uses `budget.CONVROT_BLOCK_RATIO` (0.48 of the bf16 block) and the default compile times.
+5. **A clear failure.** If the install or the check fails, the panel shows the error, with what happens instead: "without Triton the performance mode uses the FP8 transformer if installed, otherwise the exact weights". ConvRot is not offered then.
+6. **`pyproject.toml` and `uv.lock` are not changed.** Re-locking with the installed uv rewrites the NVIDIA markers of the lock. Two consequences:
    - `uv sync` (exact by default) would remove Triton: `install.bat` now runs `uv sync --inexact`. `uv run` does not remove packages.
    - After an exact sync, the panel finds Triton missing and offers it again.
 
@@ -180,7 +179,7 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - bf16 detection needs the index and its shards;
   - a partial download is partial;
   - the modes' readiness follows the installed kinds;
-  - ConvRot is registered but not planned;
+  - ConvRot is planned only once Triton is checked;
   - a cycle of requirements is refused.
 - **Planner gating:**
   - nothing changes without `allowed`;
@@ -208,7 +207,6 @@ uv run python -m zimage_consumer models verify transformer-bf16
 ## Not done here
 
 - Our Hugging Face repository: creating it and uploading need the user's go. Its URL and pinned digests are stubs.
-- ConvRot in the planner (a separate task, hook above).
 - Removing a component from the panel. The manager deletes nothing installed.
 - Comfy-Org's repository revision is `main`, pinned by the file's SHA-256 only: a changed file is refused, not used.
-- A real download was not run in this task. The flow was tested against the local server only, so the Hub's redirects to its CDN are untested here. urllib follows them and keeps the `Range` header.
+- The real download of the performance pack (14.4 GB, from the page's API into an empty models directory) ran on the laptop in 0.2.0's release work (docs/performance.md#profiles), followed by the Triton install, check and measure. It found one bug, fixed: the Hub's transformer index is staged in a subfolder that did not exist yet. The exact pack's real download (the float32 cast) has not been run through the page.

@@ -12,7 +12,7 @@
   --exact: #3fbf86; --exact-soft: rgba(63, 191, 134, .14);
   --approx: #e3a43a; --approx-soft: rgba(227, 164, 58, .14);
   --bad: #ef5d5d; --bad-soft: rgba(239, 93, 93, .12);
-  --seg-load: #5a6273; --seg-encode: #8a7bea; --seg-tload: #4c9fd6; --seg-denoise: #6d8cff; --seg-decode: #3fbf86;
+  --seg-load: #5a6273; --seg-compile: #c9874a; --seg-encode: #8a7bea; --seg-tload: #4c9fd6; --seg-denoise: #6d8cff; --seg-decode: #3fbf86;
   --radius: 10px;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
@@ -302,7 +302,7 @@ const secs = (s) => s >= 90 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s
 
 const NOTES = {
   exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
-  performance: "May use FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
+  performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
 };
 const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding" };
 
@@ -351,13 +351,16 @@ function render() {
     const pack = models && models.packs[b.dataset.mode];
     const off = Boolean(pack && !pack.ready);
     b.disabled = off && b.dataset.mode !== settings.mode;
-    b.title = off ? `Download ${gb(pack.download_bytes)} to enable (Models)` : "";
+    b.title = off ? (pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
+                                                            : `Download ${gb(pack.download_bytes)} to enable (Models)`) : "";
   }
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
-  if (missing) note = `Not installed: download ${gb(missing.download_bytes)} to enable this mode (Models).`;
-  else if (settings.mode === "performance" && info && !info.setup && !info.fp8_available)
-    note += " No FP8 weights found (tools/convert_fp8.py): only the tiled decode can be chosen.";
+  if (missing) note = missing.needs_triton && !missing.plan.length
+    ? "Installed: install and check Triton to run the ConvRot transformer (Models)."
+    : `Not installed: download ${gb(missing.download_bytes)} to enable this mode (Models).`;
+  else if (settings.mode === "performance" && info && !info.setup && !info.convrot_available && !info.fp8_available)
+    note += " Neither ConvRot (with Triton) nor FP8 weights are ready: only the step cache and the tiled decode can be chosen.";
   $("modeNote").textContent = note;
   $("vram").value = settings.vram; $("ram").value = settings.ram;
   $("vramValue").textContent = `${fmt(settings.vram)} GiB`;
@@ -450,7 +453,8 @@ function renderPlan() {
                     <div style="display:grid;gap:5px;justify-items:end">${badge}<span class="badge plain">${plan.bound}-bound</span></div>`;
   box.append(head);
 
-  const parts = [["load", s.load, "Runtime"], ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
+  const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first image of this size)"],
+                 ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
                  ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
   const bar = document.createElement("div"); bar.className = "bar";
@@ -481,13 +485,22 @@ function renderPlan() {
 
   if (settings.mode === "performance") {
     const prof = document.createElement("div"); prof.className = "profile";
-    for (const [name, value, lossy] of [["Transformer", p.dit, p.dit === "fp8"], ["Text encoder", p.text, p.text === "fp8"],
+    const WEIGHT_NAMES = { bf16: "BF16", fp8: "FP8", lossless: "BF16 compressed", convrot: "ConvRot int8 (compiled)" };
+    const steps = p.step_cache && p.step_cache.length ? `step ${p.step_cache.join("+")} reused` : "every step";
+    for (const [name, value, lossy] of [["Transformer", WEIGHT_NAMES[p.dit] || p.dit, p.dit === "fp8" || p.dit === "convrot"],
+                                        ["Text encoder", WEIGHT_NAMES[p.text] || p.text, p.text === "fp8"],
+                                        ["Steps", steps, Boolean(p.step_cache && p.step_cache.length)],
                                         ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]]) {
       const span = document.createElement("span"); span.className = lossy ? "lossy" : "";
-      span.textContent = `${name}: ${value.toUpperCase ? (value === "fp8" || value === "bf16" ? value.toUpperCase() : value === "lossless" ? "BF16 compressed" : value) : value}`;
+      span.textContent = `${name}: ${value}`;
       prof.append(span);
     }
     box.append(prof);
+    const given = document.createElement("div"); given.className = "details";
+    given.textContent = plan.gives_up && plan.gives_up.length
+      ? `Gives up: ${plan.gives_up.join(", ")}.` + (s.compile > 0.05 ? ` Includes ${Math.round(s.compile)} s to compile the blocks for this size, once.` : "")
+      : "Gives up nothing: the original's bits.";
+    box.append(given);
   }
 }
 
@@ -611,7 +624,7 @@ function showImage(file) {
   add(m.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
   add(el("b", "num", `${r.width}×${r.height}`));
   add("seed ", el("b", "num", r.seed));
-  add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
+  add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.dit === "convrot" && "ConvRot transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.step_cache && m.profile.step_cache.length && `step ${m.profile.step_cache.join("+")} reused`, m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
   add(el("b", "num", `${fmt(m.seconds.total)} s`), " ", el("span", "num", `(planned ${Math.round(m.predicted_seconds)} s)`));
   add(`VRAM ${fmt(r.vram_gib)} · RAM ${fmt(r.ram_gib)} GiB`);
   const shaText = el("span", "sha", `pixels ${m.pixels_sha256.slice(0, 16)}`);
@@ -705,7 +718,10 @@ function renderModels() {
       const busy = running && running.kind === "install" && running.target === `pack:${name}`;
       if (!busy) card.append(button(pack.ready ? "Download the rest" : `Download ${gb(pack.download_bytes)}`,
                                     () => modelsAction("/api/models/install", { target: `pack:${name}` })));
-    } else card.append(el("div", "what", "Everything this mode needs is here."));
+    } else card.append(el("div", "what", pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
+                                                         : "Everything this mode needs is here."));
+    if (pack.extras && pack.extras.length)
+      card.append(el("div", "what", `Optional: ${pack.extras.map(titleOf).join(", ")} (below), converted from the originals.`));
     packs.append(card);
   }
 
@@ -754,7 +770,11 @@ function renderModels() {
   if (t.state !== "available" && !t.problem && !(running && running.kind === "triton"))
     tact.append(button(t.state === "missing" ? "Install" : "Check again", () => modelsAction("/api/models/triton")));
   trow.append(ttitle, tact, tsub);
-  if (t.state === "failed") trow.append(el("div", "sub refusal", `${t.error} — the performance mode keeps the FP8 transformer.`));
+  if (t.state === "failed") trow.append(el("div", "sub refusal", `${t.error}`));
+  else if (t.state === "available" && m.engine && m.engine.triton_restart)
+    trow.append(el("div", "sub refusal", "Checked. Restart the server to use it: this one started before Triton was installed."));
+  if (m.engine && m.engine.convrot_error)
+    trow.append(el("div", "sub refusal", `ConvRot failed to compile here, so the performance mode no longer uses it until the server restarts: ${m.engine.convrot_error}`));
   tr.append(trow);
 
   const cal = $("calibration"); cal.replaceChildren();

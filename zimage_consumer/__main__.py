@@ -26,6 +26,9 @@ def _common(parser):
                         help="compressed weights, exact (tools/convert_lossless.py; default: SNAPSHOT-lossless): "
                              "the planner uses them for an image when they are faster")
     parser.add_argument("--no-lossless", action="store_true", help="use the bf16 weights only")
+    parser.add_argument("--convrot-dir", type=Path,
+                        help="ConvRot int8 transformer for the performance mode, run compiled once Triton is "
+                             "checked (default: SNAPSHOT-convrot)")
     parser.add_argument("--out", type=Path, default=Path("outputs"), help="where the PNGs go")
     parser.add_argument("--prompt-cache-entries", type=int, default=16,
                         help="text encoder outputs kept in memory (exact; 0: off)")
@@ -46,7 +49,7 @@ def _engine(args):
         if not path.exists():
             sys.exit(f"{path} not found: the {what}")
     return Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, prompt_cache_entries=args.prompt_cache_entries,
-                  lossless_dir=args.lossless_dir, lossless=not args.no_lossless)
+                  lossless_dir=args.lossless_dir, lossless=not args.no_lossless, convrot_dir=args.convrot_dir)
 
 
 def generate(args):

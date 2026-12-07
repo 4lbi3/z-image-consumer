@@ -165,6 +165,8 @@ class EngineWeights(unittest.TestCase):
         self.assertFalse(engine._fresh(exact))  # the planner prices a switch itself
         engine.loaded = {"dit": "fp8", "text": "bf16"}
         self.assertTrue(engine._fresh(exact))  # FP8 weights are never kept in the exact mode
+        engine.loaded = {"dit": "convrot", "text": "bf16"}
+        self.assertTrue(engine._fresh(exact))  # nor ConvRot's
 
 
 if __name__ == "__main__":

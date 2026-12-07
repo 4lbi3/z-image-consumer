@@ -71,9 +71,11 @@ def summarize(plan):
     s, m, l = plan["seconds"], plan["memory"], plan["layout"]
     return {
         "ok": True, "total": s["total"], "range": s["total_range"],
-        "seconds": {"load": s.get("rebuild", 0.0), "encode": s["encode"], "transformer_load": s["load"],
+        "seconds": {"load": s.get("rebuild", 0.0), "compile": s.get("compile", 0.0), "encode": s["encode"],
+                    "transformer_load": s["load"],
                     "denoise": s["denoise"], "decode": s["decode"], "step": s["step"]},
         "profile": plan["profile"], "exact": plan["exact"], "bound": plan["bound"],
+        "gives_up": budget.gives_up(plan["profile"]), "compile": s.get("compile", 0.0),
         "memory": {"vram_peak_gib": round(m["vram_peak_MiB"] / 1024, 2),
                    "ram_peak_gib": round(m["ram_peak_MiB"] / 1024, 2),
                    "ram_cache_gib": round(l["ram_cache_MiB"] / 1024, 2),
@@ -86,7 +88,7 @@ def summarize(plan):
 
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
-WEIGHTS = ("bf16", "lossless", "fp8")  # a profile's weights (budget.profile_of)
+WEIGHTS = ("bf16", "lossless", "fp8", "convrot")  # a profile's weights (budget.profile_of)
 
 
 def request_view(request):
@@ -105,6 +107,11 @@ def public_metadata(raw):
         request = Request.from_dict({k: r[k] for k in ("prompt", "width", "height", "seed", "vram_gib", "ram_gib",
                                                        "mode")})
         clean_profile = {"dit": profile["dit"], "text": profile["text"], "decode": profile["decode"]}
+        steps = profile.get("step_cache")
+        if steps:
+            if not isinstance(steps, list) or not all(type(v) is int and 1 <= v <= 8 for v in steps):
+                return None
+            clean_profile["step_cache"] = list(steps)
         if clean_profile["dit"] not in WEIGHTS or clean_profile["text"] not in WEIGHTS                 or clean_profile["decode"] not in ("exact", "tiles"):
             return None
         sha = raw["pixels_sha256"]
@@ -251,7 +258,8 @@ class App:
         state = self.manager.state()
         engine = self.engine
         state["engine"] = {"ready": engine is not None, "building": self.building, "error": self.engine_error,
-                           "modes": self.modes()}
+                           "modes": self.modes(), "triton_restart": bool(getattr(engine, "triton_restart", False)),
+                           "convrot_error": getattr(engine, "convrot_error", None)}
         return state
 
     def modes(self):
@@ -311,7 +319,8 @@ class App:
         self.defaults = engine.defaults()  # what is free now, not at start
         return {**common, "setup": False, "device": torch.cuda.get_device_name(0), "machine": engine.machine.name,
                 "defaults": self.defaults, "fp8_available": engine.fp8 is not None,
-                "lossless_available": engine.lossless is not None}
+                "lossless_available": engine.lossless is not None,
+                "convrot_available": engine.convrot is not None and "convrot" in (engine.allowed or {}).get("dit", ())}
 
     def _warm(self):
         self.engine.warm()

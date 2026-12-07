@@ -860,6 +860,9 @@ class ConsumerRuntime:
             # with their state (budget.group_reserve).
             images = self.group["images"]
             caption_tokens = max(caption_tokens, self.group["caption_tokens"])
+            if images > 1 and self.step_cache is not None and self.step_cache.steps:
+                # Its residual is one per stack, not per image of a group.
+                raise RuntimeError("the step cache runs one image at a time, not a group")
         tokens = image_tokens + caption_tokens
         units = self.dit_step_units + self.refiner_units
         unit_bytes = max(u.device_bytes for u in units)
@@ -872,7 +875,10 @@ class ConsumerRuntime:
         count = len(self.dit_step_units)
         layout = budget.transformer_layout(self.allocator_cap, tokens, self.dit_base.device_bytes, unit_bytes,
                                            work_bytes, count, slots=self.dit_slots, resident=self.resident_override,
-                                           reserve=lambda t: self.activation_reserve(t) + budget.group_reserve(t, images))
+                                           reserve=lambda t: self.activation_reserve(t) + budget.group_reserve(t, images)
+                                           + budget.step_cache_reserve(t, self.step_cache.steps if self.step_cache
+                                                                       else ())
+                                           + budget.compiled_reserve(t, self.compiled is not None))
         slots, resident_count = layout["slots"], layout["resident"]
         # Spread the resident blocks so streamed loads overlap resident computation.
         # The order is fixed, so fewer residents are always a subset of more.
@@ -918,7 +924,9 @@ class ConsumerRuntime:
         self.plans.append({"phase": "transformer", "tokens": tokens, "slots": slots, "resident_blocks": len(resident),
                            "resident_names": sorted(u.name for u in resident),
                            "allocator_cap_MiB": self.allocator_cap // MiB,
-                           "activation_reserve_MiB": self.activation_reserve(tokens) // MiB,
+                           "activation_reserve_MiB": (self.activation_reserve(tokens) + budget.step_cache_reserve(
+                               tokens, self.step_cache.steps if self.step_cache else ())
+                                                      + budget.compiled_reserve(tokens, self.compiled is not None)) // MiB,
                            "load_seconds": round(time.monotonic() - started, 3),
                            "cache_estimate": cache_estimate, "dit_cache_need": self.dit_cache_need,
                            **({"images": images} if images > 1 else {})})
