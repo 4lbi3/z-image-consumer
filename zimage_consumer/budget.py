@@ -1243,6 +1243,35 @@ def lossless_inventory(snapshot, lossless_dir=None):
         return None
 
 
+def installed_inventories(snapshot, found):
+    """The planner's inventories for the installed weights ``found``
+    (``models.planner_weights``): ``(inventory, fp8, lossless, convrot)``.
+
+    The bf16 weights are not assumed: without them, ``inventory`` is built from installed
+    weights of another kind, for the VAE and the model's shape. All are None when a
+    transformer or a text encoder is missing altogether; a kind is None when not
+    installed. ConvRot's inventory is marked as run by compiled blocks."""
+    def first(kinds):
+        return kinds.get("bf16") or next(iter(kinds.values()), None)
+
+    dit, text = first(found.dit), first(found.text)
+    if dit is None or text is None:
+        return None, None, None, None
+
+    def inventory(kind):
+        if kind not in found.dit and kind not in found.text:
+            return None
+        try:
+            return Inventory.from_snapshot(snapshot, found.dit.get(kind, dit), found.text.get(kind, text))
+        except (OSError, ValueError, KeyError):
+            return None
+
+    convrot = inventory("convrot")
+    if convrot is not None:
+        convrot.compiled = True
+    return Inventory.from_snapshot(snapshot, dit, text), inventory("fp8"), inventory("lossless"), convrot
+
+
 def profile_code(profile):
     """Short tag of a profile: d = FP8 transformer, r = ConvRot transformer, x = FP8 text
     encoder, s = step cache, t = tiled decode; c = compressed transformer, k = compressed
@@ -1294,17 +1323,22 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     width, height = (int(v) for v in args.size.lower().split("x"))
-    inventory = Inventory.from_snapshot(args.snapshot)
+    # The weights that are installed, and their inventories, as the engine reads them
+    # (Engine.refresh_weights): a bf16 transformer or text encoder is not assumed.
+    from . import models
+    found = models.planner_weights(args.snapshot, args.fp8_dir, args.lossless_dir, lossless=not args.no_lossless)
+    found.dit.pop("convrot", None)
+    if args.convrot_dir:  # as given: planned as if Triton were checked
+        found.dit["convrot"] = args.convrot_dir
+    inventory, fp8, lossless, convrot = installed_inventories(args.snapshot, found)
+    if inventory is None:
+        print(f"no transformer or no text encoder installed for {args.snapshot} (docs/models.md)")
+        raise SystemExit(1)
     machine = Machine.load(args.machine)
     options = {"prompt_cached": args.same_prompt, "first_image": args.first_image, "mode": args.mode,
-               "images": args.images}
+               "images": args.images, "allowed": found.allowed(), "lossless": lossless}
     if args.mode == "performance":
-        options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
-        if args.convrot_dir:
-            options["convrot"] = Inventory.from_snapshot(args.snapshot, args.convrot_dir)
-            options["convrot"].compiled = True
-    if not args.no_lossless:
-        options["lossless"] = lossless_inventory(args.snapshot, args.lossless_dir)
+        options["fp8"], options["convrot"] = fp8, convrot
     if args.table:
         vrams = [v / 2 for v in range(6, 13)]  # 3.0 .. 6.0
         rams = [4, 6, 8, 10, 12, 16]

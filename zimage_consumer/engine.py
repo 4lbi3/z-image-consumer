@@ -308,29 +308,7 @@ class Engine:
         transformer or a text encoder is missing altogether."""
         found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted,
                                        convrot_dir=self.convrot_dir)
-
-        def first(kinds):
-            return kinds.get("bf16") or next(iter(kinds.values()), None)
-
-        dit, text = first(found.dit), first(found.text)
-
-        def inventory(kind):
-            if kind not in found.dit and kind not in found.text:
-                return None
-            try:
-                return budget.Inventory.from_snapshot(self.snapshot, found.dit.get(kind, dit),
-                                                      found.text.get(kind, text))
-            except (OSError, ValueError, KeyError):
-                return None
-
-        if dit is None or text is None:
-            inventories = (None, None, None, None)
-        else:
-            convrot = inventory("convrot")
-            if convrot is not None:
-                convrot.compiled = True
-            inventories = (budget.Inventory.from_snapshot(self.snapshot, dit, text), inventory("fp8"),
-                           inventory("lossless"), convrot)
+        inventories = budget.installed_inventories(self.snapshot, found)
         # Swapped together: plans may be asked for from other threads.
         self.inventory, self.fp8, self.lossless, self.convrot = inventories
         triton = self.triton_ready() and self.convrot_error is None

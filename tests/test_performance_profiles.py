@@ -394,9 +394,10 @@ class BudgetCommandLine(unittest.TestCase):
             seen.update(options)
             return real(*args, **options)
 
+        from zimage_consumer import models
+        installed = models.Weights(dit={"bf16": "t"}, text={"bf16": "e"})  # the CLI adds --convrot-dir
         with mock.patch.object(budget.Inventory, "from_snapshot", side_effect=lambda *a, **k: synthetic.inventory()), \
-                mock.patch.object(budget, "fp8_inventory", return_value=None), \
-                mock.patch.object(budget, "lossless_inventory", return_value=None), \
+                mock.patch.object(models, "planner_weights", return_value=installed), \
                 mock.patch.object(budget.Machine, "load", return_value=synthetic.laptop()), \
                 mock.patch.object(budget, "plan", side_effect=plan), mock.patch("builtins.print"):
             budget.main(["--machine", "m.json", "--mode", "performance", "--convrot-dir", "x/transformer"])
