@@ -240,6 +240,7 @@ def sweep(args):
                 record["image"] = quality.measure(exact, quality.load(directory / "image.png"))
             record["compiles"] = blocks.compiles - compiles if blocks else 0
             record["runtime"] = args.runtime
+            record["act_group"] = args.act_group
             record["gpu"] = gpu_state()
             print(json.dumps({k: record[k] for k in ("config", "item", "velocity_error_mean", "compiles")}
                              | ({"image": record["image"]} if "image" in record else {})), flush=True)
@@ -247,6 +248,43 @@ def sweep(args):
                 handle.write(json.dumps(record) + "\n")
     rt.close()
     print(json.dumps({"compiled": blocks.report() if blocks else None, "plan_layout": plan["layout"]}))
+
+
+def time_linears(args, tokens, dim, hidden, device):
+    """Each Linear shape alone: bf16, W8A8 per token (``_int_mm``), W8A8 per token and
+    group (the Triton kernel), with and without the input's quantization."""
+    from zimage_consumer import compiled, group_gemm
+    records = []
+    for name, (n, k) in {"q/k/v/out": (dim, dim), "w1/w3": (hidden, dim), "w2": (dim, hidden)}.items():
+        torch._dynamo.reset()  # the lambdas below share their code: no recompile limit, no eager fallback
+        x = torch.randn(tokens, k, dtype=torch.bfloat16, device=device)
+        w = torch.randn(n, k, dtype=torch.bfloat16, device=device) * 0.02
+        q, scale = quantize_rows(w)
+        xq_t = torch.randint(-127, 128, (tokens, k), dtype=torch.int8, device=device)
+        xq, xs = group_gemm.quantize_groups(x)
+        cases = {"bf16": torch.compile(lambda: torch.nn.functional.linear(x, w)),
+                 "w8a8_token": torch.compile(lambda: compiled._linear_w8a8(x, q, scale)),
+                 "w8a8_group": torch.compile(lambda: group_gemm.linear_w8a8_group(x, q, scale)),
+                 "int_mm_only": lambda: torch._int_mm(xq_t, q.t()),
+                 "group_mm_only": lambda: group_gemm.group_mm(xq, xs, q, scale)}
+        for case, call in cases.items():
+            with torch.inference_mode():
+                for _ in range(5):
+                    call()
+                torch.cuda.synchronize()
+                times = []
+                for _ in range(args.calls):
+                    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    start.record()
+                    call()
+                    end.record()
+                    end.synchronize()
+                    times.append(start.elapsed_time(end))
+            record = {"linear": name, "n": n, "k": k, "tokens": tokens, "case": case,
+                      "ms_median": round(statistics.median(times), 3), "gpu": gpu_state()}
+            records.append(record)
+            print(json.dumps({key: record[key] for key in ("linear", "case", "ms_median")}), flush=True)
+    return records
 
 
 def time_blocks(args):
@@ -264,10 +302,17 @@ def time_blocks(args):
               "attention.to_out.0": (dim, dim), "feed_forward.w1": (hidden, dim), "feed_forward.w3": (hidden, dim),
               "feed_forward.w2": (dim, hidden)}
     weights = {n: torch.randn(*s, dtype=torch.bfloat16, device=device) * 0.02 for n, s in shapes.items()}
-    function = torch.compile(make_block_function(heads, 1e-5, 1e-5, "w8a8", real_rope=True), dynamic=False)
+    functions = {}
     results = []
+    if args.per_linear:
+        results += time_linears(args, tokens, dim, hidden, device)
     for text in args.config:
         config = parse_config(text)
+        group = config["policy"].get("act_group", 0)
+        if group not in functions:
+            functions[group] = torch.compile(make_block_function(heads, 1e-5, 1e-5, "w8a8", real_rope=True,
+                                                                 act_group=group), dynamic=False)
+        function = functions[group]
         policy, k = policy_from(config["policy"]), config["policy"].get("outliers")
         tensors, split = list(norms) + ada, [None, None]
         for linear in INT8_LINEARS:
@@ -316,6 +361,8 @@ def main():
     parser.add_argument("--complex-rope", action="store_true")
     parser.add_argument("--out-dir", default="logs/w8a8q")
     parser.add_argument("--sim-reserve-mib", type=int, default=768)
+    parser.add_argument("--act-group", type=int, default=0,
+                        help="compiled-w8a8: activation scales per token and per this many channels")
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("reference")
     r.add_argument("--items", nargs="+", required=True)
@@ -337,6 +384,7 @@ def main():
     t.add_argument("--tokens", type=int, default=4224)
     t.add_argument("--calls", type=int, default=30)
     t.add_argument("--results", default="time.jsonl")
+    t.add_argument("--per-linear", action="store_true", help="also each Linear shape alone")
     args = parser.parse_args()
     Path(args.out_dir).mkdir(parents=True, exist_ok=True)
     {"reference": reference, "calibrate": calibrate, "sweep": sweep, "time": time_blocks}[args.command](args)

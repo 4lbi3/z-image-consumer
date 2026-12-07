@@ -245,7 +245,8 @@ def plan_for(config, args, width, height, caption_tokens):
             outlier_k = (marker.get("policy") or {}).get("outliers", 0)
         blocks = CompiledBlocks("w8a8" if "w8a8" in config else "bf16", sage="sage" in config,
                                 real_rope=not args.complex_rope, policy=policy,
-                                outlier_k=outlier_k if "w8a8" in config else 0)
+                                outlier_k=outlier_k if "w8a8" in config else 0,
+                                act_group=getattr(args, "act_group", 0) if "w8a8" in config else 0)
     return plan, transformer, text, blocks
 
 
@@ -338,6 +339,8 @@ def main():
     parser.add_argument("--int8-dir", default="models/Z-Image-Turbo-int8")
     parser.add_argument("--fp8-dir", default="models/Z-Image-Turbo-fp8")
     parser.add_argument("--complex-rope", action="store_true", help="diffusers' complex rotation (eager in inductor)")
+    parser.add_argument("--act-group", type=int, default=0,
+                        help="W8A8 activation scales per token and per this many channels (docs/group-scales.md)")
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("stream")
     s.add_argument("--mode", choices=("bf16", "w8a8"), default="bf16")
