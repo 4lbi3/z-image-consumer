@@ -1202,14 +1202,30 @@ def lossless_component(snapshot, lossless_dir, component):
             if any(name not in stored or Path(stored[name].path).name != shard for name, shard in weight_map.items()):
                 return None
         refs = gather_packed(stored)
-        # Against the bf16 component when it is installed; a copy downloaded alone
+        # Every tensor the conversion recorded, from its own record: the copy is judged
+        # without the original, which may be gone or in quarantine.
+        tensors = record.get("tensors")
+        if isinstance(tensors, dict) and set(tensors) != set(refs):
+            return None
+        # Against the bf16 component only when it is complete and not recorded as damaged
+        # (a shard in quarantine must not disable a healthy copy); a copy downloaded alone
         # (docs/models.md) was checked by its files' digests instead.
-        original = Path(snapshot) / component
-        if any(original.glob("*.safetensors")) and set(index_directory(original, packed=False)) != set(refs):
+        original = _usable_original(snapshot, component)
+        if original is not None and set(index_directory(original, packed=False)) != set(refs):
             return None
     except (OSError, ValueError, KeyError):
         return None
     return directory if refs else None
+
+
+def _usable_original(snapshot, component):
+    """The snapshot's bf16 ``component`` when it is complete and the model manager has not
+    recorded it as damaged; otherwise None."""
+    from . import models
+    original = models.bf16_component(snapshot, component)
+    if original is None or models._resolved(original) in models.damaged_directories(Path(snapshot).parent):
+        return None
+    return original
 
 
 def lossless_inventory(snapshot, lossless_dir=None):
