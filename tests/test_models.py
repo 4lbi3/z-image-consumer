@@ -308,6 +308,77 @@ class Downloads(unittest.TestCase):
             self.manager._remove_own(self.root / models.STAGING / "weights" / "a.part")
 
 
+class Cast(unittest.TestCase):
+    """The original transformer: float32 shards downloaded, cast to bf16 by fetch_weights.py's
+    own conversion, checked against the pinned bf16 digest; the index rewritten last; and
+    CONVERSION.json kept in fetch_weights.py's format."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        source = self.tmp / "hub"
+        (source / "transformer").mkdir(parents=True)
+        shard = "diffusion_pytorch_model-00001-of-00001.safetensors"
+        save_file({"w": torch.arange(6, dtype=torch.float32).reshape(2, 3) / 7, "b": torch.ones(3)},
+                  str(source / "transformer" / shard), metadata={"format": "pt"})
+        index = {"metadata": {"total_size": 36}, "weight_map": {"w": shard, "b": shard}}
+        (source / models.TRANSFORMER_INDEX).write_text(json.dumps(index), encoding="utf-8")
+        f32 = (source / "transformer" / shard).read_bytes()
+        hub_index = (source / models.TRANSFORMER_INDEX).read_bytes()
+        # The expected bf16 files: the same conversion, done here.
+        fetch = downloads._fetch_weights()
+        manifest = {"transformer_tensors": {}}
+        expected = self.tmp / "expected"
+        expected.mkdir()
+        fetch.convert_shard(source / "transformer" / shard, expected / shard, manifest)
+        index["metadata"]["total_size"] = 18
+        fetch.write_json_atomic(expected / "index.json", index, indent=2)
+        bf16, bf16_index = (expected / shard).read_bytes(), (expected / "index.json").read_bytes()
+        S = models.SNAPSHOT
+        self.comp = Component(
+            "transformer-bf16", "T", "exact", "dit", "bf16", f"{S}/transformer",
+            (File(f"{S}/transformer/{shard}", len(bf16), sha256(bf16), remote=f"transformer/{shard}",
+                  remote_size=len(f32), remote_sha256=sha256(f32)),
+             File(f"{S}/{models.TRANSFORMER_INDEX}", len(bf16_index), sha256(bf16_index),
+                  remote=models.TRANSFORMER_INDEX, remote_size=len(hub_index), remote_git_blob=git_blob(hub_index))),
+            (Source("hub", REPO, REVISION, step="cast_bf16"),), len(bf16))
+        patch = mock.patch.multiple(models, COMPONENTS=(self.comp,), BY_ID={self.comp.id: self.comp}, PACKS={})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.hub = FakeHub({f"transformer/{shard}": f32, models.TRANSFORMER_INDEX: hub_index})
+        self.addCleanup(self.hub.close)
+        self.root = self.tmp / "models"
+        self.manager = Manager(self.root, endpoint=self.hub.endpoint, keep_free=0)
+        self.shard, self.f32 = shard, f32
+
+    def test_cast_checked_and_recorded_as_fetch_weights_does(self):
+        task = self.manager.install(self.comp.id)
+        self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "done", task.error)
+        snapshot = self.root / models.SNAPSHOT
+        self.assertTrue(Registry(self.root).available(self.comp.id))
+        self.assertIsNotNone(models.bf16_component(snapshot, "transformer"))
+        record = json.loads((snapshot / "CONVERSION.json").read_text(encoding="utf-8"))
+        entry = record["files"][f"transformer/{self.shard}"]
+        self.assertEqual(entry["hub_sha256"], sha256(self.f32))
+        self.assertEqual(entry["converted_sha256"], self.comp.files[0].sha256)
+        self.assertTrue(entry["done"])
+        self.assertEqual(set(record["transformer_tensors"]), {"w", "b"})
+        self.assertNotIn("converted_index_sha256", record)  # the text encoder is not there: not complete
+        self.assertFalse(any((self.root / models.STAGING).rglob("*.part")))  # the float32 shard is gone
+
+    def test_a_cast_that_does_not_give_the_pinned_bytes_is_removed(self):
+        from dataclasses import replace
+        wrong = replace(self.comp, files=(replace(self.comp.files[0], sha256="0" * 64), self.comp.files[1]))
+        with mock.patch.multiple(models, COMPONENTS=(wrong,), BY_ID={wrong.id: wrong}):
+            task = self.manager.install(wrong.id)
+            self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("bf16 cast", task.error)
+        transformer = self.root / models.SNAPSHOT / "transformer"
+        self.assertFalse(any(transformer.glob("*.safetensors*")))  # neither the result nor its temporary
+
+
 def itertools_count():
     import itertools
     return (float(i) * 100 for i in itertools.count())

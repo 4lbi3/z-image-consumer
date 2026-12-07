@@ -117,14 +117,15 @@ class Manager:
 
     def __init__(self, models_dir="models", endpoint=None, python=None, on_change=None, keep_free=models.KEEP_FREE,
                  timeout=60, retries=3, profile="profile.json"):
-        self.registry = Registry(models_dir)
+        # Absolute: the tools run with the repository as their working directory.
+        self.registry = Registry(Path(models_dir).resolve())
         self.endpoint = (endpoint or os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
         self.python = python or sys.executable
         self.on_change = on_change
         self.keep_free = keep_free
         self.timeout = timeout
         self.retries = retries
-        self.profile = Path(profile)
+        self.profile = Path(profile).resolve()
         self.queue = deque()
         self.current = None
         self.recent = deque(maxlen=10)
@@ -283,7 +284,11 @@ class Manager:
                 task.status, task.error = "failed", f"{type(error).__name__}: {error}"
             task.finished = time.monotonic()
             task.phase = None
-            self.summary(fresh=True)
+            try:
+                self.summary(fresh=True)
+            except Exception as error:  # the next state() reads it again
+                self._summary = None
+                task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
             with self.lock:
                 self.current = None
                 self.recent.appendleft(task)
@@ -300,7 +305,7 @@ class Manager:
             task.component = id_
             self.changed()
             self._install(task, component(id_))
-            self.summary(fresh=True)
+            self._summary = None  # read again at the next state()
             self.changed()
 
     def _install(self, task, comp):
