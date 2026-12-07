@@ -130,7 +130,92 @@ Evidence: [full/](evidence/convrot/full/), [summary-images.json](evidence/convro
 
 ## Step 5: Comfy-Org's own conversion
 
-Not done: it needs the manager's go-ahead to download (`z_image_turbo_int8_convrot.safetensors`, 6.2 GB, Apache-2.0), and the user's. It would be an independent check of our conversion. Our weights already match comfy-kitchen's rotation matrix, and the kitchen run, which multiplies our file's weights with its own kernels, agrees with ours.
+**Verdict: usable with an adapter.** Comfy-Org's file uses the same scheme as ours, in a different layout. [tools/import_comfy_int8.py](../tools/import_comfy_int8.py) rewrites it in our layout in 10.5 s, and the runtime then loads it unchanged. On the same GPU its proxy equals ours within noise. Our own ConvRot transformer therefore does not need to be published.
+
+All of this ran on the VAST box (RTX 3060 12 GB, emulating the laptop's 5.5 GiB budget with the laptop's machine profile). The user approved downloading this one file, which was the only download.
+
+**The file:**
+- Hugging Face `Comfy-Org/Z-Image-Turbo`, `split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors`.
+- 6,201,001,296 bytes, Apache-2.0. Its SHA-256 (`be517ebd…358635`) matches the hub's LFS id.
+
+### Header
+
+The header was read with two HTTP range requests before downloading. Summary: [header-summary.json](evidence/convrot/comfy/header-summary.json).
+
+- One file, 857 tensors, no `__metadata__`.
+- **int8:** 202 tensors.
+  - In every block (`layers`, `noise_refiner`, `context_refiner`): the fused `attention.qkv`, `attention.out` and `feed_forward.w1`/`w2`/`w3`.
+  - The adaLN Linear of the 32 modulated blocks, which we keep in bf16.
+  - Each one has a float32 `weight_scale` of shape (N, 1), one scale per output row.
+  - Each one has a `comfy_quant` byte tensor: `{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}`. Despite the name, the scale is per row.
+- **float32:** everything else (norms, biases, embedders, final layer, pad tokens), 251 tensors.
+- **Names:** ComfyUI's. The mapping to ours:
+  - `attention.qkv` holds q, k and v stacked by rows;
+  - `attention.out` is our `to_out.0`;
+  - `q_norm`/`k_norm` are our `norm_q`/`norm_k`;
+  - `final_layer` and `x_embedder` are our `all_final_layer.2-1` and `all_x_embedder.2-1`.
+
+### Tensor by tensor
+
+The comparison is against our `convert_int8.py --rotate 256`, converted on the VAST from the same original (69 s), and against the original bf16. Full results: [compare.json](evidence/convrot/comfy/compare.json).
+
+| | result |
+|---|---|
+| Rotation | **ours**: the regular Hadamard H256 of `hadamard_regular`, applied as W·H per run of 256 input channels (block-diagonal over K). Rotating Comfy's dequantized weights back with it gives 0.87% relative error to the original, the int8 error. With Sylvester's H256 the error is 141%; with no rotation, 137%. H is symmetric, so W·H and W·Hᵀ are the same. |
+| Scales | Comfy's own, at or below amax / 127: 0.92–1.00 × amax / 127 on the three Linears inspected (`attention.out` and `w2` of block 10, the adaLN of block 0), where 0.02–0.18% of the values clip. Ours are amax / 127. Up to 4.5% apart over all Linears. |
+| int8 values | 54% equal on average (30% at worst), 92% within ±1, at most 11 apart: they follow from the different scales. q = round(W·H / s) with Comfy's own s reproduces 99.9% or more of its values on those three. |
+| Weight error | Comfy's is a little lower: 0.874% mean relative error (dequantized, rotated back), against 0.889% for ours. |
+| Everything else | All 251 float32 tensors are bf16 values, **bit for bit the original** once cast back. |
+| adaLN (32 Linears) | int8 with the same rotation, 0.69% relative error. The adapter dequantizes them and rotates them back to bf16, so here Comfy's file is not the original. |
+
+**Classification:** same scheme, different layout (adapter).
+
+**After the import:**
+- the keys, shards, shapes, dtypes and total bytes (6,299,009,152) are those of our conversion;
+- the tensors that differ are only the int8 weights, their scales and the adaLN weights.
+
+### The adapter
+
+[tools/import_comfy_int8.py](../tools/import_comfy_int8.py) `COMFY_FILE SNAPSHOT OUTPUT` writes a W8A8 directory, exactly as `convert_int8.py` does:
+- it splits qkv by rows;
+- it stores the (N, 1) scales as (N,);
+- it renames the keys;
+- it casts the float32 tensors to bf16, checked to be exact;
+- it dequantizes the adaLN and rotates it back;
+- it follows the snapshot index's shards;
+- it writes the `CONVERSION_INT8.json` marker with policy `rotate=256` and the SHA-256 of every tensor.
+
+It refuses any `comfy_quant` that is not `int8_tensorwise` with `convrot` and a group size of 256.
+
+The snapshot is read only for `transformer/config.json` and the shard index, not for weights, so the original transformer is not needed. On the VAST it took 10.5 s, with a peak RSS of 6.8 GB (one shard in memory), and needs the output's 6.3 GB next to the 6.2 GB download.
+
+**Why a converter rather than a loader option:** the runtime streams each tensor as a byte range of a file. The row split and the scale reshape would fit that, but the float32-to-bf16 cast and the int8 adaLN would not: they would need a transform in the streaming path (`weights.py`/`engine.py`). A one-time import changes no runtime code, and exact mode is untouched.
+
+Tests: [tests/test_import_comfy.py](../tests/test_import_comfy.py), on a synthetic one-block Comfy file. They check:
+- names, shards and the marker;
+- the qkv split and the scale shape;
+- the bf16 tensors bit for bit;
+- the adaLN within the int8 error;
+- the rotated int8 product equals the original product;
+- the refusal of a non-ConvRot `comfy_quant`.
+
+### Proxy
+
+Teacher-forced velocity error of the real path (`sweep --runtime compiled-w8a8`), on the VAST. The references were made on the VAST too; same process settings, one after the other. Results: [proxy-vast.jsonl](evidence/convrot/comfy/proxy-vast.jsonl).
+
+| weights | hanfu-512-s42 | neon_sign-512-s42 | mean |
+|---|---:|---:|---:|
+| ours, `convert_int8.py --rotate 256` | 0.0324 | 0.0295 | 0.0310 |
+| Comfy-Org's, imported | 0.0299 | 0.0308 | 0.0304 |
+
+- The means differ by 0.0006, under the 0.002 that would have called for full images, and in neither file's favour across the two items.
+- **Laptop context**, not comparable across GPUs: ours was 0.0353 / 0.0303 on these items. comfy-kitchen running the same weights gave 0.0323 / 0.0323. Kernels alone thus move these items by ±0.003, more than the gap here.
+- Full images: not run.
+
+### Disk on the VAST
+
+- `/workspace/zic-convrot-comfy/comfy/z_image_turbo_int8_convrot.safetensors`: 6.2 GB, kept for the manager's decision.
+- The two 5.9 GiB directories made for the comparison (our rot256 and the import) were deleted after the runs; each can be remade in 69 s and 10.5 s.
 
 ## Gate for ConvRot over group-128
 
@@ -148,10 +233,10 @@ Not done: it needs the manager's go-ahead to download (`z_image_turbo_int8_convr
   - Closer to exact than FP8 by 3 dB on the mean of 8 items.
   - Within 5.5 GiB, the file at the all-int8 size, no new kernel: the rotation is a batched bf16 matmul in the compiled graph.
 - **comfy-kitchen: optional, not needed.** Its fused Linear is 0.5 s per image faster (3%) at the same quality, but it is a 70 MB alpha-stage binary dependency. The default stays our own path; `--kitchen` remains for whoever installs it.
+- **Comfy-Org's file is usable with an adapter** (step 5): imported with `tools/import_comfy_int8.py`, it equals ours on the proxy within noise, so it can be the download source of the ConvRot transformer.
 - **Group scales** ([group-scales.md](group-scales.md)) are no longer needed for W8A8. Their Triton kernel stays in the code, unused by this candidate.
 - **Not done:**
   - wiring into the engine and the planner (one more transformer kind: 185 MB per block, about 45 ms per block at 4224 tokens);
-  - the independent Comfy-Org file;
   - a faster rotation (a fused Walsh–Hadamard kernel could recover most of the 3.5 ms per block).
 
 ## Files and disk
@@ -166,6 +251,8 @@ Not done: it needs the manager's go-ahead to download (`z_image_turbo_int8_convr
   - [tools/convert_int8.py](../tools/convert_int8.py): `--rotate N`.
   - [tools/compiled_probe.py](../tools/compiled_probe.py): the rotation from the file's marker, and `--kitchen`.
   - [tools/w8a8_quality.py](../tools/w8a8_quality.py): `rotate=` and `kitchen=` in `time`, and `--kitchen`.
+  - [tools/import_comfy_int8.py](../tools/import_comfy_int8.py): new (step 5), Comfy-Org's file in our layout.
+  - [tests/test_import_comfy.py](../tests/test_import_comfy.py): new, 2 tests of the import.
   - [tests/test_convrot.py](../tests/test_convrot.py): new, 7 tests:
     - H256 orthonormal, regular and symmetric;
     - rotated-then-unrotated is the product, in float64 and in bf16;
