@@ -223,5 +223,73 @@ class DiskOfDf11(unittest.TestCase):
         self.assertFalse(self.profile.exists())
 
 
+# ---- P3: the Least preset at sizes where the rounding showed ----------------------------------
+
+
+class LeastAtEverySize(unittest.TestCase):
+    """ConvRot alone, laptop profile, through ``/api/plan``: the minimum keeps its precision
+    and the page's rounding up to the slider's step (0.1 GiB of VRAM, then 0.5 GiB of RAM)
+    gives a plan that fits, at 1008², 1312², 1648² (where 2 decimals rounded down) and 1024²."""
+
+    def setUp(self):
+        engine = test_least_preset.performance_pack_engine()
+        self.addCleanup(shutil.rmtree, engine.root, True)
+        self.assertEqual(engine.allowed["dit"], {"convrot"})
+        app = server.App.__new__(server.App)
+        app.engine = engine
+        self.httpd = server.Server(("127.0.0.1", 0), server.Handler)
+        port = self.httpd.server_address[1]
+        patch = mock.patch.multiple(server.Handler, app=app, hosts={f"127.0.0.1:{port}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.port = port
+
+    def plan(self, settings):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            connection.request("POST", "/api/plan", json.dumps(settings), {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            return json.loads(response.read())
+        finally:
+            connection.close()
+
+    def check(self, size):
+        settings = {"prompt": "a cat", "mode": "performance", "width": size, "height": size,
+                    "vram_gib": 5.5, "ram_gib": 8.0}
+        minimum = self.plan(settings)["minimum"]
+        # The page: VRAM rounded up to the slider's 0.1, a new plan, then RAM up to its 0.5.
+        settings["vram_gib"] = round(math.ceil(minimum["vram"] * 10) / 10, 1)
+        self.assertGreaterEqual(settings["vram_gib"], minimum["vram"])
+        answer = self.plan(settings)
+        self.assertTrue(answer["ok"], f"{size}²: VRAM {settings['vram_gib']} from {minimum['vram']}: "
+                                      f"{answer.get('reason')}")
+        settings["ram_gib"] = round(math.ceil(answer["minimum"]["ram"] * 2) / 2, 1)
+        answer = self.plan(settings)
+        self.assertTrue(answer["ok"], f"{size}²: RAM {settings['ram_gib']}: {answer.get('reason')}")
+        self.assertEqual(answer["profile"]["dit"], "convrot")
+        # And it is the least on the slider: one step of VRAM less does not fit.
+        less = dict(settings, vram_gib=round(settings["vram_gib"] - 0.1, 1))
+        self.assertFalse(self.plan(less)["ok"], size)
+        return minimum
+
+    def test_1008(self):
+        minimum = self.check(1008)
+        self.assertNotEqual(round(minimum["vram"], 2), minimum["vram"])  # the case the review found
+
+    def test_1312(self):
+        self.check(1312)
+
+    def test_1648(self):
+        self.check(1648)
+
+    def test_1024(self):
+        self.check(1024)
+
+
 if __name__ == "__main__":
     unittest.main()

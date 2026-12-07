@@ -37,7 +37,7 @@ The page is at http://127.0.0.1:7860. It is one HTML file (`zimage_consumer/ui/i
 - **Budget.** Two sliders, VRAM and RAM. The part of each track below the minimum for the chosen size is red.
   - *All free*: what is free now, less a margin, read again when the button is pressed.
   - *Light*: at most 4 GiB of VRAM and 6 GiB of RAM.
-  - *Least*: the smallest budgets that fit this size.
+  - *Least*: the smallest budgets that fit this size. `/api/plan` gives the minimum VRAM and RAM unrounded (`minimum`, and a refusal's `needs`), and the page rounds them up to the sliders' steps (0.1 GiB of VRAM, then, after a new plan, 0.5 GiB of RAM), so the preset always fits. (Found in 0.2.0's external re-review: rounded to two decimals, a minimum of 2.3049 GiB at 1008² became 2.30, the slider took 2.3, and the plan then asked for 2.4; so at 1312² and 1648². `tests/test_runtime_rereview.py` applies the preset through `/api/plan` at those sizes and at 1024².)
 - **Plan.** The planner answers while the sliders move. It shows:
   - the estimated time, split into phases;
   - whether the image will be bit-exact;
