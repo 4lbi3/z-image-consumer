@@ -1073,11 +1073,13 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
 def convrot_component(snapshot, directory):
     """``directory`` when it holds a complete ConvRot transformer for ``snapshot``: its
     import complete with the rotation the runtime uses (``int8_component``), and, when the
-    model manager installed it, every file its record lists (``managed_complete``). None
-    otherwise. Whether Triton lets the planner use it is the caller's to check."""
+    model manager installed it, every file its record lists (``managed_complete``) and
+    none recorded as damaged. None otherwise; the engine's choice, and the planner's
+    command line's for ``--convrot-dir`` (third re-review of 0.2.0). Whether Triton lets the planner use it is the caller's to check."""
     directory = Path(directory)
     if int8_component(directory, rotate=256, snapshot=snapshot) is None or \
-            not managed_complete(Path(snapshot).parent, directory):
+            not managed_complete(Path(snapshot).parent, directory) or \
+            _resolved(directory) in damaged_directories(Path(snapshot).parent):
         return None
     return directory
 

@@ -48,6 +48,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 
 import torch
 
@@ -1335,7 +1336,8 @@ def main(argv=None):
     parser.add_argument("--no-lossless", action="store_true", help="plan with the bf16 weights only")
     parser.add_argument("--convrot-dir", type=Path,
                         help="performance: ConvRot's int8 transformer directory (SNAPSHOT-convrot/transformer), "
-                             "planned as if Triton were installed and checked (the engine plans it only then)")
+                             "checked as the engine checks it and planned as if Triton were installed and checked "
+                             "(the engine plans it only then)")
     parser.add_argument("--images", type=int, default=1,
                         help="a group of this many images run together (docs/multi-image.md)")
     parser.add_argument("--json", action="store_true")
@@ -1346,8 +1348,13 @@ def main(argv=None):
     from . import models
     found = models.planner_weights(args.snapshot, args.fp8_dir, args.lossless_dir, lossless=not args.no_lossless)
     found.dit.pop("convrot", None)
-    if args.convrot_dir:  # as given: planned as if Triton were checked
-        found.dit["convrot"] = args.convrot_dir
+    if args.convrot_dir:  # checked as the engine checks it; planned as if Triton were checked
+        convrot_dir = models.convrot_component(args.snapshot, args.convrot_dir)
+        if convrot_dir is None:  # third re-review of 0.2.0: an incomplete ConvRot was planned
+            print(f"--convrot-dir {args.convrot_dir}: not a complete ConvRot transformer for {args.snapshot} "
+                  "(docs/models.md); not planned", file=sys.stderr)
+        else:
+            found.dit["convrot"] = convrot_dir
     inventory, fp8, lossless, convrot = installed_inventories(args.snapshot, found)
     if inventory is None:
         print(f"no transformer or no text encoder installed for {args.snapshot} (docs/models.md)")

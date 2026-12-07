@@ -111,5 +111,50 @@ class StagedSpace(Interrupted):
         self.assertEqual(self.hub.ranges, [])
 
 
+class PlannerCommandLine(fixtures.ConvRotFixture):
+    """``python -m zimage_consumer.budget --convrot-dir``: the directory is checked as the
+    engine checks it (``models.convrot_component``); Triton is still taken as checked."""
+
+    def plan(self):
+        snapshot = self.root / S
+        machine = self.tmp / "profile.json"
+        synthetic.laptop().save(machine)
+        args = ["--snapshot", str(snapshot), "--machine", str(machine), "--mode", "performance",
+                "--size", "1024x1024", "--convrot-dir", str(self.directory), "--json"]
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            try:
+                budget.main(args)
+            except SystemExit as error:  # nothing else to plan: no transformer installed
+                return f"exit {error.code}: {output.getvalue().strip()}", errors.getvalue()
+        return json.loads(output.getvalue())["profile"]["dit"], errors.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.finish(self.manager.install(self.comp.id)).status, "done")
+        snapshot = self.root / S
+        base.write_bf16(snapshot / "text_encoder", names=("model.layers.0.weight", "model.layers.1.weight"))
+        (snapshot / "text_encoder/config.json").write_text('{"num_hidden_layers":3}', encoding="utf-8")
+        (snapshot / "vae/config.json").write_text(synthetic.inventory().vae_config, encoding="utf-8")
+
+    def test_an_incomplete_convrot_is_not_planned(self):
+        self.assertEqual(self.plan()[0], "convrot")
+        self.index.unlink()
+        next(iter(sorted(self.directory.glob("*.safetensors")))).unlink()
+        self.assertFalse(self.manager.registry.available(self.comp.id))
+        dit, errors = self.plan()
+        self.assertNotEqual(dit, "convrot")
+        self.assertIn("--convrot-dir", errors)
+
+    def test_a_convrot_whose_config_differs_is_not_planned(self):
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        self.config.write_text(json.dumps({**config, "n_layers": 0}), encoding="utf-8")
+        self.assertNotEqual(self.plan()[0], "convrot")
+
+    def test_a_convrot_recorded_as_damaged_is_not_planned(self):
+        self.manager.registry.record(self.comp.id, damaged={self.index.relative_to(self.root).as_posix(): "x"})
+        self.assertNotEqual(self.plan()[0], "convrot")
+
+
 if __name__ == "__main__":
     unittest.main()
