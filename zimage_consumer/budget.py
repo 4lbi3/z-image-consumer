@@ -577,7 +577,9 @@ class Infeasible(ValueError):
     def __init__(self, reason, needs):
         super().__init__(reason)
         self.reason = reason
-        self.needs = needs  # e.g. {"ram_GiB": 9.7} or {"vram_GiB": 3.2}
+        # e.g. {"ram_GiB": 9.7} or {"vram_GiB": 3.2}: the least, not rounded (the page rounds it
+        # up to its slider's step; rounded here it could fall below what the plan checks).
+        self.needs = needs
 
 
 def decode_plan(inventory, width, height, vae_limit):
@@ -976,12 +978,12 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
                   staging=STAGING, images=1, step_cache=()):
     if vram_gib * GiB > machine.device_total:
         raise Infeasible(f"VRAM: {vram_gib:g} GiB asked, the GPU has {machine.device_total / GiB:.1f} GiB",
-                         {"vram_GiB": round(machine.device_total / GiB, 2)})
+                         {"vram_GiB": machine.device_total / GiB})
     least = minimum_vram_gib(inventory, machine, width, height, caption_tokens, images, step_cache)
     if vram_gib < least:
         what = f"a group of {images} at " if images > 1 else ""
         raise Infeasible(f"VRAM: {what}{width}x{height} needs at least {math.ceil(least * 10) / 10:.1f} GiB "
-                         f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
+                         f"(one streamed transformer block plus the activations)", {"vram_GiB": least})
     probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
                      vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries, slots=slots or SLOTS,
                      staging=staging, images=images, step_cache=step_cache)
@@ -992,14 +994,14 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
         least = (machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB + inventory.vae.device_bytes
                  + _latent_bytes(width, height) + probe["decode_plan"]["scratch_peak_bytes"] * MiB + 128 * MiB)
         what = "exact decode" if vae_tiling == "exact" else "tiled decode"
-        raise Infeasible(f"VRAM: the {what} of {width}x{height} needs at least {least / GiB:.1f} GiB "
-                         f"(its largest cuDNN workspace)", {"vram_GiB": round(least / GiB, 2)})
+        raise Infeasible(f"VRAM: the {what} of {width}x{height} needs at least {math.ceil(least / GiB * 10) / 10:.1f} GiB "
+                         f"(its largest cuDNN workspace)", {"vram_GiB": least / GiB})
     fixed = probe["memory"]["ram_peak_MiB"] * MiB + RAM_MARGIN
     if ram_gib * GiB < fixed:
         decode = probe["memory"]["decode_host_MiB"] / 1024
         why = "the process without caches" + (f", {decode:.1f} GiB of it for the decode" if decode else "")
-        raise Infeasible(f"RAM: {width}x{height} needs at least {fixed / GiB:.1f} GiB ({why})",
-                         {"ram_GiB": round(fixed / GiB, 2)})
+        raise Infeasible(f"RAM: {width}x{height} needs at least {math.ceil(fixed / GiB * 10) / 10:.1f} GiB ({why})",
+                         {"ram_GiB": fixed / GiB})
     cache_budget = int(ram_gib * GiB - fixed)
     best = None
     relative, absolute = SLOT_MARGIN

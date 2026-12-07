@@ -56,6 +56,22 @@ class Cancelled(Exception):
     """The image was stopped between two denoising steps."""
 
 
+def error_line(error, limit=300):
+    """An error in one line for the page: its type and its first line, with the error it
+    wraps when it says only that another was raised (dynamo's ``BackendCompilerFailed``:
+    "backend='backend' raised:", the cause on the next line). Found in 0.2.0's re-review's
+    GPU check: ConvRot's failure showed as that first line alone, without its cause."""
+    def line(e):
+        text = str(e).strip()
+        return f"{type(e).__name__}: {text.splitlines()[0] if text else ''}".rstrip(": ")
+
+    shown = line(error)
+    inner = getattr(error, "inner_exception", None) or error.__cause__
+    if isinstance(inner, BaseException) and (str(error).strip().splitlines() or [""])[0].endswith(":"):
+        shown = f"{type(error).__name__}: {line(inner)}"
+    return shown[:limit]
+
+
 def generator(seed):
     """The CUDA generator of one image, seeded with its own seed (a group has one per image)."""
     return torch.Generator("cuda").manual_seed(seed)
@@ -370,7 +386,7 @@ class Engine:
         if not (getattr(error, "zic_compiled_block", False)
                 or type(error).__module__.startswith(("torch._dynamo", "torch._inductor", "triton"))):
             return False
-        self.convrot_error = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
+        self.convrot_error = error_line(error)
         if self.allowed is not None:
             self.allowed = {role: kinds - {"convrot"} for role, kinds in self.allowed.items()}
         return True
@@ -599,6 +615,7 @@ class Engine:
         with self.lock:
             self.busy = True
             try:
+                started = time.monotonic()
                 try:
                     return self._generate(request, progress, cancel)
                 except Exception as error:
@@ -608,10 +625,12 @@ class Engine:
                         # No other transformer to make it with (the performance pack
                         # alone): say so, with ConvRot's error and what helps.
                         raise self.missing(request.mode) from error
+                    failed = getattr(error, "zic_attempt", None) or {}
                 # ConvRot failed to compile or run here: planned again without it, once.
                 progress({"phase": "retry", "reason": self.convrot_error})
                 result = self._generate(request, progress, cancel)
                 result.plan["convrot_fallback"] = self.convrot_error
+                _whole_request(result, failed, time.monotonic() - started)
                 return result
             finally:
                 self.busy = False
@@ -662,9 +681,14 @@ class Engine:
             raise
         except BaseException as error:
             # A failure inside a phase may leave buffers bound: start over with a new runtime.
-            self.drop_runtime()
             if self._compile_failed(plan, error):
                 error.zic_convrot_failed = True
+                # This attempt's own figures, read before the retry resets the peaks and
+                # starts a new RSS sampler: the result reports the whole request.
+                rss.stop()
+                error.zic_attempt = {"seconds": {"total": round(time.monotonic() - started, 2)},
+                                     "memory": _peaks(rss)}
+            self.drop_runtime()
             raise
         finally:
             for handle in handles:
@@ -844,6 +868,43 @@ def _memory_report(report, rss):
             "torch_max_reserved_GiB": reserved,
             "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
             "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+
+
+PEAKS = ("gpu_peak_GiB", "torch_max_reserved_GiB", "torch_max_allocated_GiB", "process_rss_peak_GiB")
+
+
+def _peaks(rss):
+    """The peaks of an attempt so far (``_memory_report``'s), when it failed."""
+    reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
+    return {"gpu_peak_GiB": reserved, "torch_max_reserved_GiB": reserved,
+            "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+            "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+
+
+def _whole_request(result, failed, seconds):
+    """A request made twice (ConvRot failed, made again without it): ``result``'s figures
+    become the whole request's, and the attempt that made the image keeps its own.
+
+    ``seconds.total`` is the time since the first attempt started; ``seconds.load``,
+    ``encode``, ``denoise`` and ``decode`` stay those of the attempt that made the image.
+    ``memory``'s peaks are the largest of both attempts, ``measured_from`` says so. The
+    attempt that made the image is in ``seconds.last_attempt`` and ``memory.last_attempt``,
+    the failed one in ``failed_attempt`` (0.2.0's external re-review: the peaks and the
+    timer started again at the retry, and covered only the second attempt)."""
+    last_seconds = dict(getattr(result, "seconds", None) or {})
+    last_memory = dict(getattr(result, "memory", None) or {})
+    failed_memory = failed.get("memory") or {}
+    result.seconds = {**last_seconds, "total": round(seconds, 2), "attempts": 2,
+                      "failed_attempt": failed.get("seconds") or {}, "last_attempt": last_seconds}
+    memory = dict(last_memory)
+    for key in PEAKS:
+        values = [v for v in (last_memory.get(key), failed_memory.get(key)) if isinstance(v, (int, float))]
+        if values:
+            memory[key] = max(values)
+    memory["measured_from"] = ("before the first attempt's runtime: the whole request (ConvRot failed, the image "
+                               "was made again without it)")
+    memory.update({"attempts": 2, "failed_attempt": failed_memory, "last_attempt": last_memory})
+    result.memory = memory
 
 
 def _rss_gib():

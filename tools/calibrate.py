@@ -2,6 +2,8 @@
 
 usage: calibrate.py SNAPSHOT PROFILE.json [--name NAME] [--quick] [--disk-dir DIR]
 
+Without --disk-dir the disk is read on the installed transformer: bf16, else FP8, ConvRot or DF11.
+
 What it measures, in about two minutes:
 
 - the CUDA context (VRAM outside PyTorch's allocator) of this process alone: on Linux,
@@ -14,7 +16,9 @@ What it measures, in about two minutes:
 - with Triton and the ConvRot weights (docs/convrot.md): ConvRot's compiled block at a
   few sequence lengths, random int8 weights of the real shapes, and its compiles, with
   an empty inductor cache and from the cache on disk (``--no-convrot`` skips it; the
-  planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times);
+  planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times; so it
+  does when the block fails to compile or run here: the error is printed and kept in the
+  profile's ``measured.convrot_error``, and the rest of the measure goes on);
 - the full-frame VAE decode at a few sizes that fit in VRAM;
 - one real 512x512 image without caches, for what the pipeline adds around the
   phases and for the process RAM (``--quick`` skips it and keeps defaults; so does a
@@ -143,6 +147,9 @@ def measure_disk(directory, limit=4 * GiB):
     for name, ref in refs.items():
         if name.startswith("layers."):
             groups.setdefault(".".join(name.split(".")[:2]), []).append(ref)
+    if not groups:
+        raise SystemExit(f"no transformer blocks to read for the disk's speed in {directory}: give an installed "
+                         "transformer with --disk-dir (docs/models.md#calibration)")
     reader = Reader("direct")
     stats = Stats()
     # Blocks from the end of the model: the least likely to be in any OS cache.
@@ -431,22 +438,59 @@ def full_probe_missing(snapshot):
     return [name for name in ("transformer", "text_encoder") if bf16_component(snapshot, name) is None]
 
 
+class ConvRotProbeFailed(Exception):
+    """ConvRot's compiled block failed to compile or run here (Triton imports)."""
+
+
+DISK_KINDS = ("bf16", "fp8", "convrot", "lossless")  # the model manager's order (downloads._calibration_weights)
+
+
+def disk_directory(snapshot, convrot_dir=None):
+    """The installed transformer whose files are read for the disk's speed when
+    ``--disk-dir`` is not given: the snapshot's bf16 one, or else the FP8, ConvRot or
+    compressed (DF11) copy beside it, as the model manager picks it. ``(kind, directory)``,
+    or None when no transformer is complete (0.2.0's external re-review, finding 6: with
+    DF11 alone the bf16 directory was read, and had no blocks)."""
+    from zimage_consumer.models import planner_weights
+    found = planner_weights(snapshot, convrot_dir=convrot_dir).dit
+    return next(((kind, found[kind]) for kind in DISK_KINDS if kind in found), None)
+
+
 def measure_into(machine, snapshot, convrot_dir, measured=None):
-    """ConvRot's block and compiles into ``machine`` when Triton and its weights are there."""
+    """ConvRot's block and compiles into ``machine`` when Triton and its weights are there.
+
+    The probe is optional: when its block fails to compile or run (Triton imports, but
+    its compiler or a kernel fails), ``machine`` keeps ConvRot's defaults
+    (``budget.CONVROT_BLOCK_RATIO`` and the default compile times), the error goes into
+    ``measured["convrot_error"]``, and ``ConvRotProbeFailed`` is raised for the caller to
+    report (the general measure goes on: 0.2.0's external re-review, finding 5)."""
     from zimage_consumer.models import int8_component
+    if measured is None:
+        measured = machine.measured
     if int8_component(Path(convrot_dir) / "transformer", rotate=256) is None:
         print("ConvRot: weights not installed, not measured (the planner uses "
               f"{budget.CONVROT_BLOCK_RATIO} of the bf16 block)", flush=True)
         return False
-    result = measure_convrot(snapshot, [1056, 2080, 4128])
+    try:
+        result = measure_convrot(snapshot, [1056, 2080, 4128])
+    except Exception as error:
+        from zimage_consumer.engine import error_line
+        message = error_line(error)
+        measured.pop("convrot", None)
+        measured["convrot_error"] = message
+        try:
+            torch._dynamo.reset()  # nothing half-compiled stays for the measures after it
+        except Exception:
+            pass
+        torch.cuda.empty_cache()
+        raise ConvRotProbeFailed(message) from error
     if result is None:
         print("ConvRot: Triton not installed, not measured", flush=True)
         return False
     blocks = result["block_s_by_tokens"]
     machine.convrot_block_a, machine.convrot_block_b = fit_power(list(blocks.items()))
     machine.compile_s, machine.compile_cached_s = result["compile_s"], result["compile_cached_s"]
-    if measured is None:
-        measured = machine.measured
+    measured.pop("convrot_error", None)
     measured["convrot"] = result
     print("ConvRot block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items())
           + f"; a compile {result['compile_s']:.1f} s, {result['compile_cached_s']:.1f} s from the cache on disk",
@@ -476,7 +520,11 @@ def main():
     convrot_dir = args.convrot_dir or Path(str(args.snapshot) + "-convrot")
     if args.convrot_only:
         machine = budget.Machine.load(args.profile)
-        if not measure_into(machine, args.snapshot, convrot_dir):
+        try:
+            measured = measure_into(machine, args.snapshot, convrot_dir)
+        except ConvRotProbeFailed as error:  # the profile is left as it was
+            raise SystemExit(f"ConvRot's compiled block failed here, not measured: {error}") from None
+        if not measured:
             raise SystemExit("ConvRot's compiled block was not measured (Triton, or its weights, missing)")
         machine.save(args.profile)
         return
@@ -496,8 +544,14 @@ def main():
         print(f"the real image needs the bf16 {' and '.join(missing)}, not installed: measuring without it "
               "(--quick; the process RAM and the per-step overheads keep their defaults)", flush=True)
         args.quick = True
+    disk = None
+    if args.disk_dir is None:  # said before any measure, as the docs promise (docs/models.md#calibration)
+        disk = disk_directory(args.snapshot, convrot_dir)
+        if disk is None:
+            raise SystemExit(f"no transformer is installed beside {args.snapshot} (bf16, FP8, ConvRot or DF11) to "
+                             "read for the disk's speed: install one, or give its directory with --disk-dir")
 
-    before = device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
+    before =device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
     machine = budget.Machine(name=args.name)
     total, context, method = measure_context(before)
     measured = {"device": torch.cuda.get_device_name(0), "platform": platform.platform(), "torch": torch.__version__,
@@ -515,15 +569,27 @@ def main():
         print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16", flush=True)
     print(f"host to device {machine.h2d_Bps / 1e9:.1f} GB/s, pinning {pin:.2f} s/GiB", flush=True)
 
-    machine.disk_Bps = measure_disk(args.disk_dir or args.snapshot / "transformer")
-    print(f"disk (unbuffered) {machine.disk_Bps / 1e9:.2f} GB/s", flush=True)
+    if args.disk_dir is not None:
+        disk_kind, disk_dir = "given", args.disk_dir
+    else:
+        disk_kind, disk_dir = disk
+    measured["disk_weights"] = disk_kind
+    machine.disk_Bps = measure_disk(disk_dir)
+    print(f"disk (unbuffered, the {disk_kind} transformer's files) {machine.disk_Bps / 1e9:.2f} GB/s", flush=True)
 
     tokens = [1056, 2080, 4128, 6176, 9344, 12416, 16512]
     blocks = measure_blocks(args.snapshot, tokens)
     machine.block_a, machine.block_b = fit_power(list(blocks.items()))
     print("transformer block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items()), flush=True)
     if not args.no_convrot:
-        measure_into(machine, args.snapshot, convrot_dir, measured)
+        try:
+            measure_into(machine, args.snapshot, convrot_dir, measured)
+        except ConvRotProbeFailed as error:
+            # Optional: the profile is still written, or the server would stay in setup
+            # mode with healthy weights (0.2.0's external re-review, finding 5).
+            print(f"ConvRot: its compiled block failed here, not measured ({error}); the profile keeps "
+                  f"ConvRot's defaults ({budget.CONVROT_BLOCK_RATIO} of the bf16 block, the default compile "
+                  "times), and the measure goes on", flush=True)
 
     # Only sizes far from the VRAM limit: close to it cuDNN falls back to another
     # algorithm and the time is no longer the full-frame decode's.

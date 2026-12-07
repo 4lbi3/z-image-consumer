@@ -81,6 +81,21 @@ Three things are kept free beside the activations, in the planner and in the run
 
 ConvRot is planned only when the manager's Triton check passed with the PyTorch and Triton installed now, and when this process can use it ([models.md](models.md#the-planner-and-the-engine-see-only-installed-components)). Without it the performance mode plans what else is installed: the FP8 transformer if present (an extra of the pack), otherwise the exact weights (bf16 or DF11), still with the step cache and the tiled decode. A ConvRot image that fails in its compiled blocks (the compile, or a Triton kernel when it first runs or autotunes; out of memory excepted) takes ConvRot out of the plans until the server restarts. When another transformer is installed (bf16, DF11 or FP8), the image is planned and made again once without ConvRot (progress phase `retry`; the result's plan says `convrot_fallback`). With the performance pack alone there is none: the image is refused with ConvRot's error, and the page and the command line say to install another transformer in Models or to restart the server to try ConvRot again. PyTorch decides once per process whether Triton is there, so a Triton installed from the page is used after a restart; the page says so.
 
+**A retry's figures cover the whole request.** When the image is made again without ConvRot, its result (the PNG's metadata, the page's job) reports the request, both attempts included:
+
+| Field | What it is |
+|---|---|
+| `seconds.total` | from the first attempt's start to the image: the failed attempt, the retry's plan and runtime, and the image |
+| `seconds.load`, `encode`, `denoise`, `decode` | the phases of the attempt that made the image |
+| `seconds.attempts` | 2 |
+| `seconds.failed_attempt.total` | the failed attempt alone, from its start to its error |
+| `seconds.last_attempt` | the attempt that made the image, with its own `total` |
+| `memory.gpu_peak_GiB`, `torch_max_reserved_GiB`, `torch_max_allocated_GiB`, `process_rss_peak_GiB` | the largest of both attempts; `memory.measured_from` says "before the first attempt's runtime: the whole request" |
+| `memory.failed_attempt` | the failed attempt's peaks, read when it failed, before the retry resets PyTorch's peak counters and starts a new RSS sampler |
+| `memory.last_attempt` | the attempt that made the image, as an image made at once reports it |
+
+An image made at once reports as before. (Found in 0.2.0's external re-review: the timer, the RSS sampler and PyTorch's peaks started again at the retry, so the figures were the second attempt's alone, without saying so.)
+
 ### Measured on the laptop
 
 RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack downloaded from the page into an empty models directory, then Triton installed, checked and measured from the page. `tools/release_perf_check.py matrix`: three sizes (the corpus's hanfu-512-s42, hanfu-1024-s42, neon_sign-wide-s42 at 1344×768) under three budgets, each request twice in one process, with an empty inductor cache at the start. Seconds from the request to the image, measured (predicted); the first image of each size includes its compiles. Evidence in [evidence/release-perf](evidence/release-perf/) (`matrix.jsonl`).

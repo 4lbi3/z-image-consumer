@@ -67,6 +67,18 @@ These fixes in the model manager have tests that fail on the candidate (`e59ed15
 - **Measure with DF11 only.** With DF11 as the only transformer, Measure runs the quick measure (no real image, whose runtime needs the bf16 weights). It used to fail, so a new computer could not finish its setup.
 - **ConvRot's config and index.** The registry now records, verifies and repairs the `config.json` and the index the import writes. Without its config, ConvRot used to stay available and pass Verify, and the engine could not start with the performance pack alone. Repair writes those two files again without downloading 6.2 GB.
 
+## Fixed after the external re-review: the measure, the Least preset and a retry's figures
+
+The external re-review of the candidate (`85d144a`) asked for more changes. These have tests that fail on `85d144a` ([evidence](evidence/rereview-fixes/README.md)):
+
+- **A failed ConvRot probe.** When Triton imports but ConvRot's block fails to compile, Measure now writes the profile anyway: the other measures are kept, ConvRot keeps its defaults, and the error is printed and kept in the profile. It used to stop before writing `profile.json`, and the server stayed in setup mode even with healthy bf16 weights.
+- **`tools/calibrate.py` by hand with DF11 only.** Without `--disk-dir` it now reads the disk on the installed transformer (bf16, else FP8, ConvRot or DF11), as [models.md](models.md#calibration) says. It used to read the empty bf16 directory and stop on `max() iterable argument is empty`.
+- **The Least preset at any size.** The planner's minimum VRAM and RAM are no longer rounded to two decimals, so the page's rounding up to the slider's step always fits. At 1008², 1312² and 1648² with ConvRot alone the preset used to set 0.1 GiB of VRAM too little.
+- **A ConvRot retry's figures.** When an image is made again without ConvRot, its time runs from the first start, and its peaks are the largest of both attempts. The attempt that made the image keeps its own figures, labelled `last_attempt` ([performance.md](performance.md#triton-and-without-it)). They used to be the second attempt's alone, without saying so.
+- **Negative controls.** Three of `tools/negative_controls.py`'s fragments (M2, C6, C12) no longer matched the source. They match again, and each is caught.
+- **ConvRot's error says its cause.** A compile failure reached the page as dynamo's first line alone, `BackendCompilerFailed: backend='backend' raised:`; the refusal and the Models panel now give the error it wraps. Found in the GPU check below.
+- **The first start with the performance pack alone, on the laptop.** From an empty models directory, the page's model manager installed the pack (14.43 GB in 234 s), checked Triton and measured the computer; the server then left setup mode. A 1024² performance image took 42.7 s with its first compile (49.6 s planned) and 12.9 s after it (14.1 s planned), within 5.5 GiB of VRAM and 8 GiB of RAM. With ConvRot's compile failing, the image is refused with its cause and what helps ([evidence](evidence/rereview-fixes/README.md#the-first-start-with-the-performance-pack-alone)).
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
@@ -75,6 +87,7 @@ These fixes in the model manager have tests that fail on the candidate (`e59ed15
   - A Triton installed from the page is used after a server restart. The page says so.
 - **ConvRot's pixels depend on its compile.** Two cold compiles of the same code and weights gave two different images of hanfu-1024-s42 (`7bcd2fc2…` and `be127e1e…`). Inductor likely chooses some kernels by timing them. One compile cache always gives the same pixels, in every process. The performance mode does not promise bits ([release-fixes](evidence/release-fixes/README.md)).
 - **Compile times.** The first image of each size pays its compile: about 10 s per graph cold, 0.6 s from the disk cache. The process's start cost (2.5 s) is a default, not yet measured by `tools/calibrate.py`.
+- **The decode's time on a 6 GB card.** The measure fits the full-frame decode on the sizes that fit 60% of the free VRAM: on the laptop, 512² and 768² only. In the re-review's GPU check the exact decode of 1024² took 2.2 s against 0.84 s planned; the totals stayed below the plan ([evidence](evidence/rereview-fixes/README.md#two-1024-images-the-plan-against-the-measure)).
 - **Where the performance profiles were measured.** They were measured on the laptop only. The VAST was not rerun with ConvRot and the step cache. The FP8 fallback without Triton ran on the laptop in r4 (one image, 31.3 s at 4.0 / 6 GiB), not in the release-perf matrix.
 - **The model manager's layout.** The manager installs into the default layout only: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. With other directories, `serve` turns its installs off.
 - **Our own Hugging Face repository** for the converted files does not exist yet. FP8, DF11 and the bf16 cast are made locally, and ConvRot is Comfy-Org's file pinned by its SHA-256.
