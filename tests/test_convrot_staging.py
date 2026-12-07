@@ -111,6 +111,63 @@ class StagedSpace(Interrupted):
         self.assertEqual(self.hub.ranges, [])
 
 
+class ConversionSources(fixtures.Isolated):
+    """The same kind of reuse in a conversion: the bf16 component it reads, and the base
+    file it copies, are hashed against their pinned digests before it runs, so a byte
+    changed in place since their install is not converted and recorded as made here."""
+
+    def setUp(self):
+        super().setUp()
+        text, hub = fixtures.text_fixture(self.tmp, names=("model.layers.{i}.mlp.weight",))
+        config = json.dumps({"num_hidden_layers": 2}).encode()
+        hub["text_encoder/config.json"] = config
+        base_comp = models.Component("base", "Base", "base", "base", None, S, (
+            models.File(f"{S}/text_encoder/config.json", len(config), base.sha256(config),
+                        remote="text_encoder/config.json"),), (models.Source("hub", fixtures.REPO, fixtures.REVISION),),
+            len(config))
+        # The catalog's FP8 text encoder, with the fixture's two shards.
+        self.fp8 = replace(models.component("text-encoder-fp8"), files=models._made(
+            f"{S}-fp8/text_encoder", (("model-00001-of-00002.safetensors", None),
+                                       ("model-00002-of-00002.safetensors", None), ("config.json", None),
+                                       ("CONVERSION_FP8.json", None))))
+        self.use(base_comp, text, self.fp8)
+        self.serve(hub)
+        self.text = text
+        self.assertEqual(self.finish(self.manager.install("base")).status, "done")
+        self.assertEqual(self.finish(self.manager.install(text.id)).status, "done")
+
+    def change_byte(self, path):
+        data = bytearray(path.read_bytes())
+        data[-1] ^= 1  # a tensor's last byte: header and length kept
+        path.write_bytes(bytes(data))
+
+    def convert(self):
+        with mock.patch.object(self.manager, "_run", side_effect=AssertionError("the conversion ran")):
+            return self.finish(self.manager.install(self.fp8.id))
+
+    def test_a_source_shard_changed_in_place_is_not_converted(self):
+        self.change_byte(self.manager.registry.path(self.text.files[0]))
+        task = self.convert()
+        self.assertEqual(task.status, "failed")
+        self.assertNotIn("the conversion ran", task.error)
+        self.assertIn(self.text.id, task.error)
+        self.assertIn(self.text.files[0].path, self.manager.registry.damaged().get(self.text.id, {}))
+        self.assertFalse(self.manager.registry.available(self.text.id))
+
+    def test_a_base_config_changed_in_place_is_not_copied(self):
+        config = self.manager.registry.snapshot / "text_encoder" / "config.json"
+        config.write_bytes(config.read_bytes().replace(b"2", b"1"))
+        task = self.convert()
+        self.assertEqual(task.status, "failed")
+        self.assertNotIn("the conversion ran", task.error)
+        self.assertIn("base", self.manager.registry.damaged())
+
+    def test_intact_sources_are_converted(self):
+        task = self.finish(self.manager.install(self.fp8.id), timeout=120)
+        self.assertEqual(task.status, "done", task.error)
+        self.assertTrue(self.manager.registry.available(self.fp8.id))
+
+
 class PlannerCommandLine(fixtures.ConvRotFixture):
     """``python -m zimage_consumer.budget --convrot-dir``: the directory is checked as the
     engine checks it (``models.convrot_component``); Triton is still taken as checked."""

@@ -441,6 +441,7 @@ class Manager:
                 # Priced as a local repair when it was asked for, perhaps: the import's
                 # downloads and output need their room (re-review of 0.2.0, finding 3).
                 self._check_disk_from(task, comp, reason=f"{comp.id}: the whole import runs", full=True)
+                self._check_sources(task, comp, source.requires)
                 self._install_import(task, comp, source)
             else:
                 self._install_files(task, comp, source)
@@ -448,6 +449,7 @@ class Manager:
             if local:  # priced as its config alone: the conversion needs its source and its room
                 self._requirements(comp, source.requires)
                 self._check_disk_from(task, comp, reason=f"{comp.id}: the whole conversion runs", full=True)
+            self._check_sources(task, comp, source.requires)
             with self._exclusive(task, drop=True):  # a tool that holds GBs of weights in RAM
                 task.phase = "convert"
                 self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
@@ -485,6 +487,45 @@ class Manager:
         missing = [r for r in requires if not self.registry.available(r)]
         if missing:
             raise Refused(f"{comp.id} needs {', '.join(missing)} first")
+
+    def _check_sources(self, task, comp, ids, paths=None):
+        """The installed files a conversion or an import reads (those of the components
+        ``ids``; ``paths``: only these), hashed against their pinned digests before it runs.
+        Their install checked them, but a byte may have changed in place since, at the same
+        length, and the copy made from them would be recorded as made here and pass every
+        Verify after (the third re-review of 0.2.0 found it for ConvRot's staged source).
+        A file that differs is recorded as damaged and moved aside, as Verify does, and the
+        task fails: Install repairs that component first."""
+        for id_ in ids:
+            required = component(id_)
+            bad = {}
+            for file in required.files:
+                if file.path.startswith(STAGING) or not (file.sha256 or file.git_blob) or                         (paths is not None and file.path not in paths):
+                    continue
+                path = self.registry.path(file)
+                if not path.is_file():
+                    continue  # the requirement is available: what is not there is not read
+                task.phase, task.file = "check", file.path
+                task.file_done, task.file_total = 0, path.stat().st_size
+                self.changed()
+
+                def seen(count):
+                    task.file_done += count
+
+                if file.sha256:
+                    actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
+                    expected = file.sha256
+                else:
+                    actual, expected = models.git_blob_sha1(path), file.git_blob
+                if actual != expected:
+                    bad[file.path] = f"digest {actual[:12]}… differs from {expected[:12]}…"
+            if bad:
+                self.registry.record(required.id, damaged=bad, verified=None)
+                with self._lock(required.id):
+                    self._quarantine(task, required, bad)
+                raise VerifyError("; ".join(f"{path}: {problem}" for path, problem in bad.items())
+                                  + f". {required.id} is marked damaged and was not used for {comp.id}: "
+                                  f"Install repairs it")
 
     def _arguments(self, args):
         return [a.format(snapshot=str(self.registry.snapshot), models=str(self.registry.root)) for a in args]
@@ -665,6 +706,9 @@ class Manager:
                 return False
             checked.add(file.path)
         task.phase = "install"
+        config = f"{models.SNAPSHOT}/{models.ROLES[comp.role]}/config.json"
+        if any(self.registry.path(f).name == "config.json" for f in rewrite):
+            self._check_sources(task, comp, ("base",), paths={config})  # the bytes copied
         for file in rewrite:
             path = self.registry.path(file)
             if path.name == "config.json":

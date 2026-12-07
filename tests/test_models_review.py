@@ -102,14 +102,15 @@ def cast_fixture(tmp, shards=2):
     return comp, hub
 
 
-def text_fixture(tmp):
-    """A text encoder installed as it is downloaded: two bf16 shards and their index."""
+def text_fixture(tmp, names=("model.layers.{i}.w",)):
+    """A text encoder installed as it is downloaded: two bf16 shards and their index.
+    ``names``: the tensors of shard ``i`` (a conversion quantizes only ``.weight`` matrices)."""
     source = tmp / "hub-text"
     source.mkdir(parents=True)
     weight_map, hub, files = {}, {}, []
     for i in (1, 2):
         shard = f"model-{i:05d}-of-00002.safetensors"
-        tensors = {f"model.layers.{i}.w": torch.full((8, 8), float(i), dtype=torch.bfloat16)}
+        tensors = {name.format(i=i): torch.full((8, 8), float(i), dtype=torch.bfloat16) for name in names}
         save_file(tensors, str(source / shard), metadata={"format": "pt"})
         weight_map.update({name: shard for name in tensors})
         data = (source / shard).read_bytes()
