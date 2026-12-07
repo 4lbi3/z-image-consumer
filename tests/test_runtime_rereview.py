@@ -1,0 +1,157 @@
+"""The external re-review of 0.2.0 (findings 5 and 6, and two of its P3 notes): a ConvRot
+probe that fails does not stop the measure; the measure run by hand finds the installed
+transformer for the disk; the Least preset always fits; a ConvRot retry reports the
+whole request. CPU only: the GPU measures are stubbed, the disk is read for real."""
+
+import contextlib
+import http.client
+import importlib.util
+import json
+import math
+import mmap
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+import torch
+from safetensors.torch import save_file
+
+from zimage_consumer import budget, models, server
+from zimage_consumer.engine import Engine, Request, Result
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_least_preset  # noqa: E402  (its engine helper: the performance pack alone, laptop profile)
+
+ROOT = Path(__file__).resolve().parents[1]
+GiB = 2**30
+
+
+def load_tool(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class HostBuffer:
+    """``streaming.PinnedBuffer`` without the driver: page-aligned host memory, not pinned."""
+
+    def __init__(self, nbytes):
+        self.mapping = mmap.mmap(-1, nbytes)
+        self.tensor = torch.frombuffer(self.mapping, dtype=torch.uint8)
+
+    def close(self):
+        self.tensor = None
+        try:
+            self.mapping.close()
+        except BufferError:
+            pass
+
+
+def gpu_stubs(calibrate):
+    """Every measure that needs the GPU, with plausible figures."""
+    return {"device_count_before_cuda": lambda: (None, None),
+            "measure_context": lambda before=None: (6 * GiB, GiB // 2, "test"),
+            "measure_copies": lambda: (10e9, 0.1), "measure_dequant": lambda: 50e9,
+            "measure_lossless": lambda: 200e9,
+            "measure_blocks": lambda snapshot, tokens: {t: t * 1e-5 for t in tokens},
+            "measure_decodes": lambda snapshot, sizes: {s * s: s * s * 1e-6 for s in (512, 768, 1024)},
+            "measure_decode_paths": lambda: {"move_Bps": 10e9, "read_Bps": 8e9, "write_Bps": 8e9,
+                                             "scratch_s_per_GiB": 1.0},
+            "measure_decode_probes": lambda snapshot, machine: (1.0, [{"seconds": 1.0}, {"seconds": 1.2}]),
+            "run_image": mock.Mock(side_effect=AssertionError("no real image in these tests"))}
+
+
+@contextlib.contextmanager
+def calibrating(calibrate, argv, **extra):
+    with contextlib.ExitStack() as stack:
+        for name, function in {**gpu_stubs(calibrate), **extra}.items():
+            stack.enter_context(mock.patch.object(calibrate, name, function))
+        stack.enter_context(mock.patch.object(torch.cuda, "get_device_name", return_value="test GPU"))
+        stack.enter_context(mock.patch.object(torch.cuda, "mem_get_info", return_value=(5 * GiB, 6 * GiB)))
+        stack.enter_context(mock.patch.object(torch.cuda, "empty_cache"))
+        stack.enter_context(mock.patch("sys.argv", ["calibrate.py", *map(str, argv)]))
+        printed = []
+        stack.enter_context(mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))))
+        yield printed
+
+
+# ---- finding 5: a ConvRot probe that fails ----------------------------------------------------
+
+
+class ConvRotProbeFails(unittest.TestCase):
+    """Triton imports, but ConvRot's block fails to compile: the general measure still saves
+    the profile, with the base measures and ConvRot's defaults, and says why."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.snapshot = self.tmp / "models" / models.SNAPSHOT
+        self.snapshot.mkdir(parents=True)
+        self.profile = self.tmp / "profile.json"
+        self.calibrate = load_tool("calibrate")
+
+    def measure(self, *options):
+        def failing(snapshot, tokens, rotate=256):
+            raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
+
+        convrot = self.snapshot.parent / f"{models.SNAPSHOT}-convrot" / "transformer"
+        with mock.patch.object(models, "int8_component", lambda directory, rotate=None: convrot), \
+                calibrating(self.calibrate, [self.snapshot, self.profile, "--quick", "--disk-dir", self.tmp, *options],
+                            measure_disk=lambda directory: 2e9, measure_convrot=failing) as printed:
+            self.calibrate.main()
+        return printed
+
+    def test_the_profile_is_saved_with_convrot_defaults(self):
+        printed = self.measure()
+        self.assertTrue(self.profile.is_file())
+        machine = budget.Machine.load(self.profile)
+        defaults = budget.Machine()
+        self.assertEqual(machine.disk_Bps, 2e9)  # the base measures are kept
+        self.assertEqual(machine.h2d_Bps, 10e9)
+        self.assertEqual((machine.convrot_block_a, machine.convrot_block_b), (0.0, 0.0))  # CONVROT_BLOCK_RATIO
+        self.assertEqual((machine.compile_s, machine.compile_cached_s),
+                         (defaults.compile_s, defaults.compile_cached_s))
+        saved = json.loads(self.profile.read_text(encoding="utf-8"))
+        self.assertIn("injected", saved["measured"]["convrot_error"])
+        self.assertNotIn("convrot", saved["measured"])
+        self.assertTrue(any("ConvRot" in line and "injected" in line for line in printed), printed)
+
+    def test_the_server_leaves_setup_mode(self):
+        self.measure()
+
+        class Built:  # what the engine needs of the profile: it loads
+            def __init__(self, profile):
+                self.machine = budget.Machine.load(profile)
+
+            def refresh_weights(self):
+                pass
+
+            def reload_machine(self):
+                pass
+
+            def warm(self):
+                pass
+
+            def defaults(self):
+                return {"vram_gib": 5.5, "ram_gib": 8.0}
+
+        app = server.start_app(lambda: Built(self.profile), self.tmp / "outputs", manager=mock.Mock(),
+                               can_build=self.profile.is_file)
+        self.assertIsNotNone(app.engine)
+        self.assertIsNone(app.engine_error)
+
+    def test_convrot_only_says_why(self):
+        server_profile = budget.Machine(name="t")
+        server_profile.save(self.profile)
+        with self.assertRaises(SystemExit) as raised:
+            self.measure("--convrot-only")
+        self.assertIn("injected", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

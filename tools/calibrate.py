@@ -14,7 +14,9 @@ What it measures, in about two minutes:
 - with Triton and the ConvRot weights (docs/convrot.md): ConvRot's compiled block at a
   few sequence lengths, random int8 weights of the real shapes, and its compiles, with
   an empty inductor cache and from the cache on disk (``--no-convrot`` skips it; the
-  planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times);
+  planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times; so it
+  does when the block fails to compile or run here: the error is printed and kept in the
+  profile's ``measured.convrot_error``, and the rest of the measure goes on);
 - the full-frame VAE decode at a few sizes that fit in VRAM;
 - one real 512x512 image without caches, for what the pipeline adds around the
   phases and for the process RAM (``--quick`` skips it and keeps defaults; so does a
@@ -431,22 +433,44 @@ def full_probe_missing(snapshot):
     return [name for name in ("transformer", "text_encoder") if bf16_component(snapshot, name) is None]
 
 
+class ConvRotProbeFailed(Exception):
+    """ConvRot's compiled block failed to compile or run here (Triton imports)."""
+
+
 def measure_into(machine, snapshot, convrot_dir, measured=None):
-    """ConvRot's block and compiles into ``machine`` when Triton and its weights are there."""
+    """ConvRot's block and compiles into ``machine`` when Triton and its weights are there.
+
+    The probe is optional: when its block fails to compile or run (Triton imports, but
+    its compiler or a kernel fails), ``machine`` keeps ConvRot's defaults
+    (``budget.CONVROT_BLOCK_RATIO`` and the default compile times), the error goes into
+    ``measured["convrot_error"]``, and ``ConvRotProbeFailed`` is raised for the caller to
+    report (the general measure goes on: 0.2.0's external re-review, finding 5)."""
     from zimage_consumer.models import int8_component
+    if measured is None:
+        measured = machine.measured
     if int8_component(Path(convrot_dir) / "transformer", rotate=256) is None:
         print("ConvRot: weights not installed, not measured (the planner uses "
               f"{budget.CONVROT_BLOCK_RATIO} of the bf16 block)", flush=True)
         return False
-    result = measure_convrot(snapshot, [1056, 2080, 4128])
+    try:
+        result = measure_convrot(snapshot, [1056, 2080, 4128])
+    except Exception as error:
+        message = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
+        measured.pop("convrot", None)
+        measured["convrot_error"] = message
+        try:
+            torch._dynamo.reset()  # nothing half-compiled stays for the measures after it
+        except Exception:
+            pass
+        torch.cuda.empty_cache()
+        raise ConvRotProbeFailed(message) from error
     if result is None:
         print("ConvRot: Triton not installed, not measured", flush=True)
         return False
     blocks = result["block_s_by_tokens"]
     machine.convrot_block_a, machine.convrot_block_b = fit_power(list(blocks.items()))
     machine.compile_s, machine.compile_cached_s = result["compile_s"], result["compile_cached_s"]
-    if measured is None:
-        measured = machine.measured
+    measured.pop("convrot_error", None)
     measured["convrot"] = result
     print("ConvRot block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items())
           + f"; a compile {result['compile_s']:.1f} s, {result['compile_cached_s']:.1f} s from the cache on disk",
@@ -476,7 +500,11 @@ def main():
     convrot_dir = args.convrot_dir or Path(str(args.snapshot) + "-convrot")
     if args.convrot_only:
         machine = budget.Machine.load(args.profile)
-        if not measure_into(machine, args.snapshot, convrot_dir):
+        try:
+            measured = measure_into(machine, args.snapshot, convrot_dir)
+        except ConvRotProbeFailed as error:  # the profile is left as it was
+            raise SystemExit(f"ConvRot's compiled block failed here, not measured: {error}") from None
+        if not measured:
             raise SystemExit("ConvRot's compiled block was not measured (Triton, or its weights, missing)")
         machine.save(args.profile)
         return
@@ -523,7 +551,14 @@ def main():
     machine.block_a, machine.block_b = fit_power(list(blocks.items()))
     print("transformer block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items()), flush=True)
     if not args.no_convrot:
-        measure_into(machine, args.snapshot, convrot_dir, measured)
+        try:
+            measure_into(machine, args.snapshot, convrot_dir, measured)
+        except ConvRotProbeFailed as error:
+            # Optional: the profile is still written, or the server would stay in setup
+            # mode with healthy weights (0.2.0's external re-review, finding 5).
+            print(f"ConvRot: its compiled block failed here, not measured ({error}); the profile keeps "
+                  f"ConvRot's defaults ({budget.CONVROT_BLOCK_RATIO} of the bf16 block, the default compile "
+                  "times), and the measure goes on", flush=True)
 
     # Only sizes far from the VRAM limit: close to it cuDNN falls back to another
     # algorithm and the time is no longer the full-frame decode's.
