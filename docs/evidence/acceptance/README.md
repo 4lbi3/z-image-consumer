@@ -118,3 +118,7 @@ empties the cache at the start of the transformer phase.
 The other matrices (exact, performance, decoder) were not run again: since `ffd11ee` the
 runtime changed only in when the allocator's cache is emptied and in how pinned buffers are
 released, which the budget matrix and the laptop checks exercise.
+
+## Before 0.2.0: regression check of `experimental` (r3)
+
+Exact mode on `experimental` (`07b8350` plus one fix, `8b4cd91`) was checked on the VAST. The check covered the budget matrix, the lossless transformer, groups, slots and the model manager's paths, and every image compared kept the reference bits. One bug was found and fixed: a race in the model manager. See [r3/README.md](r3/README.md).

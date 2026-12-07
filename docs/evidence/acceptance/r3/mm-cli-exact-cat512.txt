@@ -1,0 +1,11 @@
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1056 tokens
+  RAM cache: 5.2 GiB (15 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.7 GiB
+  time: 19 s = encode 2.0 + denoise 8.8 (step 0.79, disk) + decode 0.3
+  building the runtime
+  encoding the prompt
+  step 0/8     4.9 s  step 1/8    11.0 s  step 2/8    11.7 s  step 3/8    12.4 s  step 4/8    13.2 s  step 5/8    13.9 s  step 6/8    14.6 s  step 7/8    15.3 s  step 8/8    16.1 s
+  decoding
+r3/mm-out/exact-cat512/20261207-153244-42.png  16.7 s (predicted 19 s)  exact  pixels 31a4c8349324b0b4

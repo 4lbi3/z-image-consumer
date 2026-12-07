@@ -1,0 +1,5 @@
+ok   format is compress.FORMAT
+ok   tensors equal the evidence's record
+ok   layout equals the evidence's record
+ok   the planner accepts the copy
+format zic-lossless-bf16/1 tensors 521

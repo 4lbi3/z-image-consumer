@@ -1,0 +1,56 @@
+context_refiner.0         13 tensors  ratio 0.6673  slot + 50.0 MiB  IDENTICAL
+context_refiner.1         13 tensors  ratio 0.6674  slot + 50.0 MiB  IDENTICAL
+layers.0                  15 tensors  ratio 0.6711  slot + 50.1 MiB  IDENTICAL
+layers.1                  15 tensors  ratio 0.6704  slot + 50.2 MiB  IDENTICAL
+layers.2                  15 tensors  ratio 0.6700  slot + 50.2 MiB  IDENTICAL
+layers.3                  15 tensors  ratio 0.6702  slot + 50.3 MiB  IDENTICAL
+layers.4                  15 tensors  ratio 0.6696  slot + 50.4 MiB  IDENTICAL
+layers.5                  15 tensors  ratio 0.6698  slot + 50.3 MiB  IDENTICAL
+layers.6                  15 tensors  ratio 0.6700  slot + 50.2 MiB  IDENTICAL
+layers.7                  15 tensors  ratio 0.6697  slot + 50.2 MiB  IDENTICAL
+layers.8                  15 tensors  ratio 0.6696  slot + 50.2 MiB  IDENTICAL
+layers.9                  15 tensors  ratio 0.6695  slot + 50.1 MiB  IDENTICAL
+layers.10                 15 tensors  ratio 0.6695  slot + 50.1 MiB  IDENTICAL
+layers.11                 15 tensors  ratio 0.6695  slot + 50.2 MiB  IDENTICAL
+layers.12                 15 tensors  ratio 0.6693  slot + 50.2 MiB  IDENTICAL
+layers.13                 15 tensors  ratio 0.6695  slot + 50.2 MiB  IDENTICAL
+layers.14                 15 tensors  ratio 0.6693  slot + 50.2 MiB  IDENTICAL
+layers.15                 15 tensors  ratio 0.6691  slot + 50.1 MiB  IDENTICAL
+layers.16                 15 tensors  ratio 0.6700  slot + 50.2 MiB  IDENTICAL
+layers.17                 15 tensors  ratio 0.6694  slot + 50.1 MiB  IDENTICAL
+layers.18                 15 tensors  ratio 0.6695  slot + 50.1 MiB  IDENTICAL
+layers.19                 15 tensors  ratio 0.6698  slot + 50.1 MiB  IDENTICAL
+layers.20                 15 tensors  ratio 0.6696  slot + 50.1 MiB  IDENTICAL
+layers.21                 15 tensors  ratio 0.6697  slot + 50.1 MiB  IDENTICAL
+layers.22                 15 tensors  ratio 0.6698  slot + 50.2 MiB  IDENTICAL
+layers.23                 15 tensors  ratio 0.6706  slot + 50.3 MiB  IDENTICAL
+layers.24                 15 tensors  ratio 0.6713  slot + 50.3 MiB  IDENTICAL
+layers.25                 15 tensors  ratio 0.6727  slot + 50.3 MiB  IDENTICAL
+layers.26                 15 tensors  ratio 0.6741  slot + 50.3 MiB  IDENTICAL
+layers.27                 15 tensors  ratio 0.6764  slot + 50.3 MiB  IDENTICAL
+layers.28                 15 tensors  ratio 0.6783  slot + 50.3 MiB  IDENTICAL
+layers.29                 15 tensors  ratio 0.6767  slot + 50.3 MiB  IDENTICAL
+noise_refiner.0           15 tensors  ratio 0.6717  slot + 51.2 MiB  IDENTICAL
+noise_refiner.1           15 tensors  ratio 0.6777  slot + 51.8 MiB  IDENTICAL
+{"unit": "layers.15", "decode_ms": 3.996, "decode_GBps_out": 90.5, "h2d_bf16_ms": 27.45, "h2d_compressed_ms": 18.364, "device_copy_ms": 2.174}
+{
+ "component": "transformer",
+ "lossless": "/workspace/zic-df11/lossless/Z-Image-Turbo-lossless",
+ "units": 34,
+ "differing_units": 0,
+ "bf16_bytes": 12286112768,
+ "stored_bytes": 8241905380,
+ "max_slot_extra_bytes": 54322432,
+ "nvrtc_compile_and_check_s": 0.335,
+ "timing": {
+  "unit": "layers.15",
+  "decode_ms": 3.996,
+  "decode_GBps_out": 90.5,
+  "h2d_bf16_ms": 27.45,
+  "h2d_compressed_ms": 18.364,
+  "device_copy_ms": 2.174
+ },
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.15.0+cu132",
+ "ratio": 0.6708
+}

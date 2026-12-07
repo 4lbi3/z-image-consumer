@@ -292,24 +292,27 @@ class Manager:
                 task = self.current = self.queue.popleft()
             task.status, task.started = "running", time.monotonic()
             self.changed()
+            status, error_text = "done", None
             try:
                 {"install": self._install_all, "verify": self._verify, "triton": self._triton,
                  "calibrate": self._calibrate}[task.kind](task)
-                task.status = "done"
             except (Cancelled, InterruptedError):
-                task.status = "cancelled"
+                status = "cancelled"
             except (Refused, VerifyError) as error:
-                task.status, task.error = "failed", str(error)
+                status, error_text = "failed", str(error)
             except Exception as error:  # the worker outlives any task
-                task.status, task.error = "failed", f"{type(error).__name__}: {error}"
-            task.finished = time.monotonic()
-            task.phase = None
+                status, error_text = "failed", f"{type(error).__name__}: {error}"
             try:
                 self.summary(fresh=True)
             except Exception as error:  # the next state() reads it again
                 self._summary = None
                 task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
+            # The task ends in one step, under the lock: whoever sees it finished (wait(), the
+            # page) also sees it among the recent tasks, with the models' state read again.
             with self.lock:
+                task.status, task.finished, task.phase = status, time.monotonic(), None
+                if error_text is not None:
+                    task.error = error_text
                 self.current = None
                 self.recent.appendleft(task)
                 self.lock.notify_all()

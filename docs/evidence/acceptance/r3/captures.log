@@ -1,0 +1,147 @@
+== ll-forced-v5.5-r8: VRAM 5.5 RAM 8 --transformer-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless/transformer : cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-ll-forced-v5.5- cat-512-s42            |     14.4               15 |    7.42   7.6    8.0 |       5.2 | 10r 3s 17dit 4txt | DiT lossless, text bf16, decode exact
+r3-ll-forced-v5.5- hanfu-1024-s42         |     26.4               27 |    7.50   7.6    8.0 |       5.2 | 9r 3s 17dit 4txt | DiT lossless, text bf16, decode exact
+r3-ll-forced-v5.5- neon_sign-wide-s42     |     25.7               26 |    7.50   7.6    8.0 |       5.2 | 9r 3s 17dit 4txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/r3-ll-forced-v5.5-r8 against runs/reference-group
+== ll-forced-v3.0-r12: VRAM 3.0 RAM 12 --transformer-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless/transformer : cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-ll-forced-v3.0- cat-512-s42            |     17.8               18 |   11.40  11.6   12.0 |       9.1 | 3r 3s 23dit 18txt | DiT lossless, text bf16, decode exact
+r3-ll-forced-v3.0- hanfu-1024-s42         |     25.2               26 |   11.46  11.6   12.0 |       9.1 | 1r 3s 23dit 18txt | DiT lossless, text bf16, decode exact
+r3-ll-forced-v3.0- neon_sign-wide-s42     |     24.5               25 |   11.47  11.6   12.0 |       9.1 | 1r 3s 23dit 18txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/r3-ll-forced-v3.0-r12 against runs/reference-group
+== ll-planner-v4.0-r6: VRAM 4.0 RAM 6 --lossless-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless : cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-ll-planner-v4.0 cat-512-s42            |     13.8               14 |    5.50   5.7    6.0 |       3.3 | 6r 3s 14dit 0txt | DiT lossless, text bf16, decode exact
+r3-ll-planner-v4.0 hanfu-1024-s42         |     26.3               27 |    5.59   5.7    6.0 |       3.3 | 4r 3s 14dit 0txt | DiT lossless, text bf16, decode exact
+r3-ll-planner-v4.0 neon_sign-wide-s42     |     25.7               26 |    5.62   5.7    6.0 |       3.3 | 4r 3s 14dit 0txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/r3-ll-planner-v4.0-r6 against runs/reference-group
+== ll-planner-v5.5-r4: VRAM 5.5 RAM 4 --lossless-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless : cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-ll-planner-v5.5 cat-512-s42            |     14.6               15 |    3.48   3.7    4.0 |       1.2 | 10r 3s 5dit 0txt | DiT lossless, text bf16, decode exact
+r3-ll-planner-v5.5 hanfu-1024-s42         |     26.7               27 |    3.56   3.7    4.0 |       1.2 | 9r 3s 5dit 0txt | DiT lossless, text bf16, decode exact
+r3-ll-planner-v5.5 neon_sign-wide-s42     |     26.1               26 |    3.59   3.7    4.0 |       1.2 | 9r 3s 5dit 0txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+neon_sign-wide-s42: ok (image) 109/109
+3/3 expected outcomes in runs/r3-ll-planner-v5.5-r4 against runs/reference-group
+== ll-planner-hr-v5.5-r12: VRAM 5.5 RAM 12 --lossless-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless : hanfu-1536-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-ll-planner-hr-v hanfu-1536-s42         |     69.3               67 |   11.55  11.5   12.0 |       9.0 | 7r 3s 5dit 35txt | exact
+hanfu-1536-s42: ok (image) 109/109
+1/1 expected outcomes in runs/r3-ll-planner-hr-v5.5-r12 against runs/reference-highres
+== g2-512-v5.5-r8: VRAM 5.5 RAM 8 --group 2 : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g2-512-v5.5-r8  cat-512-s42            |     20.4               22 |    7.53   7.6    8.0 |       5.1 | 10r 3s 9dit 7txt | exact
+r3-g2-512-v5.5-r8  chinese_poster-512-s42 |     15.0               16 |    7.54   7.6    8.0 |       5.1 | 10r 3s 9dit 7txt | exact
+r3-g2-512-v5.5-r8  hanfu-512-s42          |     20.4               22 |    7.53   7.6    8.0 |       5.1 | 10r 3s 9dit 7txt | exact
+r3-g2-512-v5.5-r8  neon_sign-512-s42      |     15.0               16 |    7.54   7.6    8.0 |       5.1 | 10r 3s 9dit 7txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g2-512-v5.5-r8 against runs/reference-group
+== g4-512-v5.5-r8: VRAM 5.5 RAM 8 --group 4 : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g4-512-v5.5-r8  cat-512-s42            |     31.7               34 |    7.58   7.6    8.0 |       5.1 | 10r 3s 4dit 16txt | exact
+r3-g4-512-v5.5-r8  chinese_poster-512-s42 |     31.7               34 |    7.58   7.6    8.0 |       5.1 | 10r 3s 4dit 16txt | exact
+r3-g4-512-v5.5-r8  hanfu-512-s42          |     31.7               34 |    7.58   7.6    8.0 |       5.1 | 10r 3s 4dit 16txt | exact
+r3-g4-512-v5.5-r8  neon_sign-512-s42      |     31.7               34 |    7.58   7.6    8.0 |       5.1 | 10r 3s 4dit 16txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g4-512-v5.5-r8 against runs/reference-group
+== g4-512-v4.0-r4: VRAM 4.0 RAM 4 --group 4 : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g4-512-v4.0-r4  cat-512-s42            |     28.2               31 |    3.61   3.6    4.0 |       1.1 | 6r 3s 2dit 0txt | exact
+r3-g4-512-v4.0-r4  chinese_poster-512-s42 |     28.2               31 |    3.61   3.6    4.0 |       1.1 | 6r 3s 2dit 0txt | exact
+r3-g4-512-v4.0-r4  hanfu-512-s42          |     28.2               31 |    3.61   3.6    4.0 |       1.1 | 6r 3s 2dit 0txt | exact
+r3-g4-512-v4.0-r4  neon_sign-512-s42      |     28.2               31 |    3.61   3.6    4.0 |       1.1 | 6r 3s 2dit 0txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g4-512-v4.0-r4 against runs/reference-group
+== g2-1024-v5.5-r8: VRAM 5.5 RAM 8 --group 2 : cat-1024-s42 hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g2-1024-v5.5-r8 cat-1024-s42           |     53.2               54 |    7.59   7.6    8.0 |       5.1 | 9r 3s 4dit 16txt | exact
+r3-g2-1024-v5.5-r8 hanfu-1024-s42         |     53.2               54 |    7.59   7.6    8.0 |       5.1 | 9r 3s 4dit 16txt | exact
+cat-1024-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/r3-g2-1024-v5.5-r8 against runs/reference-group
+== g4-512-ll-v4.0-r6: VRAM 4.0 RAM 6 --group 4 --lossless-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g4-512-ll-v4.0- cat-512-s42            |     29.7               33 |    5.60   5.6    6.0 |       3.1 | 6r 3s 2dit 9txt | exact
+r3-g4-512-ll-v4.0- chinese_poster-512-s42 |     29.7               33 |    5.60   5.6    6.0 |       3.1 | 6r 3s 2dit 9txt | exact
+r3-g4-512-ll-v4.0- hanfu-512-s42          |     29.7               33 |    5.60   5.6    6.0 |       3.1 | 6r 3s 2dit 9txt | exact
+r3-g4-512-ll-v4.0- neon_sign-512-s42      |     29.7               33 |    5.60   5.6    6.0 |       3.1 | 6r 3s 2dit 9txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g4-512-ll-v4.0-r6 against runs/reference-group
+== slots1-v5.5-r8: VRAM 5.5 RAM 8 --dit-slots 1 : cat-512-s42 hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-slots1-v5.5-r8  cat-512-s42            |     18.8               18 |    7.56   7.6    8.0 |       5.2 | 12r 1s 14dit 0txt | exact
+r3-slots1-v5.5-r8  hanfu-1024-s42         |     29.3               29 |    7.61   7.6    8.0 |       5.2 | 11r 1s 14dit 0txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/r3-slots1-v5.5-r8 against runs/reference-group
+== slots2-v5.5-r8: VRAM 5.5 RAM 8 --dit-slots 2 : cat-512-s42 hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-slots2-v5.5-r8  cat-512-s42            |     15.6               16 |    7.62   7.6    8.0 |       5.2 | 11r 2s 15dit 0txt | exact
+r3-slots2-v5.5-r8  hanfu-1024-s42         |     26.8               27 |    7.70   7.6    8.0 |       5.2 | 10r 2s 15dit 0txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/r3-slots2-v5.5-r8 against runs/reference-group
+== slots3-v5.5-r8: VRAM 5.5 RAM 8 --dit-slots 3 : cat-512-s42 hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-slots3-v5.5-r8  cat-512-s42            |     15.3               16 |    7.63   7.6    8.0 |       5.2 | 10r 3s 15dit 0txt | exact
+r3-slots3-v5.5-r8  hanfu-1024-s42         |     26.6               27 |    7.71   7.6    8.0 |       5.2 | 9r 3s 15dit 0txt | exact
+cat-512-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/r3-slots3-v5.5-r8 against runs/reference-group
+== slots1-v3.0-r12: VRAM 3.0 RAM 12 --dit-slots 1 : hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-slots1-v3.0-r12 hanfu-1024-s42         |     40.1               39 |   11.46  11.5   12.0 |       9.0 | 4r 1s 5dit 35txt | exact
+hanfu-1024-s42: ok (image) 109/109
+1/1 expected outcomes in runs/r3-slots1-v3.0-r12 against runs/reference-group
+== g2-512-llforced-v5.5-r8: VRAM 5.5 RAM 8 --group 2 --transformer-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless/transformer : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g2-512-llforced cat-512-s42            |     19.8               21 |    7.34   7.6    8.0 |       5.1 | 10r 3s 2dit 22txt | DiT lossless, text bf16, decode exact
+r3-g2-512-llforced chinese_poster-512-s42 |     14.2               16 |    7.38   7.6    8.0 |       5.1 | 10r 3s 2dit 22txt | DiT lossless, text bf16, decode exact
+r3-g2-512-llforced hanfu-512-s42          |     19.8               21 |    7.34   7.6    8.0 |       5.1 | 10r 3s 2dit 22txt | DiT lossless, text bf16, decode exact
+r3-g2-512-llforced neon_sign-512-s42      |     14.2               16 |    7.38   7.6    8.0 |       5.1 | 10r 3s 2dit 22txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g2-512-llforced-v5.5-r8 against runs/reference-group
+== g4-512-llforced-v4.0-r6: VRAM 4.0 RAM 6 --group 4 --transformer-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless/transformer : cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g4-512-llforced cat-512-s42            |     29.9               33 |    5.38   5.6    6.0 |       3.1 | 5r 3s 3dit 10txt | DiT lossless, text bf16, decode exact
+r3-g4-512-llforced chinese_poster-512-s42 |     29.9               33 |    5.38   5.6    6.0 |       3.1 | 5r 3s 3dit 10txt | DiT lossless, text bf16, decode exact
+r3-g4-512-llforced hanfu-512-s42          |     29.9               33 |    5.38   5.6    6.0 |       3.1 | 5r 3s 3dit 10txt | DiT lossless, text bf16, decode exact
+r3-g4-512-llforced neon_sign-512-s42      |     29.9               33 |    5.38   5.6    6.0 |       3.1 | 5r 3s 3dit 10txt | DiT lossless, text bf16, decode exact
+cat-512-s42: ok (image) 109/109
+hanfu-512-s42: ok (image) 109/109
+neon_sign-512-s42: ok (image) 109/109
+chinese_poster-512-s42: ok (image) 109/109
+4/4 expected outcomes in runs/r3-g4-512-llforced-v4.0-r6 against runs/reference-group
+== g2-1024-llforced-v5.5-r8: VRAM 5.5 RAM 8 --group 2 --transformer-dir /workspace/zic-df11/lossless/Z-Image-Turbo-lossless/transformer : cat-1024-s42 hanfu-1024-s42
+run                image                  |  total s        predicted | RSS GiB pred. budget | cache GiB | layout | profile
+r3-g2-1024-llforce cat-1024-s42           |     53.4               54 |    7.42   7.6    8.0 |       5.1 | 8r 3s 16dit 5txt | DiT lossless, text bf16, decode exact
+r3-g2-1024-llforce hanfu-1024-s42         |     53.4               54 |    7.42   7.6    8.0 |       5.1 | 8r 3s 16dit 5txt | DiT lossless, text bf16, decode exact
+cat-1024-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/r3-g2-1024-llforced-v5.5-r8 against runs/reference-group

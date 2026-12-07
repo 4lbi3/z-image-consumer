@@ -1,0 +1,27 @@
+ok   exact dir: the registry finds the exact pack (bf16) and nothing else: ['base', 'text-encoder-bf16', 'transformer-bf16']
+ok   exact dir: the exact pack is ready: {'exact': True, 'performance': True}
+ok   exact dir: the engine allows bf16 only: {'dit': ['bf16'], 'text': ['bf16']}
+ok   exact dir: the engine's exact mode is ready
+ok   exact dir, exact 512x512 VRAM 5.5 RAM 8.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact dir, exact 512x512 VRAM 5.5 RAM 8.0: the plan is exact
+ok   exact dir, performance 512x512 VRAM 5.5 RAM 8.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact dir, exact 1024x1024 VRAM 3.0 RAM 12.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact dir, exact 1024x1024 VRAM 3.0 RAM 12.0: the plan is exact
+ok   exact dir, performance 1024x1024 VRAM 3.0 RAM 12.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact dir, exact 1024x1024 VRAM 5.5 RAM 4.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact dir, exact 1024x1024 VRAM 5.5 RAM 4.0: the plan is exact
+ok   exact dir, performance 1024x1024 VRAM 5.5 RAM 4.0: only bf16 weights planned: [('bf16', 'bf16')]
+ok   exact-df11 dir: the registry finds bf16 and the lossless transformer: ['base', 'text-encoder-bf16', 'transformer-bf16', 'transformer-df11']
+ok   exact-df11 dir: the engine allows bf16 and lossless: {'dit': ['bf16', 'lossless'], 'text': ['bf16']}
+ok   exact-df11 dir, exact 512x512 VRAM 5.5 RAM 8.0: only exact kinds planned: [('bf16', 'bf16'), ('lossless', 'bf16')]
+ok   exact-df11 dir, exact 512x512 VRAM 5.5 RAM 8.0: the plan is exact
+ok   exact-df11 dir, exact 1024x1024 VRAM 3.0 RAM 12.0: only exact kinds planned: [('bf16', 'bf16'), ('lossless', 'bf16')]
+ok   exact-df11 dir, exact 1024x1024 VRAM 3.0 RAM 12.0: the plan is exact
+ok   exact-df11 dir, exact 1024x1024 VRAM 5.5 RAM 4.0: only exact kinds planned: [('bf16', 'bf16'), ('lossless', 'bf16')]
+ok   exact-df11 dir, exact 1024x1024 VRAM 5.5 RAM 4.0: the plan is exact
+ok   fp8 dir: no exact weights found: ['base', 'text-encoder-fp8', 'transformer-fp8']
+ok   fp8 dir: the exact pack is not ready: {'exact': False, 'performance': True}
+ok   fp8 dir: the exact pack's download is offered: ['transformer-bf16', 'text-encoder-bf16']
+ok   fp8 dir: the engine's exact mode is not ready: {'dit': ['fp8'], 'text': ['fp8']}
+ok   fp8 dir: an exact request is refused with the download: the exact mode needs its models: download 32.7 GB in Models
+ok   fp8 dir: the performance mode plans FP8 only: [('fp8', 'fp8')]

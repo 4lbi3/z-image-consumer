@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# r3: exact-mode regression check of experimental before the 0.2.0 release review, on the
+# VAST, in a fresh clone (/workspace/zic-regress) at the commit under test. The venv, the
+# models and the references are symlinks to the main clone's (as in the earlier acceptance
+# runs). Every step's exit status is recorded in r3/results.txt. An exact image that differs
+# stops the script at once (r3/STOPPED), its run kept; r3/regress.done is written at the end.
+set -uo pipefail
+cd /workspace/zic-regress
+A=r3
+PY=.venv/bin/python
+MACHINE=logs/vast-calibrated5.json
+LOSSLESS=/workspace/zic-df11/lossless/Z-Image-Turbo-lossless
+MODELS=/workspace/z-image-consumer/models
+CAPTURE="$PY tools/capture.py models/Z-Image-Turbo"
+NORMAL="cat-512-s42 hanfu-1024-s42 neon_sign-wide-s42"
+rm -f $A/results.txt $A/regress.done $A/STOPPED
+FAILED=0
+result() { echo "$(date -u +%H:%M:%S) $1: exit $2" | tee -a $A/results.txt; [ "$2" -eq 0 ] || FAILED=1; }
+stop() { echo "$(date -u +%H:%M:%S) STOPPED: $1" | tee -a $A/results.txt; echo "$1" > $A/STOPPED; exit 2; }
+
+# 0. Provenance (no GPU uuid, no host name).
+{ echo "commit $(git rev-parse HEAD)"; echo "tree state:"; git status --porcelain --untracked-files=no; echo "(end)";
+  nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv,noheader;
+  $PY -c "import torch,diffusers,transformers;print('torch',torch.__version__,'cuda',torch.version.cuda,'cudnn',torch.backends.cudnn.version(),'diffusers',diffusers.__version__,'transformers',transformers.__version__)";
+  $PY -c "import sys,json;sys.path.insert(0,'.');from zimage_consumer import provenance;print(json.dumps({'code':provenance.code(),'model':provenance.snapshot('models/Z-Image-Turbo')}))"; } > $A/provenance.txt 2>&1
+
+# 1. CPU tests; negative controls as from a fresh clone (no weights, no profiles).
+$PY -m unittest discover -s tests > $A/unittest.log 2>&1; result "unit tests" $?
+$PY tools/negative_controls.py --no-weights > $A/negative-controls.txt 2>&1; result "negative controls (no weights)" $?
+
+# 2. The lossless transformer is current: the format this code decodes, the record of the
+#    conversion in docs/evidence/compression, the planner accepts it, and every block decodes
+#    on the GPU byte for byte to the bf16 one, through the runtime's loading path.
+$PY - "$LOSSLESS" > $A/lossless-current.txt 2>&1 <<'EOF'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ".")
+from zimage_consumer import budget, compress
+lossless = Path(sys.argv[1])
+record = json.loads((lossless / "transformer" / "CONVERSION_LOSSLESS.json").read_text(encoding="utf-8"))
+evidence = json.loads(Path("docs/evidence/compression/CONVERSION_LOSSLESS-transformer.json").read_text(encoding="utf-8"))
+ok = True
+for name, good in (("format is compress.FORMAT", record.get("format") == compress.FORMAT),
+                   ("tensors equal the evidence's record", record.get("tensors") == evidence.get("tensors")),
+                   ("layout equals the evidence's record", record.get("layout") == evidence.get("layout")),
+                   ("the planner accepts the copy", budget.lossless_component("models/Z-Image-Turbo", lossless, "transformer") is not None)):
+    print(("ok  " if good else "FAIL") + " " + name)
+    ok &= good
+print("format", record.get("format"), "tensors", len(record.get("tensors", {})))
+sys.exit(0 if ok else 1)
+EOF
+result "lossless copy is current (record)" $?
+$PY tools/lossless_check.py models/Z-Image-Turbo $LOSSLESS --component transformer --units all \
+    --json $A/lossless-check.json > $A/lossless-check.log 2>&1
+result "lossless copy decodes to the bf16 blocks (all 34)" $?
+
+# 3. The budget matrix on this commit, with its RAM check (r2's matrix).
+tools/budget_matrix.sh $MACHINE; status=$?
+cp logs/bm-matrix.log $A/; mkdir -p $A/bm-logs; cp logs/bm-v*.log $A/bm-logs/ 2>/dev/null
+result "budget_matrix" $status
+[ $status -eq 0 ] || stop "budget_matrix failed (logs/bm-matrix.log; runs/bm-*)"
+
+# 4-6. Lossless, groups, slots: each run compared tensor by tensor (109 per image) with the
+#      references; a difference stops everything.
+capture() {  # label vram ram corpus reference "items" extra...
+    local label=$1 vram=$2 ram=$3 corpus=$4 reference=$5 items=$6; shift 6
+    local run=runs/r3-$label
+    rm -rf $run
+    echo "== $label: VRAM $vram RAM $ram $* : $items" >> $A/captures.log
+    $CAPTURE $corpus $run --runtime consumer --vram-budget-gib $vram --ram-gib $ram --machine $MACHINE \
+        --vae-tiling exact "$@" --items $items > $A/capture-logs/$label.log 2>&1
+    local s=$?
+    result "capture $label" $s
+    $PY tools/budget_report.py $run >> $A/captures.log 2>&1; result "RSS within the budget, $label" $?
+    $PY tools/compare_runs.py $reference $run --expect $items >> $A/captures.log 2>&1
+    local c=$?
+    result "compare $label" $c
+    [ $s -eq 0 ] && [ $c -eq 0 ] || stop "$label differs or failed ($run kept)"
+}
+mkdir -p $A/capture-logs; rm -f $A/captures.log
+REF=runs/reference-group
+HREF=runs/reference-highres
+# 4. The lossless transformer: forced, and chosen by the planner.
+capture ll-forced-v5.5-r8 5.5 8 benchmarks/corpus.json $REF "$NORMAL" --transformer-dir $LOSSLESS/transformer
+capture ll-forced-v3.0-r12 3.0 12 benchmarks/corpus.json $REF "$NORMAL" --transformer-dir $LOSSLESS/transformer
+capture ll-planner-v4.0-r6 4.0 6 benchmarks/corpus.json $REF "$NORMAL" --lossless-dir $LOSSLESS
+capture ll-planner-v5.5-r4 5.5 4 benchmarks/corpus.json $REF "$NORMAL" --lossless-dir $LOSSLESS
+capture ll-planner-hr-v5.5-r12 5.5 12 benchmarks/corpus-highres.json $HREF "hanfu-1536-s42" --lossless-dir $LOSSLESS
+# 5. Groups of 2 and 4 (bf16; the planner may choose lossless in the last).
+G512="cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42"
+capture g2-512-v5.5-r8 5.5 8 benchmarks/corpus.json $REF "$G512" --group 2
+capture g4-512-v5.5-r8 5.5 8 benchmarks/corpus.json $REF "$G512" --group 4
+capture g4-512-v4.0-r4 4.0 4 benchmarks/corpus.json $REF "$G512" --group 4
+capture g2-1024-v5.5-r8 5.5 8 benchmarks/corpus.json $REF "cat-1024-s42 hanfu-1024-s42" --group 2
+capture g4-512-ll-v4.0-r6 4.0 6 benchmarks/corpus.json $REF "$G512" --group 4 --lossless-dir $LOSSLESS
+# 6. Slots 1, 2 and 3 for the streamed transformer blocks.
+for n in 1 2 3; do
+    capture slots$n-v5.5-r8 5.5 8 benchmarks/corpus.json $REF "cat-512-s42 hanfu-1024-s42" --dit-slots $n
+done
+capture slots1-v3.0-r12 3.0 12 benchmarks/corpus.json $REF "hanfu-1024-s42" --dit-slots 1
+
+# 7. The model manager's paths: models directories made of symlinks (no copies).
+MM=$PWD/$A/mm
+rm -rf $MM && mkdir -p $MM/exact/Z-Image-Turbo $MM/exact-df11/Z-Image-Turbo-lossless \
+    $MM/fp8/Z-Image-Turbo/transformer $MM/fp8/Z-Image-Turbo/text_encoder
+for entry in $MODELS/Z-Image-Turbo/*; do ln -s $entry $MM/exact/Z-Image-Turbo/; done
+ln -s $MM/exact/Z-Image-Turbo $MM/exact-df11/Z-Image-Turbo
+ln -s $LOSSLESS/transformer $MM/exact-df11/Z-Image-Turbo-lossless/transformer
+for entry in model_index.json scheduler tokenizer vae; do ln -s $MODELS/Z-Image-Turbo/$entry $MM/fp8/Z-Image-Turbo/; done
+ln -s $MODELS/Z-Image-Turbo/transformer/config.json $MM/fp8/Z-Image-Turbo/transformer/
+for f in config.json generation_config.json; do ln -s $MODELS/Z-Image-Turbo/text_encoder/$f $MM/fp8/Z-Image-Turbo/text_encoder/; done
+ln -s $MODELS/Z-Image-Turbo-fp8 $MM/fp8/Z-Image-Turbo-fp8
+find $MM -maxdepth 4 -printf '%P -> %l\n' | sed "s#$MODELS#MODELS#; s#$LOSSLESS#LOSSLESS#; s#$MM#MM#" | sort > $A/mm-layout.txt
+for dir in exact exact-df11 fp8; do
+    $PY -m zimage_consumer models list --models $MM/$dir > $A/mm-list-$dir.txt 2>&1; result "models list $dir" $?
+done
+$PY -m zimage_consumer models verify base --models $MM/exact > $A/mm-verify-base.txt 2>&1; result "models verify base (exact dir)" $?
+$PY $A/mm_check.py gating $MM $MACHINE > $A/mm-gating.txt 2>&1; result "model manager gating" $?
+cp $MM/gating.json $A/mm-gating.json 2>/dev/null
+# Plans through the command line, as a user runs them.
+for dir in exact fp8; do
+    for mode in exact performance; do
+        $PY -m zimage_consumer generate "a cat" --size 1024x1024 --vram 5.5 --ram 8 --mode $mode --plan-only \
+            --snapshot $MM/$dir/Z-Image-Turbo --machine $MACHINE > $A/mm-plan-$dir-$mode.txt 2>&1
+        echo "exit $?" >> $A/mm-plan-$dir-$mode.txt
+    done
+done
+grep -q "does not fit" $A/mm-plan-fp8-exact.txt && grep -q "exit 1" $A/mm-plan-fp8-exact.txt
+result "command line: exact refused without the exact models" $?
+grep -q "exit 0" $A/mm-plan-exact-exact.txt; result "command line: exact planned on the exact pack" $?
+# Images through the command line (the engine's production path), pixels against the references.
+cli_images() {  # label dir vram ram group "ref items in output order" prompt size seeds...
+    local label=$1 dir=$2 vram=$3 ram=$4 group=$5 items=$6 prompt=$7 size=$8; shift 8
+    local out=$A/mm-out/$label
+    rm -rf $out
+    $PY -m zimage_consumer generate "$prompt" --size $size --seed "$@" --vram $vram --ram $ram --group $group \
+        --snapshot $MM/$dir/Z-Image-Turbo --machine $MACHINE --out $out > $A/mm-cli-$label.txt 2>&1
+    local s=$?
+    result "command line images $label" $s
+    local pngs=($(grep -o "^[^ ]*\.png" $A/mm-cli-$label.txt)) i=0
+    for item in $items; do
+        $PY $A/mm_check.py pixels $REF $item "${pngs[$i]:-missing.png}" >> $A/mm-pixels.txt 2>&1
+        local c=$?
+        result "pixels $label $item" $c
+        [ $s -eq 0 ] && [ $c -eq 0 ] || stop "$label $item differs or failed ($out kept)"
+        i=$((i + 1))
+    done
+}
+rm -f $A/mm-pixels.txt
+prompt_of() { $PY -c "import json,sys;print(json.load(open('$REF/'+sys.argv[1]+'/manifest.json'))['item']['prompt'])" $1; }
+cli_images exact-cat512 exact 5.5 8 1 "cat-512-s42" "$(prompt_of cat-512-s42)" 512x512 42
+cli_images exact-hanfu1024-v3 exact 3.0 12 1 "hanfu-1024-s42" "$(prompt_of hanfu-1024-s42)" 1024x1024 42
+[ "$(prompt_of cat-1024-s42)" = "$(prompt_of cat-1024-s7)" ] || stop "cat-1024 references have different prompts"
+cli_images exact-cat1024-group2 exact 5.5 8 2 "cat-1024-s42 cat-1024-s7" "$(prompt_of cat-1024-s42)" 1024x1024 42 7
+cli_images df11-hanfu1024 exact-df11 5.5 8 1 "hanfu-1024-s42" "$(prompt_of hanfu-1024-s42)" 1024x1024 42
+cli_images df11-neon-wide-v4 exact-df11 4.0 6 1 "neon_sign-wide-s42" "$(prompt_of neon_sign-wide-s42)" \
+    $($PY -c "import json;i=json.load(open('$REF/neon_sign-wide-s42/manifest.json'))['item'];print(f\"{i['width']}x{i['height']}\")") 42
+
+echo "finished, failed=$FAILED" >> $A/results.txt
+echo $FAILED > $A/regress.done
+exit $FAILED

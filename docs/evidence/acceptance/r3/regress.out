@@ -1,0 +1,65 @@
+14:30:41 unit tests: exit 0
+14:54:07 negative controls (no weights): exit 0
+14:54:09 lossless copy is current (record): exit 0
+14:54:25 lossless copy decodes to the bf16 blocks (all 34): exit 0
+15:17:52 budget_matrix: exit 0
+15:19:09 capture ll-forced-v5.5-r8: exit 0
+15:19:09 RSS within the budget, ll-forced-v5.5-r8: exit 0
+15:19:09 compare ll-forced-v5.5-r8: exit 0
+15:20:28 capture ll-forced-v3.0-r12: exit 0
+15:20:28 RSS within the budget, ll-forced-v3.0-r12: exit 0
+15:20:28 compare ll-forced-v3.0-r12: exit 0
+15:21:45 capture ll-planner-v4.0-r6: exit 0
+15:21:45 RSS within the budget, ll-planner-v4.0-r6: exit 0
+15:21:45 compare ll-planner-v4.0-r6: exit 0
+15:23:03 capture ll-planner-v5.5-r4: exit 0
+15:23:03 RSS within the budget, ll-planner-v5.5-r4: exit 0
+15:23:03 compare ll-planner-v5.5-r4: exit 0
+15:24:23 capture ll-planner-hr-v5.5-r12: exit 0
+15:24:23 RSS within the budget, ll-planner-hr-v5.5-r12: exit 0
+15:24:24 compare ll-planner-hr-v5.5-r12: exit 0
+15:25:08 capture g2-512-v5.5-r8: exit 0
+15:25:09 RSS within the budget, g2-512-v5.5-r8: exit 0
+15:25:09 compare g2-512-v5.5-r8: exit 0
+15:25:50 capture g4-512-v5.5-r8: exit 0
+15:25:50 RSS within the budget, g4-512-v5.5-r8: exit 0
+15:25:50 compare g4-512-v5.5-r8: exit 0
+15:26:26 capture g4-512-v4.0-r4: exit 0
+15:26:26 RSS within the budget, g4-512-v4.0-r4: exit 0
+15:26:26 compare g4-512-v4.0-r4: exit 0
+15:27:29 capture g2-1024-v5.5-r8: exit 0
+15:27:29 RSS within the budget, g2-1024-v5.5-r8: exit 0
+15:27:29 compare g2-1024-v5.5-r8: exit 0
+15:28:08 capture g4-512-ll-v4.0-r6: exit 0
+15:28:08 RSS within the budget, g4-512-ll-v4.0-r6: exit 0
+15:28:08 compare g4-512-ll-v4.0-r6: exit 0
+15:29:06 capture slots1-v5.5-r8: exit 0
+15:29:06 RSS within the budget, slots1-v5.5-r8: exit 0
+15:29:06 compare slots1-v5.5-r8: exit 0
+15:29:58 capture slots2-v5.5-r8: exit 0
+15:29:58 RSS within the budget, slots2-v5.5-r8: exit 0
+15:29:58 compare slots2-v5.5-r8: exit 0
+15:30:49 capture slots3-v5.5-r8: exit 0
+15:30:49 RSS within the budget, slots3-v5.5-r8: exit 0
+15:30:49 compare slots3-v5.5-r8: exit 0
+15:31:40 capture slots1-v3.0-r12: exit 0
+15:31:40 RSS within the budget, slots1-v3.0-r12: exit 0
+15:31:40 compare slots1-v3.0-r12: exit 0
+15:31:42 models list exact: exit 0
+15:31:44 models list exact-df11: exit 0
+15:31:46 models list fp8: exit 0
+15:31:48 models verify base (exact dir): exit 0
+15:31:57 model manager gating: exit 0
+15:32:22 command line: exact refused without the exact models: exit 0
+15:32:22 command line: exact planned on the exact pack: exit 0
+15:32:48 command line images exact-cat512: exit 0
+15:32:50 pixels exact-cat512 cat-512-s42: exit 0
+15:33:33 command line images exact-hanfu1024-v3: exit 0
+15:33:35 pixels exact-hanfu1024-v3 hanfu-1024-s42: exit 0
+15:34:37 command line images exact-cat1024-group2: exit 0
+15:34:39 pixels exact-cat1024-group2 cat-1024-s42: exit 0
+15:34:41 pixels exact-cat1024-group2 cat-1024-s7: exit 0
+15:35:21 command line images df11-hanfu1024: exit 0
+15:35:23 pixels df11-hanfu1024 hanfu-1024-s42: exit 0
+15:36:01 command line images df11-neon-wide-v4: exit 0
+15:36:03 pixels df11-neon-wide-v4 neon_sign-wide-s42: exit 0
