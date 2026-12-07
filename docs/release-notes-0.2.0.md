@@ -25,6 +25,7 @@ December 2026. What changed since [0.1.0](../README.md#roadmap). The exact mode 
 |---|---|---|
 | Exact mode, regression | the VAST (RTX 3060 12 GB, Linux), fresh clone, r3 | 75 images compared tensor by tensor, all identical to their references. They covered six VRAM/RAM budgets, the lossless transformer, groups of 2 and 4, and 1 to 3 slots. 109/109 negative controls caught ([r3](evidence/acceptance/r3/README.md)) |
 | Clean-clone acceptance | the laptop (RTX 3060 Laptop 6 GB, Windows 11), r4 | The repository was cloned from GitHub, then `install.bat`, `start.bat` and both packs downloaded from the page. Exact: `1f2f553f…` through the page and the CLI. Performance: ConvRot with step 7 reused, 13.0 s for a warm 1024², within 5.5 / 8 GiB ([r4-laptop](evidence/acceptance/r4-laptop/README.md)) |
+| This release's fixes | the laptop | Exact `1f2f553f…` with DF11 and with bf16; ConvRot within the budget, its pixels `be127e1e…` as in r4 after one of two cold compiles ([release-fixes](evidence/release-fixes/README.md)) |
 | Performance profiles | the laptop, r4, `tools/release_perf_check.py` | Warm 1024² in 12.7–13.4 s against 31–42 s exact and 29–31 s FP8 in 0.1.0. The first image of a size took 24–32 s with its compiles. Median time error 2.5% against the plan. Every VRAM peak within its budget ([performance.md](performance.md#profiles), [evidence/release-perf](evidence/release-perf/)) |
 
 ## Fixed after the review
@@ -49,6 +50,7 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
 - **Triton**:
   - It stays outside `pyproject.toml` and `uv.lock`: use `uv sync --inexact`, which keeps it. A plain `uv sync` removes it, and the page then offers to install it again.
   - A Triton installed from the page is used after a server restart. The page says so.
+- **ConvRot's pixels depend on its compile.** Two cold compiles of the same code and weights gave two different images of hanfu-1024-s42 (`7bcd2fc2…` and `be127e1e…`). Inductor likely chooses some kernels by timing them. One compile cache always gives the same pixels, in every process. The performance mode does not promise bits ([release-fixes](evidence/release-fixes/README.md)).
 - **Compile times.** The first image of each size pays its compile: about 10 s per graph cold, 0.6 s from the disk cache. The process's start cost (2.5 s) is a default, not yet measured by `tools/calibrate.py`.
 - **Where the performance profiles were measured.** They were measured on the laptop only. The VAST was not rerun with ConvRot and the step cache. The FP8 fallback without Triton ran on the laptop in r4 (one image, 31.3 s at 4.0 / 6 GiB), not in the release-perf matrix.
 - **The model manager's layout.** The manager installs into the default layout only: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. With other directories, `serve` turns its installs off.

@@ -1,0 +1,23 @@
+no FP8 weights in SCRATCH\mm2\Z-Image-Turbo-fp8: the performance mode can only choose the tiled decode (tools/convert_fp8.py makes them)
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode performance
+  profile: transformer convrot, text encoder bf16, decode exact, step cache [7] (not exact)
+  transformer: 13 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.4 GiB (19 transformer blocks, 9 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.7 GiB
+  time: 24 s = encode 4.3 + denoise 11.9 (step 1.42, compute) + decode 0.8 + compile 1
+  building the runtime
+  encoding the prompt
+
+  step 0/8     5.6 sC:\dev\tools\z-image-consumer\.venv\Lib\site-packages\triton\knobs.py:524: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+
+  step 1/8    12.0 s
+  step 2/8    12.2 s
+  step 3/8    13.7 s
+  step 4/8    15.2 s
+  step 5/8    16.6 s
+  step 6/8    18.1 s
+  step 7/8    19.5 s
+  step 8/8    19.7 s
+  decoding
+SCRATCH\out-perf-old\20261207-183027-42.png  22.0 s (predicted 24 s)  not exact  pixels 7bcd2fc21b266b05
