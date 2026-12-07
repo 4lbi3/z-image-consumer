@@ -192,6 +192,57 @@ class ConvRotRepair(unittest.TestCase):
         self.assertEqual(self.fx.config.read_bytes(), content)
         self.assertEqual(self.fx.hub.ranges, [])
 
+    def relative(self, path):
+        return path.relative_to(self.fx.root).as_posix()
+
+    def test_a_metadata_repair_is_priced_at_its_own_bytes(self):
+        registry = self.manager.registry
+        recorded = self.recorded()
+        config, index = (recorded[self.relative(p)]["size"] for p in (self.fx.config, self.fx.index))
+        whole = registry.plan_bytes([self.component.id], full={self.component.id})[2]
+        self.assertGreater(whole, 10**6)  # the import: its downloads and its output
+        self.fx.config.unlink()
+        self.assertEqual(registry.plan_bytes([self.component.id])[2], config)
+        self.fx.index.unlink()
+        self.assertEqual(registry.plan_bytes([self.component.id])[2], config + index)
+        self.assertEqual(registry.plan_bytes([self.component.id], full={self.component.id})[2], whole)
+        self.shard.unlink()  # a shard to make again: the whole import
+        self.assertEqual(registry.plan_bytes([self.component.id])[2], whole)
+
+    def test_an_index_alone_is_repaired_with_little_room(self):
+        content = self.fx.index.read_bytes()
+        self.fx.index.unlink()
+        self.fx.hub.ranges.clear()
+        with mock.patch.object(self.manager, "free_bytes", return_value=len(content)):
+            task = self.install()
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.fx.index.read_bytes(), content)
+        self.assertEqual(self.fx.hub.ranges, [])
+
+    def test_the_fallback_to_the_import_is_checked_again_and_refused_cleanly(self):
+        """Priced as a local repair, the task finds a shard damaged: the import it falls
+        back on is refused before it downloads or writes anything."""
+        data = bytearray(self.shard.read_bytes())
+        data[-1] ^= 1
+        self.shard.write_bytes(data)
+        self.fx.config.unlink()
+        before = self.recorded()
+        self.fx.hub.ranges.clear()
+        with mock.patch.object(self.manager, "free_bytes", return_value=10_000):
+            task = self.install()  # queued: priced as the config's repair
+        self.assertEqual(task.status, "failed")
+        self.assertIn("the whole import runs", task.error)
+        self.assertIn("must stay free", task.error)
+        self.assertEqual(self.fx.hub.ranges, [])
+        staging = self.fx.root / models.STAGING / self.component.id
+        self.assertEqual([p.name for p in staging.rglob("*") if p.is_file()] if staging.exists() else [], [])
+        self.assertFalse(self.fx.config.exists())
+        self.assertEqual(self.recorded(), before)  # the records as they were
+        self.assertEqual(self.manager.registry.state(self.component.id)["state"], "partial")
+        task = self.install()  # with the room: the import, then a Verify that passes
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.fx.finish(self.manager.verify(self.component.id)).status, "done")
+
     def test_planner_rejects_an_incomplete_managed_import(self):
         self.fx.index.unlink()
         self.shard.unlink()

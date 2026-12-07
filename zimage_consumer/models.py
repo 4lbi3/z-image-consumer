@@ -170,6 +170,10 @@ TEXT_BF16_FILES = (
     _f(f"{S}/text_encoder/model.safetensors.index.json", 32819, git_blob="95c0a0059df040d75dc6c396b174382cf61d2f91"),
 )
 COMFY_FILE = "split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors"
+# ConvRot's own small files, which a repair writes again here without the import: the
+# snapshot's transformer config, copied, and the index made from the shards' headers.
+CONVROT_OWN = ("config.json", Path(TRANSFORMER_INDEX).name)
+INDEX_ESTIMATE = 10**6  # bytes an index written again may take, when none was recorded
 COMFY_SHA256 = "be517ebd47c912a5626a588e1aeea43e6be4a43c0cdcd2b48a2a780d9f358635"
 
 
@@ -444,13 +448,21 @@ class Registry:
             return False
         return file.path in (self.snapshot_done() if done is None else done)
 
-    def install_bytes(self, comp, done=None):
+    def install_bytes(self, comp, done=None, full=False):
         """(how much more the disk holds once ``comp`` is installed, the most it holds more
         at once meanwhile), counted from what is on the disk now: the files still to make,
         less what their partial downloads hold. A file in place counts for nothing (the
         external review of 0.2.0 found a resume refused with 10 GB free, the two shards
-        already cast counted again with the largest float32 one)."""
+        already cast counted again with the largest float32 one).
+
+        ConvRot whose own small files alone are to be written again (``local_repair``) costs
+        their bytes, not the import's (the re-review of 0.2.0 found a 473-byte config
+        refused without 13.57 GB free); ``full``: the import's cost all the same (the
+        manager checks it again before the import runs, when the repair cannot be local)."""
         source = source_of(comp)
+        if not full and (own := self.local_repair(comp)):
+            cost = sum(self.own_file_bytes(comp, file) for file in own)
+            return cost, cost
         partial = self.partial_bytes(comp)
         if source.kind == "hub" and source.step in (None, "cast_bf16"):
             done = self.snapshot_done() if done is None else done
@@ -469,19 +481,59 @@ class Registry:
         new = max(0, comp.disk_bytes - partial)  # a conversion or an import: made whole again
         return new, new + staging_peak_bytes(comp)
 
-    def plan_bytes(self, ids):
+    def plan_bytes(self, ids, full=()):
         """(download bytes, disk bytes once installed, the most the disk needs at once
-        beyond what is there now) of installing ``ids`` in order."""
+        beyond what is there now) of installing ``ids`` in order. ``full``: ids priced as a
+        whole import even when a local repair is possible (``install_bytes``)."""
         download = disk = added = peak = 0
         done = self.snapshot_done()
         for id_ in ids:
             comp = component(id_)
             download += download_bytes(comp)
-            new, most = self.install_bytes(comp, done)
+            new, most = self.install_bytes(comp, done, full=id_ in full)
             peak = max(peak, added + most)
             added += new
             disk += comp.disk_bytes
         return download, disk, peak
+
+    def local_repair(self, comp, records=None):
+        """ConvRot's own small files (``CONVROT_OWN``) that a repair writes again here,
+        without the import: those missing, recorded as damaged, or not matching their
+        record (with none, the snapshot's config and the shards' headers). None when the
+        repair cannot be local: another file (a shard, the marker) missing, recorded as
+        damaged or at another size than recorded, or nothing of its own to write. Reads
+        the two small files and the shards' headers, never a shard's tensors: the manager
+        hashes the shards before it writes (``downloads.Manager._repair_import``)."""
+        if comp.kind != "convrot" or source_of(comp).step != "import_comfy":
+            return None
+        record = (self.records() if records is None else records).get(comp.id)
+        record = record if isinstance(record, dict) else {}
+        recorded = record.get("files") if isinstance(record.get("files"), dict) else {}
+        damaged = set(record.get("damaged") or ())
+        own = []
+        for file in comp.files:
+            if file.path.startswith(STAGING):
+                continue
+            path = self.path(file)
+            if Path(file.path).name not in CONVROT_OWN:
+                size = (recorded.get(file.path) or {}).get("size")
+                if file.path in damaged or not path.is_file() or (size is not None and path.stat().st_size != size):
+                    return None
+            elif file.path in damaged or not path.is_file() or _convrot_own_problem(self, comp, path,
+                                                                                    recorded.get(file.path)):
+                own.append(file)
+        return own or None
+
+    def own_file_bytes(self, comp, file):
+        """What one of ConvRot's own files takes once written again: its recorded size, the
+        snapshot's config's, or an estimate for an index."""
+        size = (((self.records().get(comp.id) or {}).get("files") or {}).get(file.path) or {}).get("size")
+        if size is not None:
+            return size
+        if Path(file.path).name == "config.json":
+            config = self.snapshot / "transformer" / "config.json"
+            return config.stat().st_size if config.is_file() else INDEX_ESTIMATE
+        return INDEX_ESTIMATE
 
     def summary(self):
         """What the UI shows: every component's state, and per pack whether its mode runs
@@ -839,6 +891,19 @@ def int8_index_bytes(directory, shards):
             weight_map[name] = shard
             total += refs[name].nbytes
     return json.dumps({"metadata": {"total_size": total}, "weight_map": weight_map}, indent=2).encode("utf-8")
+
+
+def _convrot_own_problem(registry, comp, path, record=None):
+    """The problem of one of ConvRot's own files in place, or None: against the digest
+    recorded when the manager made it, otherwise as ``_convrot_own_file`` checks it."""
+    expected = (record or {}).get("sha256")
+    if expected:
+        try:
+            actual = file_sha256(path)
+        except OSError as error:
+            return f"unreadable: {error}"
+        return None if actual == expected else f"digest {actual[:12]}… differs from {expected[:12]}…"
+    return _convrot_own_file(registry, comp, path)
 
 
 def _convrot_own_file(registry, comp, path):
