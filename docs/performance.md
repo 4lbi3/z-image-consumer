@@ -96,6 +96,8 @@ ConvRot is planned only when the manager's Triton check passed with the PyTorch 
 
 An image made at once reports as before. (Found in 0.2.0's external re-review: the timer, the RSS sampler and PyTorch's peaks started again at the retry, so the figures were the second attempt's alone, without saying so.)
 
+**Where each figure is.** Every field of the table is in the PNG, in its `z-image-consumer` text chunk (with Pillow: `Image.open(path).text["z-image-consumer"]`, JSON). The page and its API show fewer: `server.public_metadata` passes a fixed schema, so a job's result (the jobs of `GET /api/events`) and the gallery (`GET /api/history`) carry `seconds.total`, the whole request with both attempts, and `predicted_seconds`, the plan of the attempt that made the image. While the job runs, the page shows the phase `retry` and the job's `elapsed`, also counted from the first attempt's start. The phases of each attempt (`seconds.failed_attempt`, `seconds.last_attempt`) and every memory peak (`memory.*`) are in the PNG only. (The third external re-review asked for this to be said.)
+
 ### Measured on the laptop
 
 RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack downloaded from the page into an empty models directory, then Triton installed, checked and measured from the page. `tools/release_perf_check.py matrix`: three sizes (the corpus's hanfu-512-s42, hanfu-1024-s42, neon_sign-wide-s42 at 1344×768) under three budgets, each request twice in one process, with an empty inductor cache at the start. Seconds from the request to the image, measured (predicted); the first image of each size includes its compiles. Evidence in [evidence/release-perf](evidence/release-perf/) (`matrix.jsonl`).

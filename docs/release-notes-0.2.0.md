@@ -88,6 +88,19 @@ Four more problems were in the model manager. Each fix has a test that fails on 
 - **A small ConvRot repair.** Rewriting the config or the index is priced at their own bytes, not at the import's 12.5 GB and the reserve: it used to need 13.57 GB free for a 473-byte file. The disk is checked again before any fallback on the import.
 - **An incomplete ConvRot in the planner.** With its index and one shard removed, ConvRot was still offered. Without the index, completeness now comes from the import's marker and the manager's record. A config without the layer counts the engine reads leaves ConvRot unavailable, and Repair writes it again.
 
+## Fixed after the third external re-review
+
+The third external re-review of the candidate (`4d8fa60`) asked for these changes. Each fix has a test that fails on `4d8fa60`, and the reviewer's reproduction script shows none of the problems after them ([evidence](evidence/rereview3-fixes/README.md)):
+
+- **A copy's config.** A DF11, FP8 or ConvRot copy is usable only when its `config.json` holds the base snapshot's config of the same component, transformer or text encoder, also when the bf16 shards are gone. A DF11 copy whose config said one layer instead of two used to pass Verify and be planned in the exact mode, and the runtime built a one-layer transformer; with an empty config the server stayed in setup. The registry, Verify, the planner, Repair and the runtime now share one decision. Repair writes a managed copy's config again from the base, without the conversion ([models.md](models.md#copy-configs)).
+- **ConvRot's staged checkpoint.** A Resume hashes the checkpoint kept in the staging area against its pinned digest before the import, and downloads it again alone when it differs. One byte changed in it, header and length kept, used to be imported, and the digests of what it gave were recorded, so Verify passed.
+- **The disk for that Resume.** The staged checkpoint counts as already on the disk. The re-review's fixture was refused with 1,600,000 bytes free for an import that needs less; on the real pack, 6.2 GB were charged again.
+- **The planner's command line.** `--convrot-dir` plans ConvRot only for a directory the engine would use. With the index and one shard removed, it used to plan `dit=convrot`.
+- **Next to these.** A conversion (DF11, FP8) or ConvRot's import hashes the installed files it reads against their pinned digests before it runs; a byte changed in a bf16 shard since its install used to be converted, and the copy passed Verify. An FP8 copy needs every tensor its marker records, as DF11 and ConvRot already did.
+- **The retry test without a driver.** `RetryMetrics.test_the_failed_attempt_measures_itself` made a CUDA generator and failed on a machine with no CUDA driver. It simulates the missing driver and stubs the generator, and the whole suite passes with `CUDA_VISIBLE_DEVICES=""`.
+- **Negative controls.** MM7's fragment, and two others the fixes moved (MR11b, RR3b), match the source again; new controls cover each fix of this round.
+- **Where a retry's figures are.** Every figure is in the PNG's metadata; the page and its API show the request's total time and the retry's planned time only ([performance.md](performance.md#triton-and-without-it), [ui.md](ui.md)).
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.

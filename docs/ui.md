@@ -24,6 +24,8 @@ uv run python -m zimage_consumer generate "..." --size 2048x2048 --plan-only   #
 
 Each PNG carries its request and result in a text chunk named `z-image-consumer`: prompt, size, seed, budgets, mode, the profile that ran, whether it is exact, measured and planned seconds, and the SHA-256 of the RGB pixels. The pixel hash is the `image.rgb8` signature of `tools/capture.py`, so an image can be checked against any recorded run, whatever its PNG metadata.
 
+The page shows less of it than the PNG holds: a job's result and the gallery (`GET /api/history`) carry the request, the profile, whether it is exact, the pixel hash, `seconds.total` and the planned seconds, read against a fixed schema (`server.public_metadata`). When a ConvRot image fails and is made again without ConvRot, `seconds.total` is the whole request, both attempts included, and the planned seconds are the retry's plan; each attempt's phases and the memory peaks of both are in the PNG only ([performance.md](performance.md#triton-and-without-it)).
+
 ## Web UI
 
 ```sh
