@@ -482,6 +482,7 @@ class Manager:
         """``url`` into ``part``, resumed from what it holds; checked against ``size`` and
         ``digest`` ("sha256"/"git", hex). A wrong file is removed (VerifyError)."""
         self._staging_parent(part)
+        part.parent.mkdir(parents=True, exist_ok=True)  # the import's index sits in snapshot/transformer
         task.phase, task.file = "download", name
         held = part.stat().st_size if part.is_file() else 0
         if size is not None and held > size:
@@ -724,9 +725,19 @@ class Manager:
         except Exception as error:
             found = _triton_in(self.python)
             self.registry.record("triton", **record, triton=found, ok=False,
-                                 error=f"{error} (the performance mode keeps the FP8 transformer)")
+                                 error=f"{error} (without Triton the performance mode uses the FP8 transformer if installed, otherwise the exact weights)")
             raise
         self.registry.record("triton", **record, triton=_triton_in(self.python), ok=True, error=None)
+        # The planner's ConvRot block: measured now when the machine is (tools/calibrate.py);
+        # otherwise it is estimated from the bf16 block until the next measure.
+        if self.profile.is_file() and self.registry.available("transformer-convrot"):
+            with self._exclusive(task, gpu=True):
+                task.phase = "measure"
+                try:
+                    self._run(task, [self.python, str(TOOLS / "calibrate.py"), str(self.registry.snapshot),
+                                     str(self.profile), "--convrot-only"], timeout=self.triton_seconds)
+                except Refused as error:  # Triton works: only the estimate stays
+                    task.log.append(f"ConvRot's block not measured: {error}")
 
     def _calibration_weights(self):
         """A transformer to read for the disk's speed: the bf16 one, or any installed."""

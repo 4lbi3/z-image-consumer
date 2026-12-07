@@ -45,6 +45,10 @@ GUIDANCE = 0.0
 SIZE_MULTIPLE = 16  # the pipeline's VAE scale factor times the patch size
 MIN_SIDE, MAX_SIDE = 256, 2048
 PNG_KEY = "z-image-consumer"
+# The inductor's cache directory the user chose, if any. PyTorch writes its default into
+# the variable the first time it is asked (even by ``has_triton``), so it is read here,
+# at import, before anything compiles: otherwise the engine puts it beside the models.
+USER_INDUCTOR_CACHE = os.environ.get("TORCHINDUCTOR_CACHE_DIR")
 BF16 = {"dit": "bf16", "text": "bf16"}
 
 
@@ -248,9 +252,14 @@ class Engine:
     lossless_refused = None  # why the compressed weights cannot be used here
     _codec_ok = False  # their GPU decoder compiled and checked in this process
     allowed = None  # {"dit": kinds, "text": kinds} installed (refresh_weights); None: not gated
+    convrot = None  # the ConvRot inventory, when installed (refresh_weights)
+    blocks = None  # compiled.CompiledBlocks of the process (compiled_blocks)
+    compiled_keys = frozenset()  # budget.compile_keys compiled in this process
+    triton_restart = False  # Triton checked, but this process started without it
+    convrot_error = None  # ConvRot's compile failed in this process: not offered again
 
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
-                 io="direct", lossless_dir=None, lossless=True):
+                 io="direct", lossless_dir=None, lossless=True, convrot_dir=None, compile_dir=None):
         from transformers import Qwen2Tokenizer
         from .runtime import enable_expandable_segments
         enable_expandable_segments()  # as ConsumerRuntime does, before anything touches the GPU
@@ -262,6 +271,16 @@ class Engine:
         # the GPU decoder compiles (checked at the first plan, see _lossless).
         self.lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(self.snapshot) + "-lossless")
         self.lossless_wanted = lossless
+        # ConvRot's int8 transformer (docs/convrot.md, tools/import_comfy_int8.py), run by
+        # compiled blocks: offered in the performance mode once Triton is checked.
+        self.convrot_dir = Path(convrot_dir) if convrot_dir else Path(str(self.snapshot) + "-convrot")
+        self.convrot = None
+        self.blocks = None  # compiled.CompiledBlocks: one for the process, so a graph compiles once
+        self.compiled_keys = set()
+        # The inductor's cache on disk, beside the models: a graph compiled by an earlier
+        # process loads from it in seconds (``compiled_cached``, priced compile_cached_s).
+        self.compile_dir = Path(compile_dir) if compile_dir else self.snapshot.parent / ".zic-compile"
+        os.environ["TORCHINDUCTOR_CACHE_DIR"] = USER_INDUCTOR_CACHE or str(self.compile_dir / "inductor")
         self.refresh_weights()
         self.tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
         self.prompt_cache = (prompt_cache_entries, prompt_cache_dir)
@@ -287,7 +306,8 @@ class Engine:
         are no longer assumed: without them, ``inventory`` is built from installed
         weights of another kind, for the VAE and the model's shape; None when a
         transformer or a text encoder is missing altogether."""
-        found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted)
+        found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted,
+                                       convrot_dir=self.convrot_dir)
 
         def first(kinds):
             return kinds.get("bf16") or next(iter(kinds.values()), None)
@@ -304,16 +324,83 @@ class Engine:
                 return None
 
         if dit is None or text is None:
-            inventories = (None, None, None)
+            inventories = (None, None, None, None)
         else:
+            convrot = inventory("convrot")
+            if convrot is not None:
+                convrot.compiled = True
             inventories = (budget.Inventory.from_snapshot(self.snapshot, dit, text), inventory("fp8"),
-                           inventory("lossless"))
+                           inventory("lossless"), convrot)
         # Swapped together: plans may be asked for from other threads.
-        self.inventory, self.fp8, self.lossless = inventories
-        self.allowed = {role: {k for k in kinds if k in models.PLANNER_KINDS}
+        self.inventory, self.fp8, self.lossless, self.convrot = inventories
+        triton = self.triton_ready() and self.convrot_error is None
+        self.allowed = {role: {k for k in kinds if k in models.PLANNER_KINDS and (k != "convrot" or triton)}
                         for role, kinds in found.allowed().items()}
         self.weights_found = found
         return found
+
+    def triton_ready(self):
+        """Triton checked with this PyTorch (docs/models.md: the manager's record says so)
+        and usable in this process (``triton_restart`` when only a new one can use it)."""
+        from . import triton_setup
+        try:
+            record = models.Registry(self.snapshot.parent).records().get("triton")
+        except Exception:
+            return False
+        if triton_setup.state(record)["state"] != "available":
+            self.triton_restart = False
+            return False
+        self.triton_restart = not triton_setup.usable_here()
+        return not self.triton_restart
+
+    def compiled_cached(self):
+        """The graphs the inductor's cache on disk holds for this PyTorch and Triton."""
+        from . import triton_setup
+        try:
+            record = json.loads((self.compile_dir / "graphs.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+        if (record.get("torch"), record.get("triton")) != (triton_setup.torch_version(), _triton_version()):
+            return set()
+        return {tokens for tokens in record.get("graphs", []) if type(tokens) is int}
+
+    def _remember_compiled(self, keys):
+        from . import triton_setup
+        keys = set(keys)
+        new = keys - self.compiled_keys
+        self.compiled_keys |= keys
+        if not new:
+            return
+        graphs = self.compiled_cached() | self.compiled_keys
+        try:
+            self.compile_dir.mkdir(parents=True, exist_ok=True)
+            path = self.compile_dir / "graphs.json"
+            temporary = path.with_name(path.name + ".tmp")
+            temporary.write_text(json.dumps({"torch": triton_setup.torch_version(), "triton": _triton_version(),
+                                             "graphs": sorted(graphs)}), encoding="utf-8")
+            os.replace(temporary, path)
+        except OSError:
+            pass
+
+    def _compile_failed(self, plan, error):
+        """A ConvRot image failed in torch.compile: the planner no longer offers ConvRot in
+        this process (the performance mode falls back to FP8 or the exact weights)."""
+        if plan["profile"]["dit"] != "convrot" or not type(error).__module__.startswith(("torch._dynamo",
+                                                                                           "torch._inductor")):
+            return
+        self.convrot_error = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
+        if self.allowed is not None:
+            self.allowed = {role: kinds - {"convrot"} for role, kinds in self.allowed.items()}
+
+    def compiled_blocks(self):
+        """The process's ``CompiledBlocks`` for ConvRot (rotation and policy from its marker)."""
+        if self.blocks is None:
+            from .compiled import CompiledBlocks, policy_from
+            marker = json.loads((self.convrot_dir / "transformer" / "CONVERSION_INT8.json").read_text(encoding="utf-8"))
+            policy = marker.get("policy") or {}
+            self.blocks = CompiledBlocks("w8a8", policy=policy_from(policy), rotate=policy.get("rotate", 0),
+                                         outlier_k=policy.get("outliers", 0))
+        return self.blocks
 
     def mode_ready(self, mode):
         """Whether ``mode`` has a transformer and a text encoder installed that it may use."""
@@ -327,6 +414,9 @@ class Engine:
         try:
             need = models.missing_for(mode, models.Registry(self.snapshot.parent))
             what = (f"download {need['download_GB']:g} GB in Models" if need["download_GB"]
+                    else "restart the server to use Triton (installed after it started)"
+                    if mode == "performance" and self.convrot is not None and self.triton_restart
+                    else "install and check Triton in Models" if mode == "performance" and self.convrot is not None
                     else "install its models in Models")
         except Exception:  # a snapshot outside the registry's layout
             need, what = {"pack": mode}, "install its models (docs/models.md)"
@@ -379,14 +469,16 @@ class Engine:
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
         if fresh:  # building the runtime costs what a rebuild does
             result["seconds"]["rebuild"] = self.machine.rebuild_s
-            result["seconds"]["total"] = round(result["seconds"]["total"] + self.machine.rebuild_s, 2)
+            budget._add_seconds(result, self.machine.rebuild_s)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
 
     def _fresh(self, request):
-        """A new runtime: none yet, or the exact mode after FP8 weights. (Otherwise the
-        planner prices a switch of weights itself: bf16, compressed, FP8.)"""
-        return self.runtime is None or (request.mode != "performance" and "fp8" in self.loaded.values())
+        """A new runtime: none yet, or the exact mode after lossy weights (FP8, ConvRot).
+        (Otherwise the planner prices a switch of weights itself: bf16, compressed, FP8,
+        ConvRot.)"""
+        return self.runtime is None or (request.mode != "performance"
+                                        and bool(set(self.loaded.values()) & set(budget.LOSSY_WEIGHTS)))
 
     def _lossless(self):
         """The compressed weights' inventory, once their GPU decoder compiled here."""
@@ -408,7 +500,9 @@ class Engine:
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
-                "lossless": self._lossless(), "allowed": self.allowed}
+                "lossless": self._lossless(), "allowed": self.allowed,
+                "convrot": self.convrot if performance else None, "compiled": set(self.compiled_keys),
+                "compiled_cached": self.compiled_cached() if performance and self.convrot is not None else set()}
 
     def group_size(self, requests, max_group=budget.MAX_GROUP):
         """How many of ``requests`` (same size, mode and budgets) to run together: the
@@ -463,7 +557,8 @@ class Engine:
         """Where ``component``'s weights of a profile are (None: the snapshot's bf16)."""
         if kind == "bf16":
             return None
-        return {"fp8": self.fp8_dir, "lossless": self.lossless_dir}[kind] / component
+        directory = getattr(self, {"fp8": "fp8_dir", "lossless": "lossless_dir", "convrot": "convrot_dir"}[kind])
+        return directory / component
 
     def _runtime_for(self, plan, request):
         """The runtime with the plan's weights, budget and cache; seconds spent building it."""
@@ -484,12 +579,15 @@ class Engine:
                 cache_policy="planned", prompt_cache_entries=entries, prompt_cache_dir=directory,
                 transformer_dir=self._weights_dir(profile["dit"], "transformer"),
                 text_encoder_dir=self._weights_dir(profile["text"], "text_encoder"),
-                vae_tiling=profile["decode"], context_bytes=self.machine.context_bytes)
+                vae_tiling=profile["decode"], context_bytes=self.machine.context_bytes,
+                compiled=self.compiled_blocks() if profile["dit"] == "convrot" else None)
             self.runtime.pipeline.set_progress_bar_config(disable=True)
             self.loaded = weights
         else:
             self.runtime.set_vram_budget(request.vram_gib)
         self.runtime.vae_tiling = profile["decode"]
+        if profile.get("step_cache") or self.runtime.step_cache is not None:
+            self.runtime.set_step_cache(profile.get("step_cache"))
         self.runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
         self.runtime.configure_slots(plan["runtime"]["slots"])
         return time.monotonic() - started
@@ -549,9 +647,10 @@ class Engine:
         except Cancelled:
             runtime.abort()
             raise
-        except BaseException:
+        except BaseException as error:
             # A failure inside a phase may leave buffers bound: start over with a new runtime.
             self.drop_runtime()
+            self._compile_failed(plan, error)
             raise
         finally:
             for handle in handles:
@@ -563,6 +662,12 @@ class Engine:
         while len(self.encoded) > max(1, self.prompt_cache[0]):
             self.encoded.popitem(last=False)
         self.cached_now = runtime.cached_units()
+        if plan["profile"]["dit"] == "convrot":
+            self._remember_compiled(plan.get("compile", ()))
+            # A new prompt leaves about 250 MiB of CUDA tensors (1024²) in reference cycles
+            # until the collector runs: the next image would start with them, and ConvRot's
+            # layout has no room for that (docs/performance.md#memory).
+            gc.collect()
         report = runtime.take_report()
         encode_start = marks.get("encode", marks["loaded"])
         seconds = {"load": round(load, 2),
@@ -645,8 +750,9 @@ class Engine:
         except Cancelled:
             runtime.abort()
             raise
-        except BaseException:
+        except BaseException as error:
             self.drop_runtime()
+            self._compile_failed(plan, error)
             raise
         finally:
             for handle in handles:
@@ -658,6 +764,12 @@ class Engine:
         while len(self.encoded) > max(1, self.prompt_cache[0]):
             self.encoded.popitem(last=False)
         self.cached_now = runtime.cached_units()
+        if plan["profile"]["dit"] == "convrot":
+            self._remember_compiled(plan.get("compile", ()))
+            # A new prompt leaves about 250 MiB of CUDA tensors (1024²) in reference cycles
+            # until the collector runs: the next image would start with them, and ConvRot's
+            # layout has no room for that (docs/performance.md#memory).
+            gc.collect()
         report = runtime.take_report()
         encode_start = marks.get("encode", marks["loaded"])
         seconds = {"load": round(load, 2),
@@ -687,6 +799,12 @@ class Engine:
         self.encoded.clear()
         gc.collect()
         torch.cuda.empty_cache()
+
+
+def _triton_version():
+    from . import triton_setup
+    found = triton_setup.triton_version()
+    return found[1] if found else None
 
 
 def _rss_gib():

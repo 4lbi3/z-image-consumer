@@ -17,7 +17,7 @@ The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf
 Two modes:
 
 - **Exact**: bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
-- **Performance**: before each image the planner may choose FP8 weights for the transformer and the text encoder, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact.
+- **Performance**: before each image the planner may choose ConvRot's int8 transformer (compiled with `torch.compile`; it needs Triton, which the page installs), the step cache (step 7 reuses step 6's result), FP8 weights, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact. Its models are a 14.4 GB download with no original weights: someone who never uses the exact mode never downloads its 33 GB.
 
 ## Gallery
 
@@ -84,7 +84,7 @@ uv sync --inexact
 
 `--inexact` keeps packages the lock does not list: Triton, which the Models panel installs for the ConvRot transformer, is one of them (a plain `uv sync` removes it).
 
-The page's Models panel, or `uv run python -m zimage_consumer models install pack:exact`, replaces steps 4 to 6 per mode ([docs/models.md](docs/models.md)).
+The page's Models panel, or `uv run python -m zimage_consumer models install pack:exact`, replaces steps 4 to 6 per mode ([docs/models.md](docs/models.md)). For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder), and the panel then installs and checks Triton; restart the server after that.
 
 **3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
@@ -109,7 +109,7 @@ uv run python tools/fetch_weights.py models/Z-Image-Turbo
 uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
 ```
 
-**6. Optional: FP8 weights for the performance mode.** These take 10 GB more. Without them the performance mode can only choose the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
+**6. Optional: FP8 weights for the performance mode.** These take 10 GB more. They are its fallback when Triton is missing (no ConvRot): without ConvRot or FP8, the performance mode can only choose the step cache and the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
 
 ```sh
 uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
@@ -263,6 +263,17 @@ Performance mode on the same laptop, against exact mode with the same budget (ge
 | 1024² | 5.8 / 6 GiB | 31–36 s | the same | exact | identical |
 
 The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
+
+With ConvRot and the step cache (version 0.2.0), the same laptop, the performance pack only, seconds from the request to the image once the size is compiled ([docs/performance.md](docs/performance.md#profiles)):
+
+| Image | VRAM / RAM budget | Performance | Chosen | Quality vs exact |
+|---|---|---:|---|---|
+| 512² | 5.5 / 8 GiB | 6.4 s | ConvRot | 26.7 dB on average (8 images) |
+| 1024² | 5.5 / 8 GiB | 12.8 s | ConvRot, step 7 reused | 25.5 dB on average (8 images) |
+| 1024² | 4.0 / 6 GiB | 12.7–12.9 s | ConvRot, step 7 reused | the same |
+| 1344×768 | 5.5 / 4 GiB | 13.2–13.4 s | ConvRot, step 7 reused | the same |
+
+The first image of each size also compiles the transformer's blocks for it: about 8–10 s per graph, one or two per size, once per process. Compiled graphs are kept on disk; a later process loads them in seconds.
 
 ### Exact against performance
 

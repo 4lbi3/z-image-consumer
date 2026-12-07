@@ -42,3 +42,14 @@ def lossless():
     data = json.loads((DATA / "inventory-lossless.json").read_text(encoding="utf-8"))
     items = [budget.Item(**row) for row in data["dit"]], [budget.Item(**row) for row in data["refiners"]]
     return budget.Inventory(base.text, items[0], items[1], budget.Item(**data["base"]), base.vae, base.vae_config)
+
+
+def convrot():
+    """The inventory with ConvRot's int8 transformer (``data/inventory-convrot.json``: its
+    blocks and base, from the import of Comfy-Org's file, rotate=256; the text encoder
+    and the VAE as in ``inventory()``), run by compiled blocks."""
+    base = inventory()
+    data = json.loads((DATA / "inventory-convrot.json").read_text(encoding="utf-8"))
+    items = [budget.Item(**row) for row in data["dit"]], [budget.Item(**row) for row in data["refiners"]]
+    return budget.Inventory(base.text, items[0], items[1], budget.Item(**data["base"]), base.vae, base.vae_config,
+                            compiled=True)

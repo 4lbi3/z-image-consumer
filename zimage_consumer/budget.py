@@ -20,10 +20,14 @@ The configuration rules are the runtime's own (``transformer_layout``,
 predicts is what runs. In the exact mode none of the choices changes the bits of
 the result: they only decide where weights wait and in what order they are copied.
 
-The performance mode also chooses a *profile*: the transformer and the text
-encoder in bf16 or in FP8 (``tools/convert_fp8.py``), the VAE decode full frame or
-in tiles. These change the image. A profile that loses more is taken only when it
-saves enough time (``LOSS_PRICE``) or when nothing else fits.
+The performance mode also chooses a *profile*: the transformer in bf16, in FP8
+(``tools/convert_fp8.py``) or in ConvRot int8 run by compiled blocks (docs/convrot.md),
+the text encoder in bf16 or FP8, the step cache (step 7 reuses the residual of step 6,
+docs/step-cache.md), the VAE decode full frame or in tiles. These change the image. A
+profile that loses more is taken only when it saves enough time (``LOSS_PRICE``) or
+when nothing else fits. ConvRot's compiled blocks are compiled once per token count in
+a process (``Machine.compile_s``, or ``compile_cached_s`` from the inductor's cache on
+disk): the first image of a size pays for it (docs/performance.md).
 
 Both modes also choose between the bf16 weights and their compressed copy
 (``tools/convert_lossless.py``, docs/compression.md) when it is there: exact, so the
@@ -72,11 +76,38 @@ RAM_MARGIN = 256 * MiB  # transient host memory: image post-processing, PNG, Pyt
 # (docs/performance.md). The tiled decode changes only the borders between tiles
 # (about 42 dB); FP8 weights, of the transformer or of the text encoder alike, make a
 # variant of the image (about 24 dB); both FP8 lose a little more than either.
-LOSS = {"tiles": 1, "fp8": 4, "both_fp8": 1}
+# ConvRot (int8 with rotations, compiled): 26.7 dB / SSIM 0.930 from exact over 8 items,
+# against FP8's 23.7 dB / 0.870: between the two, nearer FP8 in PSNR, so 3. The step
+# cache, skip 7, alone: 33.7 dB (above the natural variation's 32), so 1, as the tiles.
+# Two lossy weights (FP8 text encoder with an FP8 or ConvRot transformer): the larger
+# loss and ``two_weights`` more. The losses add up otherwise.
+LOSS = {"tiles": 1, "fp8": 4, "convrot": 3, "two_weights": 1, "step_cache": 1}
 # The price of one unit of loss: a profile is scored as its time times
 # (1 + relative * loss) plus seconds * loss, and the lowest score wins. So a tiled
 # decode must save 2.5% + 0.5 s, FP8 10% + 2 s, against the exact profile.
 LOSS_PRICE = (0.025, 0.5)  # relative, seconds
+# The step cache: the 1-based steps whose 30 main layers reuse the residual of the last
+# full step (docs/convrot-step-cache.md: skip 7 is the one worth offering).
+STEP_CACHE_STEPS = (7,)
+# What the step cache holds on the GPU beside the activations, per token of the main
+# layers (3840 channels): its float32 residual (4 bytes), the stack's bf16 input kept
+# through a full step (2) and the two float32 copies made when the residual is computed
+# (8). 220 MiB at 1024²; the activation reserve does not count them.
+STEP_CACHE_BYTES_PER_TOKEN = 3840 * 14
+# ConvRot's compiled block against the profile's eager bf16 block when the machine
+# profile has not measured it (tools/calibrate.py needs Triton and the ConvRot weights):
+# 45 ms against 94.5 ms at 4224 tokens on the laptop (docs/convrot.md).
+CONVROT_BLOCK_RATIO = 0.48
+# Compiled blocks (ConvRot) need more room than their activations: the graphs' buffers
+# differ in size from block to block and image to image, and the allocator's free
+# segments fragment. On the laptop, at 1024² with the step cache, 150-250 MiB stayed
+# reserved but unallocated, and the second 1024² image after a wide one ran out of
+# memory with the eager activation reserve alone (docs/performance.md#memory).
+COMPILED_RESERVE_MIB_PER_TOKEN = 0.06
+# A compile serves every later image of its size in the process (and in later processes,
+# from the inductor's cache on disk): the ranking charges this share of it to the image
+# that pays it; the predicted time counts all of it.
+COMPILE_SHARE = 0.25
 
 
 def _round_up(value, multiple):
@@ -89,6 +120,25 @@ def _round_up(value, multiple):
 def activation_reserve(tokens, per_token_mib=RESERVE_MIB_PER_TOKEN, base_mib=RESERVE_BASE_MIB):
     """Device bytes kept free for the transformer's activations."""
     return int((per_token_mib * tokens + base_mib) * MiB)
+
+
+def step_cache_reserve(tokens, steps=STEP_CACHE_STEPS):
+    """Device bytes the step cache holds beside the activations (none without it)."""
+    return STEP_CACHE_BYTES_PER_TOKEN * tokens if steps else 0
+
+
+def compiled_reserve(tokens, compiled):
+    """Device bytes kept free beside the activations when the blocks are compiled."""
+    return int(COMPILED_RESERVE_MIB_PER_TOKEN * tokens * MiB) if compiled else 0
+
+
+def compile_keys(width, height, caption_tokens=CAPTION_TOKENS):
+    """The graphs ConvRot's compiled blocks need for one image, by token count: the noise
+    refiners run on the image tokens, the main layers on the image and caption tokens.
+    All blocks share one compiled function, so a token count is one graph whichever
+    blocks run it (the wide 1344x768's layers, 4096 tokens, reuse 1024²'s noise graph)."""
+    image = _round_up((height // 16) * (width // 16), SEQ_MULTI_OF)
+    return {image, dit_tokens(width, height, caption_tokens)}
 
 
 TEXT_RESERVE = 192 * MiB  # text encoder activations and its 36 kept hidden states, prompts up to 512 tokens
@@ -248,6 +298,7 @@ class Inventory:
     base: Item
     vae: Item
     vae_config: str = "{}"  # the VAE's config.json, for the dry runs of the exact decode
+    compiled: bool = False  # the transformer is ConvRot's int8, run by compiled blocks
 
     @classmethod
     def from_snapshot(cls, snapshot, transformer_dir=None, text_encoder_dir=None):
@@ -305,7 +356,10 @@ class Inventory:
         return any(u.decode_bytes for u in self.text)
 
     def weights(self, component):
-        """``bf16``, ``fp8`` or ``lossless`` (compressed): the kind of ``component``'s weights."""
+        """``bf16``, ``fp8``, ``lossless`` (compressed) or, for the transformer, ``convrot``:
+        the kind of ``component``'s weights."""
+        if component == "dit" and self.compiled:
+            return "convrot"
         fp8, lossless = (self.dit_fp8, self.dit_lossless) if component == "dit" else (self.text_fp8, self.text_lossless)
         return "fp8" if fp8 else "lossless" if lossless else "bf16"
 
@@ -318,7 +372,7 @@ class Inventory:
     def mixed(self, dit=None, text=None):
         """This inventory with the transformer of ``dit`` and the text encoder of ``text``."""
         dit, text = dit or self, text or self
-        return Inventory(text.text, dit.dit, dit.refiners, dit.base, self.vae, self.vae_config)
+        return Inventory(text.text, dit.dit, dit.refiners, dit.base, self.vae, self.vae_config, dit.compiled)
 
 
 # ---- machine profile -----------------------------------------------------------------
@@ -377,10 +431,23 @@ class Machine:
     decode_Bps: float = 90e9
     decode_contention: float = 0.7
     rebuild_s: float = 3.0  # performance mode: building the runtime again with other weights
+    # ConvRot's compiled block (docs/convrot.md): a*tokens + b*tokens^2 seconds, measured by
+    # tools/calibrate.py with Triton and the ConvRot weights; 0: CONVROT_BLOCK_RATIO times
+    # the bf16 block. One compile per token count and process: compile_s with an empty
+    # inductor cache, compile_cached_s when the cache on disk already has the graph.
+    convrot_block_a: float = 0.0
+    convrot_block_b: float = 0.0
+    compile_s: float = 12.0
+    compile_cached_s: float = 2.0
     measured: dict = field(default_factory=dict)  # raw calibration results
 
     def block_seconds(self, tokens):
         return self.block_a * tokens + self.block_b * tokens * tokens
+
+    def convrot_block_seconds(self, tokens):
+        if self.convrot_block_a or self.convrot_block_b:
+            return self.convrot_block_a * tokens + self.convrot_block_b * tokens * tokens
+        return CONVROT_BLOCK_RATIO * self.block_seconds(tokens)
 
     def activation_bytes(self, tokens):
         return int(self.activation_a * tokens + self.activation_b * tokens * tokens)
@@ -543,9 +610,9 @@ def decode_seconds(plan, machine):
 
 def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_cache_blocks, prompt_cached=False,
              caption_tokens=CAPTION_TOKENS, first_image=False, slots=SLOTS, resident=None, vae_tiling="exact",
-             cached_now=None, prompt_cache_entries=PROMPT_CACHE_ENTRIES, staging=STAGING, images=1):
+             cached_now=None, prompt_cache_entries=PROMPT_CACHE_ENTRIES, staging=STAGING, images=1, step_cache=()):
     """Memory and time of one image (``images``: a group of that many, docs/multi-image.md)
-    with a given runtime configuration.
+    with a given runtime configuration. ``step_cache``: the steps it skips (one image only).
 
     The configuration is what ``ConsumerRuntime`` is given: the VRAM budget, the
     RAM cache size and the number of transformer blocks the cache takes first.
@@ -569,7 +636,8 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     work += slots * (max(u.slot for u in blocks) - unit_bytes)
     layout = transformer_layout(cap, tokens, inventory.base.device_bytes, unit_bytes, work, len(inventory.dit),
                                 slots=slots, resident=resident,
-                                reserve=lambda t: activation_reserve(t) + group_reserve(t, images))
+                                reserve=lambda t: activation_reserve(t) + group_reserve(t, images)
+                                + step_cache_reserve(t, step_cache) + compiled_reserve(t, inventory.compiled))
     cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
     cache_bytes = sum(u.host_bytes for u in cached)
@@ -584,11 +652,12 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     decode = combine_reports([plan for _, plan in decodes])
     decode_host = decode_host_bytes(decode)
     estimate = _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached,
-                         decodes, prompt_cached, cached_now, staging, images)
+                         decodes, prompt_cached, cached_now, staging, images, step_cache)
     return {
         "runtime": {"vram_budget_gib": vram_gib, "ram_cache_gib": round(ram_cache_bytes / GiB, 3),
                     "dit_cache_blocks": dit_cache_blocks, "vae_tiling": vae_tiling,
-                    "slots": layout["slots"], "staging": staging, "images": images},
+                    "slots": layout["slots"], "staging": staging, "images": images,
+                    **({"step_cache": list(step_cache)} if step_cache else {})},
         "layout": {"allocator_cap_MiB": cap // MiB, "tokens": tokens, "slots": layout["slots"],
                    "text_slots": text_slots(cap - text_group_reserve(images),
                                             max(u.slot for u in inventory.text), _text_work(inventory)),
@@ -625,48 +694,78 @@ def _text_work(inventory):
     return max(u.work_bytes for u in inventory.text) + max(u.dequant_bytes for u in inventory.text)
 
 
-def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_TOKENS, images=1):
+def minimum_vram_gib(inventory, machine, width, height, caption_tokens=CAPTION_TOKENS, images=1, step_cache=()):
     """Smallest whole-device budget at which every phase runs: the transformer with one
     slot and nothing resident, the text encoder with one slot (for a group of
-    ``images``, with the other images' state beside)."""
+    ``images``, with the other images' state beside; with the step cache, its tensors)."""
     blocks = inventory.dit + inventory.refiners
     unit_bytes = max(u.slot for u in blocks)
     work = max(u.work_bytes for u in blocks) + max(u.dequant_bytes for u in blocks)
     tokens = dit_tokens(width, height, caption_tokens)
     transformer = (inventory.base.device_bytes + unit_bytes + work + machine.activation_bytes(tokens)
-                   + group_reserve(tokens, images))
+                   + group_reserve(tokens, images) + step_cache_reserve(tokens, step_cache)
+                   + compiled_reserve(tokens, inventory.compiled))
     text = max(u.slot for u in inventory.text) + _text_work(inventory) + TEXT_RESERVE + text_group_reserve(images)
     need = max(transformer, text) + machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB
     return need / GiB
 
 
-def profile_of(inventory, vae_tiling):
+def profile_of(inventory, vae_tiling, step_cache=()):
     """The weights of the transformer and of the text encoder (``bf16``, ``lossless``: their
-    compressed copy, exact; ``fp8``) and the decode (``exact``, ``tiles``)."""
-    return {"dit": inventory.weights("dit"), "text": inventory.weights("text"), "decode": vae_tiling}
+    compressed copy, exact; ``fp8``; for the transformer ``convrot``), the decode
+    (``exact``, ``tiles``) and, with the step cache, the steps it skips (``step_cache``;
+    the key is there only then, so the exact profiles are as they were)."""
+    profile = {"dit": inventory.weights("dit"), "text": inventory.weights("text"), "decode": vae_tiling}
+    if step_cache:
+        profile["step_cache"] = list(step_cache)
+    return profile
+
+
+LOSSY_WEIGHTS = ("fp8", "convrot")
 
 
 def is_exact(profile):
-    """The original's bits: bf16 weights or their compressed copy, the full-frame decode."""
-    return profile["dit"] != "fp8" and profile["text"] != "fp8" and profile["decode"] == "exact"
+    """The original's bits: bf16 weights or their compressed copy, the full-frame decode,
+    every step in full."""
+    return (profile["dit"] not in LOSSY_WEIGHTS and profile["text"] not in LOSSY_WEIGHTS
+            and profile["decode"] == "exact" and not profile.get("step_cache"))
 
 
 def loss_of(profile):
-    fp8 = (profile["dit"] == "fp8") + (profile["text"] == "fp8")
-    return (profile["decode"] == "tiles") * LOSS["tiles"] + (fp8 > 0) * LOSS["fp8"] + (fp8 == 2) * LOSS["both_fp8"]
+    weights = [LOSS[kind] for kind in (profile["dit"], profile["text"]) if kind in LOSSY_WEIGHTS]
+    return ((profile["decode"] == "tiles") * LOSS["tiles"] + max(weights, default=0)
+            + (len(weights) == 2) * LOSS["two_weights"] + bool(profile.get("step_cache")) * LOSS["step_cache"])
+
+
+def gives_up(profile):
+    """What a profile gives up, in words (empty: the original's bits)."""
+    parts = []
+    if profile["dit"] == "convrot":
+        parts.append("ConvRot int8 transformer")
+    elif profile["dit"] == "fp8":
+        parts.append("FP8 transformer")
+    if profile["text"] == "fp8":
+        parts.append("FP8 text encoder")
+    if profile.get("step_cache"):
+        parts.append("step " + "+".join(str(s) for s in profile["step_cache"]) + " reused")
+    if profile["decode"] == "tiles":
+        parts.append("tiled decode")
+    return parts
 
 
 def score(result):
-    """Performance mode's ranking: the time, made dearer by the loss of the profile."""
+    """Performance mode's ranking: the time, made dearer by the loss of the profile. A
+    compile counts for ``COMPILE_SHARE`` of its seconds: later images reuse it."""
     loss = loss_of(result["profile"])
     relative, absolute = LOSS_PRICE
-    return result["seconds"]["total"] * (1 + relative * loss) + absolute * loss
+    compile_s = result["seconds"].get("compile", 0.0)
+    return (result["seconds"]["total"] - (1 - COMPILE_SHARE) * compile_s) * (1 + relative * loss) + absolute * loss
 
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
          caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
          prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1, lossless=None,
-         allowed=None):
+         allowed=None, convrot=None, compiled=None, compiled_cached=None, step_cache=True):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``images``: a group of that many images at this size, run together
@@ -699,7 +798,16 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     the bf16 weights are not installed, ``inventory`` still gives the VAE and the shape
     of the model, and its transformer or text encoder may be any installed kind: only
     the allowed kinds are planned. Raises ``Infeasible`` (``needs["models"]``) when the
-    mode has no allowed transformer or text encoder."""
+    mode has no allowed transformer or text encoder.
+
+    Performance mode only:
+    - ``convrot``: an inventory whose transformer is ConvRot's int8 (``compiled``), run
+      by compiled blocks. Its block time is ``Machine.convrot_block_seconds``. The
+      graphs an image needs (``compile_keys``) that are not in ``compiled`` (this
+      process's) cost ``Machine.compile_s`` each, or ``compile_cached_s`` when in
+      ``compiled_cached`` (the inductor's cache on disk): ``seconds["compile"]``.
+    - ``step_cache``: also plan each profile with the step cache (``STEP_CACHE_STEPS``),
+      for one image only (a group refuses it)."""
     if mode not in ("exact", "performance"):
         raise ValueError(mode)
     weights = {"bf16": inventory}
@@ -707,6 +815,8 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         weights["lossless"] = lossless
     if mode == "performance" and fp8 is not None:
         weights["fp8"] = fp8
+    if mode == "performance" and convrot is not None:
+        weights["convrot"] = convrot
     dits = [k for k, w in weights.items() if k == "bf16" or w.weights("dit") == k]
     texts = [k for k, w in weights.items() if k == "bf16" or w.weights("text") == k]
     if allowed is not None:
@@ -722,25 +832,35 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         result["request"]["mode"] = mode
         return result
     single_tile = mode == "exact" or len(_tile_shapes(inventory, width, height)) == 1
+    caches = [()] + ([STEP_CACHE_STEPS] if mode == "performance" and step_cache and images == 1 else [])
     candidates, refusals = [], []
     for dit in dits:
         for text in texts:
             mixed = inventory.mixed(weights[dit], weights[text])
             switch = loaded is not None and (loaded["dit"], loaded["text"]) != (dit, text)
             for decode in ("exact",) if single_tile else ("exact", "tiles"):
-                try:
-                    result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
-                                           prompt_cached and not switch, caption_tokens, first_image or switch,
-                                           None if switch else cached_now, prompt_cache_entries, slots, staging,
-                                           images)
-                except Infeasible as error:
-                    refusals.append(error)
-                    continue
-                if switch:
-                    result["seconds"]["rebuild"] = machine.rebuild_s
-                    result["seconds"]["total"] = round(result["seconds"]["total"] + machine.rebuild_s, 2)
+                for steps in caches:
+                    try:
+                        result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
+                                               prompt_cached and not switch, caption_tokens, first_image or switch,
+                                               None if switch else cached_now, prompt_cache_entries, slots, staging,
+                                               images, steps)
+                    except Infeasible as error:
+                        refusals.append(error)
+                        continue
+                    if switch:
+                        result["seconds"]["rebuild"] = machine.rebuild_s
+                        _add_seconds(result, machine.rebuild_s)
+                    if dit == "convrot":
+                        keys = compile_keys(width, height, caption_tokens) - set(compiled or ())
+                        cost = sum(machine.compile_cached_s if key in (compiled_cached or ()) else machine.compile_s
+                                   for key in keys)
+                        result["compile"] = sorted(keys)
+                        if cost:
+                            result["seconds"]["compile"] = round(cost, 2)
+                            _add_seconds(result, cost)
                     result["seconds"]["per_image"] = round(result["seconds"]["total"] / images, 2)
-                candidates.append(result)
+                    candidates.append(result)
     if not candidates:
         # The refusal of the profile that asks least beyond the budgets
         budgets = {"vram_GiB": vram_gib, "ram_GiB": ram_gib}
@@ -750,9 +870,17 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"]),
                                           (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
     best["request"]["mode"] = mode
-    best["alternatives"] = sorted(({**r["profile"], "total": r["seconds"]["total"]} for r in candidates),
+    best["alternatives"] = sorted(({**r["profile"], "total": r["seconds"]["total"],
+                                   "compile": r["seconds"].get("compile", 0.0)} for r in candidates),
                                   key=lambda a: a["total"])
     return best
+
+
+def _add_seconds(result, seconds):
+    """A cost outside the phases (a rebuild, a compile) added to the total and its range."""
+    s = result["seconds"]
+    s["total"] = round(s["total"] + seconds, 2)
+    s["total_range"] = [round(value + seconds, 1) for value in s["total_range"]]
 
 
 def group_sizes(count, size):
@@ -778,10 +906,12 @@ def plan_group(inventory, machine, width, height, vram_gib, ram_gib, count, max_
         plans = []
         for number, images in enumerate(group_sizes(count, size)):
             later = {}
-            if number:  # after the group before: its weights, its cache
+            if number:  # after the group before: its weights, its cache, its compiles
                 previous = plans[-1]["profile"]
                 later = {"first_image": False, "cached_now": None,
-                         "loaded": {"dit": previous["dit"], "text": previous["text"]}}
+                         "loaded": {"dit": previous["dit"], "text": previous["text"]},
+                         "compiled": set(options.get("compiled") or ())
+                         | {key for done in plans for key in done.get("compile", ())}}
             plans.append(plan(inventory, machine, width, height, vram_gib, ram_gib,
                               **{**options, **later}, images=images))
         return plans
@@ -809,18 +939,18 @@ def _tile_shapes(inventory, width, height):
 
 def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tiling, prompt_cached,
                   caption_tokens, first_image, cached_now, prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None,
-                  staging=STAGING, images=1):
+                  staging=STAGING, images=1, step_cache=()):
     if vram_gib * GiB > machine.device_total:
         raise Infeasible(f"VRAM: {vram_gib:g} GiB asked, the GPU has {machine.device_total / GiB:.1f} GiB",
                          {"vram_GiB": round(machine.device_total / GiB, 2)})
-    least = minimum_vram_gib(inventory, machine, width, height, caption_tokens, images)
+    least = minimum_vram_gib(inventory, machine, width, height, caption_tokens, images, step_cache)
     if vram_gib < least:
         what = f"a group of {images} at " if images > 1 else ""
         raise Infeasible(f"VRAM: {what}{width}x{height} needs at least {math.ceil(least * 10) / 10:.1f} GiB "
                          f"(one streamed transformer block plus the activations)", {"vram_GiB": round(least, 2)})
     probe = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
                      vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries, slots=slots or SLOTS,
-                     staging=staging, images=images)
+                     staging=staging, images=images, step_cache=step_cache)
     need = probe["memory"]["decode_device_need_MiB"] * MiB
     if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
@@ -845,7 +975,7 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
         # each slot for its images' compute, so its best count may differ from one image's.
         layout = evaluate(inventory, machine, width, height, vram_gib, 0, 0, prompt_cached, caption_tokens,
                           vae_tiling=vae_tiling, prompt_cache_entries=prompt_cache_entries, slots=count,
-                          staging=staging, images=images)["layout"]
+                          staging=staging, images=images, step_cache=step_cache)["layout"]
         if slots is None and layout["slots"] < count:
             continue  # this many do not fit: the next count is the same layout
         candidate = None
@@ -853,7 +983,7 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
             result = evaluate(inventory, machine, width, height, vram_gib, cache_budget, need, prompt_cached,
                               caption_tokens, first_image, vae_tiling=vae_tiling, cached_now=cached_now,
                               prompt_cache_entries=prompt_cache_entries, slots=count, staging=staging,
-                              images=images)
+                              images=images, step_cache=step_cache)
             if result["layout"]["cached_dit_blocks"] < need:
                 break
             if candidate is None or result["seconds"]["total"] < candidate["seconds"]["total"] - 0.01:
@@ -862,13 +992,13 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
             best = candidate
     best["request"] = {"width": width, "height": height, "vram_GiB": vram_gib, "ram_GiB": ram_gib, "mode": "exact",
                        "prompt_cached": prompt_cached, "caption_tokens": caption_tokens, "images": images}
-    best["profile"] = profile_of(inventory, vae_tiling)
+    best["profile"] = profile_of(inventory, vae_tiling, step_cache)
     best["exact"] = is_exact(best["profile"])
     return best
 
 
 def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height, cached, decodes,
-              prompt_cached, cached_now, staging=STAGING, images=1):
+              prompt_cached, cached_now, staging=STAGING, images=1, step_cache=()):
     warm = {u.name for u in cached}
     # Units entering the cache (all of them in the first image of a process) are read
     # from disk once, into their cache buffer, which is registered with the driver;
@@ -892,12 +1022,18 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     # are read once.
     count = len(inventory.dit)
     resident = {inventory.dit[i].name for i in spread_order(count)[:layout["resident"]]}
-    block = machine.block_seconds(tokens)
+    # ConvRot: the modulated blocks run compiled (the noise refiners see the image tokens
+    # only, as the main layers' share of them); the context refiners stay eager.
+    block = machine.convrot_block_seconds(tokens) if inventory.compiled else machine.block_seconds(tokens)
     load = _sequential_loads([u for u in inventory.dit if u.name in resident] + [inventory.base], names, machine)
 
-    def step_units(first):
+    noise = len(inventory.refiners)  # the noise refiners come first, one per context refiner
+
+    def step_units(first, skip=False):
         units = []
         for index, item in enumerate(inventory.dit):
+            if skip and index >= noise:  # the step cache: the main layers do not run, nor load
+                break
             if first and index == 2:
                 refiner = machine.block_seconds(_round_up(caption_tokens, 32))
                 units += [(where(r), r.host_bytes, images * (refiner + machine.dequant_seconds(r)), False,
@@ -922,6 +1058,14 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     steady = simulate(step_units(False), layout["slots"], machine, steps=4, staging=staging, launch=launch)
     step = steady[-1] - steady[-2] + images * machine.step_extra_s
     denoise = first + (STEPS - 1) * step  # the resident loads come before the first step
+    for skipped in step_cache:
+        # A skipped step runs the noise refiners only; the step after it starts with
+        # nothing prefetched beyond them, as a step after an idle pipeline.
+        short = simulate(step_units(False, skip=True), layout["slots"], machine, staging=staging,
+                         launch=launch)[-1] + machine.step_extra_s
+        after = simulate(step_units(False), layout["slots"], machine, staging=staging, launch=launch)[-1] \
+            + machine.step_extra_s
+        denoise += short - step + (max(after, step) - step if skipped < STEPS else 0.0)
 
     # VAE decode, full frame or tile by tile: the decode in VRAM plus what its plans
     # put in host RAM. A workspace in host RAM is the least predictable part: the
@@ -948,7 +1092,9 @@ def format_plan(result):
     lines = [
         f"{r['width']}x{r['height']}  VRAM {r['vram_GiB']} GiB  RAM {r['ram_GiB']} GiB  mode {r['mode']}",
         f"  profile: transformer {result['profile']['dit']}, text encoder {result['profile']['text']}, "
-        f"decode {result['profile']['decode']}" + ("" if result["exact"] else " (not exact)"),
+        f"decode {result['profile']['decode']}"
+        + (f", step cache {result['profile']['step_cache']}" if result["profile"].get("step_cache") else "")
+        + ("" if result["exact"] else " (not exact)"),
         f"  transformer: {l['resident_blocks']} resident blocks, {l['slots']} slots, {l['tokens']} tokens",
         f"  RAM cache: {l['ram_cache_MiB'] / 1024:.1f} GiB ({l['cached_dit_blocks']} transformer blocks, "
         f"{l['cached_text_layers']} text layers)",
@@ -958,6 +1104,7 @@ def format_plan(result):
           if r.get("images", 1) > 1 else []),
         f"  time: {s['total']:.0f} s = encode {s['encode']:.1f} + denoise {s['denoise']:.1f} "
         f"(step {s['step']:.2f}, {result['bound']}) + decode {s['decode']:.1f}"
+        + (f" + compile {s['compile']:.0f}" if s.get("compile") else "")
         + (f"; between {s['total_range'][0]:.0f} and {s['total_range'][1]:.0f} s (decode partly in host RAM)"
            if s["total_range"][1] > s["total"] + 0.5 else ""),
     ]
@@ -1051,9 +1198,11 @@ def lossless_inventory(snapshot, lossless_dir=None):
 
 
 def profile_code(profile):
-    """Short tag of a profile: d = FP8 transformer, x = FP8 text encoder, t = tiled decode;
-    c = compressed transformer, k = compressed text encoder (both exact)."""
-    return (("d" if profile["dit"] == "fp8" else "") + ("x" if profile["text"] == "fp8" else "")
+    """Short tag of a profile: d = FP8 transformer, r = ConvRot transformer, x = FP8 text
+    encoder, s = step cache, t = tiled decode; c = compressed transformer, k = compressed
+    text encoder (both exact)."""
+    return (("d" if profile["dit"] == "fp8" else "") + ("r" if profile["dit"] == "convrot" else "")
+            + ("x" if profile["text"] == "fp8" else "") + ("s" if profile.get("step_cache") else "")
             + ("t" if profile["decode"] == "tiles" else "")
             + ("c" if profile["dit"] == "lossless" else "") + ("k" if profile["text"] == "lossless" else ""))
 

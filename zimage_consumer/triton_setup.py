@@ -6,7 +6,13 @@ separate ``triton-windows`` package, whose version must match PyTorch's. It is n
 ``pyproject.toml``: re-locking with the installed uv rewrites the NVIDIA markers of the
 lock, so the package is installed into the project's environment on request, pinned
 here, and checked by compiling one small function on the GPU. When either step fails,
-the performance mode keeps the FP8 transformer.
+the performance mode falls back to the FP8 transformer if installed, otherwise
+to the exact weights.
+
+PyTorch decides once per process whether Triton is there: ``torch._dynamo`` asks when it
+is imported, which building the engine does. A Triton installed while the server runs
+is therefore used only after a restart: the engine sees it (``usable_here``) and the
+page asks for one; until then the performance mode plans without ConvRot.
 
 ``uv sync`` removes packages the lock does not list: install.bat runs ``uv sync
 --inexact``, and ``uv run`` does not remove them either. After an exact sync the check
@@ -88,6 +94,19 @@ def install_command(requirement, python=None, uv=None):
 
 def test_command(python=None):
     return [python or sys.executable, "-c", TEST]
+
+
+def usable_here():
+    """Whether this process can compile with Triton. PyTorch caches its first answer
+    (``has_triton``, and the inductor's modules decide on it when imported), so the
+    first question must come after the install: the import system's caches are
+    dropped first, for a package installed since the process started. A "no" given
+    before stays: only a new process can use Triton then."""
+    import importlib
+    import torch.utils._triton as found
+    if not found.has_triton.cache_info().currsize and not found.has_triton_package.cache_info().currsize:
+        importlib.invalidate_caches()  # not asked yet: find what was installed since
+    return found.has_triton()
 
 
 def state(record=None):

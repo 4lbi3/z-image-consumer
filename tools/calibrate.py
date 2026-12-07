@@ -11,6 +11,10 @@ What it measures, in about two minutes:
 - unbuffered reads of the weight files (the disk speed the runtime sees);
 - the compute time of one transformer block at several sequence lengths, with
   random weights of the real shapes (time does not depend on the values);
+- with Triton and the ConvRot weights (docs/convrot.md): ConvRot's compiled block at a
+  few sequence lengths, random int8 weights of the real shapes, and its compiles, with
+  an empty inductor cache and from the cache on disk (``--no-convrot`` skips it; the
+  planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times);
 - the full-frame VAE decode at a few sizes that fit in VRAM;
 - one real 512x512 image without caches, for what the pipeline adds around the
   phases and for the process RAM (``--quick`` skips it and keeps defaults).
@@ -209,6 +213,76 @@ def measure_blocks(snapshot, token_counts):
     return times
 
 
+def measure_convrot(snapshot, token_counts, rotate=256):
+    """ConvRot's compiled block (compiled.CompiledBlocks, W8A8 with rotations): seconds per
+    token count, and the seconds of one compile with an empty inductor cache and from
+    the cache on disk (in-process caches dropped with ``torch._dynamo.reset``). None
+    without Triton. Uses its own empty inductor cache, removed after."""
+    try:
+        import triton  # noqa: F401
+    except ImportError:
+        return None
+    import os
+    import shutil
+    import tempfile
+    from diffusers.models.transformers.transformer_z_image import ZImageTransformerBlock
+    from zimage_consumer.compiled import CompiledBlocks
+    cache = tempfile.mkdtemp(prefix="zic-inductor-")
+    previous = os.environ.get("TORCHINDUCTOR_CACHE_DIR")
+    os.environ["TORCHINDUCTOR_CACHE_DIR"] = cache
+    config = json.loads((snapshot / "transformer" / "config.json").read_text(encoding="utf-8"))
+    dim, heads = config["dim"], config["n_heads"]
+    try:
+        with torch.device("cuda"):
+            block = ZImageTransformerBlock(0, dim, heads, config["n_kv_heads"], config["norm_eps"], config["qk_norm"])
+        block = block.to(torch.bfloat16).eval()
+        for parameter in block.parameters():
+            torch.nn.init.normal_(parameter, std=0.02)
+        blocks = CompiledBlocks("w8a8", rotate=rotate)
+        blocks.prepare([block])
+        for name in ("attention.to_q", "attention.to_k", "attention.to_v", "attention.to_out.0",
+                     "feed_forward.w1", "feed_forward.w3", "feed_forward.w2"):
+            linear = block.get_submodule(name)
+            n, k = linear.weight.shape
+            linear._parameters["weight"] = torch.nn.Parameter(
+                torch.randint(-127, 128, (n, k), dtype=torch.int8, device="cuda"), requires_grad=False)
+            linear._parameters["weight_scale"] = torch.nn.Parameter(
+                torch.full((n,), 1e-4, dtype=torch.float32, device="cuda"), requires_grad=False)
+        blocks.install([block])
+        adaln_width = block.adaLN_modulation[0].in_features
+        times, cold, cached = {}, [], []
+        with torch.inference_mode():
+            for tokens in token_counts:
+                try:
+                    x = torch.randn(1, tokens, dim, device="cuda", dtype=torch.bfloat16)
+                    angles = torch.rand(1, tokens, dim // heads // 2, device="cuda") * 6.28
+                    freqs = torch.polar(torch.ones_like(angles), angles)
+                    adaln = torch.randn(1, adaln_width, device="cuda", dtype=torch.bfloat16)
+                    first = best_of(lambda: block(x, None, freqs, adaln), 1)  # compiles
+                    times[tokens] = best_of(lambda: block(x, None, freqs, adaln), 3)
+                    cold.append(first - times[tokens])
+                    torch._dynamo.reset()  # the next call compiles again, from the cache on disk
+                    again = best_of(lambda: block(x, None, freqs, adaln), 1)
+                    cached.append(again - times[tokens])
+                    del x, angles, freqs, adaln
+                except torch.OutOfMemoryError:
+                    break
+                finally:
+                    torch.cuda.empty_cache()
+        del block
+        torch.cuda.empty_cache()
+    finally:
+        if previous is None:
+            os.environ.pop("TORCHINDUCTOR_CACHE_DIR", None)
+        else:
+            os.environ["TORCHINDUCTOR_CACHE_DIR"] = previous
+        shutil.rmtree(cache, ignore_errors=True)
+    if not times:
+        return None
+    return {"block_s_by_tokens": times, "compile_s": statistics.median(cold),
+            "compile_cached_s": statistics.median(cached)}
+
+
 def measure_decodes(snapshot, sizes):
     from diffusers import AutoencoderKL
     vae = AutoencoderKL.from_pretrained(snapshot / "vae", torch_dtype=torch.bfloat16)
@@ -348,6 +422,29 @@ def run_image(snapshot, workdir, vram_gib):
     return [json.loads(p.read_text(encoding="utf-8")) for p in output.glob("*/manifest.json")]
 
 
+def measure_into(machine, snapshot, convrot_dir, measured=None):
+    """ConvRot's block and compiles into ``machine`` when Triton and its weights are there."""
+    from zimage_consumer.models import int8_component
+    if int8_component(Path(convrot_dir) / "transformer", rotate=256) is None:
+        print("ConvRot: weights not installed, not measured (the planner uses "
+              f"{budget.CONVROT_BLOCK_RATIO} of the bf16 block)", flush=True)
+        return False
+    result = measure_convrot(snapshot, [1056, 2080, 4128])
+    if result is None:
+        print("ConvRot: Triton not installed, not measured", flush=True)
+        return False
+    blocks = result["block_s_by_tokens"]
+    machine.convrot_block_a, machine.convrot_block_b = fit_power(list(blocks.items()))
+    machine.compile_s, machine.compile_cached_s = result["compile_s"], result["compile_cached_s"]
+    if measured is None:
+        measured = machine.measured
+    measured["convrot"] = result
+    print("ConvRot block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items())
+          + f"; a compile {result['compile_s']:.1f} s, {result['compile_cached_s']:.1f} s from the cache on disk",
+          flush=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("snapshot", type=Path)
@@ -358,9 +455,22 @@ def main():
     parser.add_argument("--disk-dir", type=Path,
                         help="the transformer whose files are read for the disk's speed (default: SNAPSHOT/transformer; "
                              "any installed format, docs/models.md)")
+    parser.add_argument("--convrot-dir", type=Path,
+                        help="ConvRot's weights (default: SNAPSHOT-convrot): with them and Triton, its compiled "
+                             "block is measured")
+    parser.add_argument("--no-convrot", action="store_true", help="do not measure ConvRot's compiled block")
+    parser.add_argument("--convrot-only", action="store_true",
+                        help="measure only ConvRot's compiled block and update PROFILE (which must exist)")
     parser.add_argument("--lossless-only", action="store_true",
                         help="measure only the decode of the compressed weights and update PROFILE (which must exist)")
     args = parser.parse_args()
+    convrot_dir = args.convrot_dir or Path(str(args.snapshot) + "-convrot")
+    if args.convrot_only:
+        machine = budget.Machine.load(args.profile)
+        if not measure_into(machine, args.snapshot, convrot_dir):
+            raise SystemExit("ConvRot's compiled block was not measured (Triton, or its weights, missing)")
+        machine.save(args.profile)
+        return
     if args.lossless_only:
         machine = budget.Machine.load(args.profile)
         lossless = measure_lossless()
@@ -397,6 +507,8 @@ def main():
     blocks = measure_blocks(args.snapshot, tokens)
     machine.block_a, machine.block_b = fit_power(list(blocks.items()))
     print("transformer block: " + ", ".join(f"{t} tokens {s * 1000:.0f} ms" for t, s in blocks.items()), flush=True)
+    if not args.no_convrot:
+        measure_into(machine, args.snapshot, convrot_dir, measured)
 
     # Only sizes far from the VRAM limit: close to it cuDNN falls back to another
     # algorithm and the time is no longer the full-frame decode's.
