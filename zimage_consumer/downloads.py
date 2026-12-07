@@ -699,8 +699,15 @@ class Manager:
             final = self.registry.path(file)
             repo = source if file.remote == models.COMFY_FILE else tongyi
             if final.is_file() and final.stat().st_size == file.size:
-                task.done_bytes += file.size  # verified when it was moved there
-                continue
+                # Kept from an earlier task: its bytes are hashed against the pinned digest
+                # first (third re-review of 0.2.0: a byte changed in the staged source was
+                # imported, and the digests of what it gave recorded). One that differs is
+                # removed and downloaded again, alone, once the disk is checked again for it.
+                if self._staged_ok(task, file, final):
+                    task.done_bytes += file.size
+                    continue
+                self._remove_own(final)
+                self._check_disk_from(task, comp, reason=f"{file.path} to download again", full=True)
             part = final.with_name(final.name + ".part")
             self._download(task, self.url(repo, file.remote), part, file.size, file.remote_digest(), file.path)
             self._place(part, final, file.size)
@@ -713,6 +720,28 @@ class Manager:
             task.phase = "import"
             self._run(task, [self.python, str(TOOLS / "import_comfy_int8.py"),
                              str(staged / Path(models.COMFY_FILE).name), str(staged / "snapshot"), str(output)])
+
+    def _staged_ok(self, task, file, path):
+        """Whether a download kept in the staging area (``path``, at its size) holds the bytes
+        of its pinned digest; one that differs is logged."""
+        kind, expected = file.remote_digest() or (None, None)
+        if not expected:
+            return True
+        task.phase, task.file = "check", file.path
+        task.file_done, task.file_total = 0, file.size
+        self.changed()
+
+        def seen(count):
+            task.file_done += count
+
+        if kind == "sha256":
+            actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
+        else:
+            actual = models.git_blob_sha1(path)
+        if actual == expected:
+            return True
+        task.log.append(f"{file.path}: digest {actual[:12]}… differs from {expected[:12]}…: downloaded again")
+        return False
 
     # ---- one download ----
 
