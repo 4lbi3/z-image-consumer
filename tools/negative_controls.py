@@ -362,6 +362,28 @@ MUTATIONS = [
      "            try:\n                self.summary(fresh=True)",
      "            task.status = status\n            try:\n                self.summary(fresh=True)",
      "tests.test_models"),
+    # MR: the model manager after 0.2.0's external review (its items 1, 4, 6, 7, 8 and 11).
+    ("MR1 a kept file trusted by its size", "zimage_consumer/downloads.py",
+     "        if not file.sha256 and not file.git_blob:\n            return True\n",
+     "        return True\n", "tests.test_models_review"),
+    ("MR4 a record written back without the lock", "zimage_consumer/models.py",
+     "        with file_lock(self.root / (STATE_FILE + \".lock\")):",
+     "        with open(os.devnull):", "tests.test_models_review"),
+    ("MR6 a cancelled cast leaves its subprocess's temporaries", "zimage_consumer/downloads.py",
+     "                for leftover in (written, tensors, *(p.with_name(p.name + \".tmp\") for p in (written, tensors))):",
+     "                for leftover in (written, tensors):", "tests.test_models_review"),
+    ("MR7 a resume counts the files in place again", "zimage_consumer/models.py",
+     "            left = [f for f in comp.download_files if not self.in_place(f, done)]",
+     "            left = list(comp.download_files)", "tests.test_models_review"),
+    ("MR8 the full measure without the bf16 transformer", "zimage_consumer/downloads.py",
+     "        if not {\"transformer-bf16\", \"text-encoder-bf16\"} <= installed:",
+     "        if not self.registry.mode_ready(\"exact\"):", "tests.test_models_review"),
+    ("MR11a ConvRot's config not in the registry", "zimage_consumer/models.py",
+     "               File(f\"{S}-convrot/transformer/config.json\"),\n", "", "tests.test_models_review"),
+    ("MR11b ConvRot offered to the engine without its config", "zimage_consumer/models.py",
+     "        json.loads((directory / \"config.json\").read_text(encoding=\"utf-8\"))\n"
+     "        refs = index_directory(directory, packed=False)",
+     "        refs = index_directory(directory, packed=False)", "tests.test_models_review"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
