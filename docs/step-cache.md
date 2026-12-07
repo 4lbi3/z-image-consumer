@@ -292,4 +292,4 @@ Suggested by bennylabs: the same image in a cold process (empty prompt cache, em
 
   All 228 tests of the suite pass.
 - **Tool:** [tools/step_cache_study.py](../tools/step_cache_study.py) (`run`, `report`, `sheet`, `planner`).
-- **On the VAST:** `/workspace/zic-step-cache/runs` (`a`, `pairs`, `b`, `bytes`, `warmcold-*`, `sheets`; about 400 MB of PNGs, kept).
+- **On the VAST:** the runs (`a`, `pairs`, `b`, `bytes`, `warmcold-*`, `sheets`; 335 MB of PNGs) are kept in the worker's own directory, outside the shared run directory.
