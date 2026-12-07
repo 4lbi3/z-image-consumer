@@ -48,6 +48,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 
 import torch
 
@@ -1154,20 +1155,28 @@ def ceil_gib(value, step=0.5):
 def fp8_component(snapshot, fp8_dir, component):
     """The directory of a complete FP8 conversion of ``component``, or None.
 
-    Complete: ``tools/convert_fp8.py`` wrote ``CONVERSION_FP8.json`` (its last step) and
-    every shard of the index is there with a valid header. A conversion that was
-    interrupted, or is still running, is not offered; it never stops the bf16 weights."""
+    Complete: ``tools/convert_fp8.py`` wrote ``CONVERSION_FP8.json`` (its last step),
+    every tensor it records there and every shard of the index are there with a valid
+    header, and its ``config.json`` is the base snapshot's config of ``component``
+    (``models.copy_config_problem``: the runtime builds the model from it). A conversion
+    that was interrupted, or is still running, is not offered; it never stops the bf16
+    weights."""
+    from . import models
     directory = Path(fp8_dir) / component
     if not (directory / "CONVERSION_FP8.json").is_file():
         return None
     try:
+        if models.copy_config_problem(snapshot, directory, component):
+            return None
         refs = index_directory(directory)
-        json.loads((directory / "config.json").read_text(encoding="utf-8"))
+        tensors = json.loads((directory / "CONVERSION_FP8.json").read_text(encoding="utf-8")).get("tensors")
+        if isinstance(tensors, dict) and any(name not in refs for name in tensors):
+            return None
         for index in directory.glob("*.index.json"):
             weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
             if any(name not in refs or Path(refs[name].path).name != shard for name, shard in weight_map.items()):
                 return None
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, AttributeError):
         return None
     return directory if refs else None
 
@@ -1194,15 +1203,19 @@ def lossless_component(snapshot, lossless_dir, component):
 
     Complete: ``tools/convert_lossless.py`` wrote ``CONVERSION_LOSSLESS.json`` (its last
     step) in the format this code decodes, every tensor of the index is there, and
-    every tensor of the bf16 component is there too (compressed or not)."""
+    every tensor of the bf16 component is there too (compressed or not), and its
+    ``config.json`` is the base snapshot's config of ``component``
+    (``models.copy_config_problem``: the runtime builds the model from it)."""
+    from . import models
     from .compress import FORMAT
     directory = Path(lossless_dir) / component
     try:
         record = json.loads((directory / "CONVERSION_LOSSLESS.json").read_text(encoding="utf-8"))
         if record.get("format") != FORMAT:
             return None
+        if models.copy_config_problem(snapshot, directory, component):
+            return None
         stored = index_directory(directory, packed=False)
-        json.loads((directory / "config.json").read_text(encoding="utf-8"))
         for index in directory.glob("*.index.json"):
             weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
             if any(name not in stored or Path(stored[name].path).name != shard for name, shard in weight_map.items()):
@@ -1323,7 +1336,8 @@ def main(argv=None):
     parser.add_argument("--no-lossless", action="store_true", help="plan with the bf16 weights only")
     parser.add_argument("--convrot-dir", type=Path,
                         help="performance: ConvRot's int8 transformer directory (SNAPSHOT-convrot/transformer), "
-                             "planned as if Triton were installed and checked (the engine plans it only then)")
+                             "checked as the engine checks it and planned as if Triton were installed and checked "
+                             "(the engine plans it only then)")
     parser.add_argument("--images", type=int, default=1,
                         help="a group of this many images run together (docs/multi-image.md)")
     parser.add_argument("--json", action="store_true")
@@ -1334,8 +1348,13 @@ def main(argv=None):
     from . import models
     found = models.planner_weights(args.snapshot, args.fp8_dir, args.lossless_dir, lossless=not args.no_lossless)
     found.dit.pop("convrot", None)
-    if args.convrot_dir:  # as given: planned as if Triton were checked
-        found.dit["convrot"] = args.convrot_dir
+    if args.convrot_dir:  # checked as the engine checks it; planned as if Triton were checked
+        convrot_dir = models.convrot_component(args.snapshot, args.convrot_dir)
+        if convrot_dir is None:  # third re-review of 0.2.0: an incomplete ConvRot was planned
+            print(f"--convrot-dir {args.convrot_dir}: not a complete ConvRot transformer for {args.snapshot} "
+                  "(docs/models.md); not planned", file=sys.stderr)
+        else:
+            found.dit["convrot"] = convrot_dir
     inventory, fp8, lossless, convrot = installed_inventories(args.snapshot, found)
     if inventory is None:
         print(f"no transformer or no text encoder installed for {args.snapshot} (docs/models.md)")

@@ -1,0 +1,7 @@
+# 4d8fa60's test with the missing driver simulated, before the generator stub (CUDA_VISIBLE_DEVICES="")
+test_an_image_made_at_once_is_unchanged  ... ok
+``_generate``'s own failure path: the first attempt's peaks and seconds go with ... ERROR
+test_the_result_covers_the_whole_request  ... ok
+AttributeError: 'RuntimeError' object has no attribute 'zic_attempt'
+Ran 3 tests in 0.002s
+FAILED (errors=1)

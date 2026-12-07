@@ -102,14 +102,15 @@ def cast_fixture(tmp, shards=2):
     return comp, hub
 
 
-def text_fixture(tmp):
-    """A text encoder installed as it is downloaded: two bf16 shards and their index."""
+def text_fixture(tmp, names=("model.layers.{i}.w",)):
+    """A text encoder installed as it is downloaded: two bf16 shards and their index.
+    ``names``: the tensors of shard ``i`` (a conversion quantizes only ``.weight`` matrices)."""
     source = tmp / "hub-text"
     source.mkdir(parents=True)
     weight_map, hub, files = {}, {}, []
     for i in (1, 2):
         shard = f"model-{i:05d}-of-00002.safetensors"
-        tensors = {f"model.layers.{i}.w": torch.full((8, 8), float(i), dtype=torch.bfloat16)}
+        tensors = {name.format(i=i): torch.full((8, 8), float(i), dtype=torch.bfloat16) for name in names}
         save_file(tensors, str(source / shard), metadata={"format": "pt"})
         weight_map.update({name: shard for name in tensors})
         data = (source / shard).read_bytes()
@@ -447,10 +448,10 @@ class MeasureWithDf11(Isolated):
 INT8_INDEX = Path(models.TRANSFORMER_INDEX).name
 
 
-class ConvRotFiles(Isolated):
-    """Item 11 (P2): ConvRot's config.json and index, written by the import, are recorded,
-    verified and repaired; without its config the component is not available, and the
-    engine's inventory builds again once it is repaired."""
+class ConvRotFixture(Isolated):
+    """ConvRot's component, imported from a tiny Comfy-Org-style file served over local
+    HTTP, in three shards; the base files it needs. No test of its own: other modules
+    build on it."""
 
     def setUp(self):
         super().setUp()
@@ -499,6 +500,13 @@ class ConvRotFiles(Isolated):
                                triton_ready=lambda: True)
         Engine.refresh_weights(stub)
         return stub
+
+
+
+class ConvRotFiles(ConvRotFixture):
+    """Item 11 (P2): ConvRot's config.json and index, written by the import, are recorded,
+    verified and repaired; without its config the component is not available, and the
+    engine's inventory builds again once it is repaired."""
 
     def test_the_registry_lists_them(self):
         files = {Path(f.path).name for f in models.component("transformer-convrot").files

@@ -494,6 +494,14 @@ class ConsumerRuntime:
         self.snapshot = Path(snapshot)
         self.transformer_dir = Path(transformer_dir) if transformer_dir else self.snapshot / "transformer"
         self.text_encoder_dir = Path(text_encoder_dir) if text_encoder_dir else self.snapshot / "text_encoder"
+        # A copy's config is what the model is built from: it must be the snapshot's
+        # (models.copy_config_problem, third re-review of 0.2.0, P1), checked before CUDA.
+        from . import models
+        for directory, name in ((self.transformer_dir, "transformer"), (self.text_encoder_dir, "text_encoder")):
+            if models._resolved(directory) != models._resolved(self.snapshot / name):
+                problem = models.copy_config_problem(self.snapshot, directory, name)
+                if problem:
+                    raise ValueError(f"the {name} weights in {directory}: config.json {problem}")
         self.options = dict(vram_budget_gib=vram_budget_gib, io=io, ram_cache_gib=ram_cache_gib, slots=slots,
                             staging=staging, resident=resident, cap_allocator=cap_allocator,
                             reserve_mib_per_token=reserve_mib_per_token, reserve_base_mib=reserve_base_mib,

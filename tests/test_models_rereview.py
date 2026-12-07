@@ -263,7 +263,7 @@ class ConvRotRepair(unittest.TestCase):
         self.assertTrue(self.offered())  # complete as the runtime sees it
         self.shards[-1].unlink()
         self.assertFalse(self.offered())
-        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256))
+        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256, snapshot=self.fx.root / models.SNAPSHOT))
 
     def test_a_config_without_the_inventorys_keys_is_unavailable_and_repaired(self):
         content = self.fx.config.read_bytes()
@@ -290,7 +290,7 @@ class ConvRotRepair(unittest.TestCase):
         """The manager's record no longer guards it: the runtime's own check does."""
         self.manager.registry.update(lambda data: data.pop(self.component.id))
         self.fx.config.unlink()
-        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256))
+        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256, snapshot=self.fx.root / models.SNAPSHOT))
         self.assertFalse(self.offered())
         self.assertIsNone(self.fx.engine().convrot)
 

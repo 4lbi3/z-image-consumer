@@ -47,6 +47,9 @@ class PerformancePackAlone(unittest.TestCase):
 
         for patch in (mock.patch.object(budget.Inventory, "from_snapshot", side_effect=from_snapshot),
                       mock.patch.object(models, "planner_weights", return_value=installed),
+                      # The weights are synthetic: --convrot-dir's check on files is
+                      # tests/test_convrot_staging.py's (third re-review of 0.2.0).
+                      mock.patch.object(models, "convrot_component", side_effect=lambda snapshot, d: Path(d)),
                       mock.patch.object(budget, "fp8_inventory", return_value=None),
                       mock.patch.object(budget, "lossless_inventory", return_value=None),
                       mock.patch.object(budget.Machine, "load", return_value=synthetic.laptop())):

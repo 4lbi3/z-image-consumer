@@ -467,7 +467,7 @@ def measure_into(machine, snapshot, convrot_dir, measured=None):
     from zimage_consumer.models import int8_component
     if measured is None:
         measured = machine.measured
-    if int8_component(Path(convrot_dir) / "transformer", rotate=256) is None:
+    if int8_component(Path(convrot_dir) / "transformer", rotate=256, snapshot=snapshot) is None:
         print("ConvRot: weights not installed, not measured (the planner uses "
               f"{budget.CONVROT_BLOCK_RATIO} of the bf16 block)", flush=True)
         return False

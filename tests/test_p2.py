@@ -98,9 +98,20 @@ class Seed(unittest.TestCase):
         self.assertEqual(Request.from_dict({"prompt": "a cat", "seed": 7.0}).seed, 7)
 
 
+# The transformer config of the tiny snapshot and of its copies (models.copy_config_problem).
+TINY_CONFIG = '{"n_layers": 2, "n_refiner_layers": 0}'
+
+
+def tiny_snapshot(root):
+    """A snapshot with the base files' transformer config only, for ``tiny_component``'s copies."""
+    (root / "snap" / "transformer").mkdir(parents=True, exist_ok=True)
+    (root / "snap" / "transformer" / "config.json").write_text(TINY_CONFIG, encoding="utf-8")
+    return root / "snap"
+
+
 def tiny_component(directory, marker=True, drop_shard=False, truncate=False):
     directory.mkdir(parents=True)
-    (directory / "config.json").write_text("{}", encoding="utf-8")
+    (directory / "config.json").write_text(TINY_CONFIG, encoding="utf-8")
     weight_map = {}
     for index in range(2):
         name = f"model-0000{index + 1}-of-00002.safetensors"
@@ -125,14 +136,15 @@ class PartialFp8(unittest.TestCase):
 
     def test_complete_component(self):
         tiny_component(self.tmp / "transformer")
-        self.assertEqual(budget.fp8_component(None, self.tmp, "transformer"), self.tmp / "transformer")
+        snapshot = tiny_snapshot(self.tmp)
+        self.assertEqual(budget.fp8_component(snapshot, self.tmp, "transformer"), self.tmp / "transformer")
 
     def test_incomplete_components_are_not_offered(self):
         for name, options in (("running", {"marker": False}), ("lost", {"drop_shard": True}),
                               ("cut", {"truncate": True})):
             with self.subTest(name=name):
                 tiny_component(self.tmp / name / "transformer", **options)
-                self.assertIsNone(budget.fp8_component(None, self.tmp / name, "transformer"))
+                self.assertIsNone(budget.fp8_component(tiny_snapshot(self.tmp), self.tmp / name, "transformer"))
                 self.assertIsNone(budget.fp8_inventory(SNAPSHOT, self.tmp / name))
 
     @unittest.skipUnless((SNAPSHOT / "transformer").is_dir() and MACHINE.exists(), "needs the weights")

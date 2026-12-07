@@ -1,0 +1,14 @@
+{"prova": "forward CPU bf16", "valori": 4096, "diversi": 4055, "differenza_massima": 0.44921875}
+{"formato": "lossless", "config": "originale", "available": true, "verify_ok": true, "dit": ["lossless"], "exact": true, "strati_pesi": 2, "strati_runtime": 2}
+z-image-consumer: starting without the engine: KeyError: 'n_refiner_layers'
+{"formato": "lossless", "config": "vuoto", "available": true, "verify_ok": true, "dit": ["lossless"], "setup": true, "errore": "KeyError: 'n_refiner_layers'"}
+{"formato": "lossless", "config": "1-layer", "available": true, "verify_ok": true, "dit": ["lossless"], "exact": true, "strati_pesi": 2, "strati_runtime": 1}
+{"formato": "fp8", "config": "originale", "available": true, "verify_ok": true, "dit": ["fp8"], "exact": false, "strati_pesi": 2, "strati_runtime": 2}
+z-image-consumer: starting without the engine: KeyError: 'n_refiner_layers'
+{"formato": "fp8", "config": "vuoto", "available": true, "verify_ok": true, "dit": ["fp8"], "setup": true, "errore": "KeyError: 'n_refiner_layers'"}
+{"formato": "fp8", "config": "1-layer", "available": true, "verify_ok": true, "dit": ["fp8"], "exact": false, "strati_pesi": 2, "strati_runtime": 1}
+{"formato": "convrot", "staging_verificato": 1071144, "picco_preventivato": 2072495}
+{"prova": "ripresa", "esito": "done", "rete": []}
+{"prova": "integrit\u00e0", "verify": "done", "shard_diversi_da_import_pulito": 1}
+{"prova": "CLI", "danneggiato": false, "available": true, "dit_cli": "convrot"}
+{"prova": "CLI", "danneggiato": true, "available": false, "dit_cli": "convrot"}

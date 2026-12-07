@@ -21,6 +21,7 @@ import torch
 from safetensors.torch import save_file
 
 from zimage_consumer import budget, models, server
+from zimage_consumer import engine as engine_module
 from zimage_consumer.engine import Engine, Request, Result
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -100,7 +101,7 @@ class ConvRotProbeFails(unittest.TestCase):
             raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
 
         convrot = self.snapshot.parent / f"{models.SNAPSHOT}-convrot" / "transformer"
-        with mock.patch.object(models, "int8_component", lambda directory, rotate=None: convrot), \
+        with mock.patch.object(models, "int8_component", lambda directory, rotate=None, snapshot=None: convrot), \
                 calibrating(self.calibrate, [self.snapshot, self.profile, "--quick", "--disk-dir", self.tmp, *options],
                             measure_disk=lambda directory: 2e9, measure_convrot=failing) as printed:
             self.calibrate.main()
@@ -156,7 +157,9 @@ class ConvRotProbeFails(unittest.TestCase):
 # ---- finding 6: calibrate.py by hand with DF11 only ------------------------------------------
 
 
-def write_component(directory, shards):
+def write_component(directory, shards, config):
+    """A diffusers-style bf16 component; ``config`` its config.json, which a copy's must
+    match (models.copy_config_problem)."""
     directory.mkdir(parents=True, exist_ok=True)
     weight_map = {}
     for i, tensors in enumerate(shards, 1):
@@ -165,7 +168,7 @@ def write_component(directory, shards):
         weight_map.update({tensor: name for tensor in tensors})
     (directory / "diffusion_pytorch_model.safetensors.index.json").write_text(
         json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
-    (directory / "config.json").write_text("{}", encoding="utf-8")
+    (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 class DiskOfDf11(unittest.TestCase):
@@ -180,8 +183,9 @@ class DiskOfDf11(unittest.TestCase):
         blocks = [{f"layers.{i}.attention.to_q.weight": (torch.randn(512, 256) * 0.02).to(torch.bfloat16),
                    f"layers.{i}.attention_norm1.weight": torch.ones(256, dtype=torch.bfloat16)} for i in range(3)]
         blocks[-1]["x_embedder.weight"] = (torch.randn(256, 64) * 0.02).to(torch.bfloat16)
-        write_component(self.snapshot / "transformer", blocks)
-        write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(8, 8, dtype=torch.bfloat16)}])
+        write_component(self.snapshot / "transformer", blocks, {"n_layers": 3, "n_refiner_layers": 0})
+        write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(8, 8, dtype=torch.bfloat16)}],
+                        {"num_hidden_layers": 1})
         convert = load_tool("convert_lossless")
         with mock.patch("sys.argv", ["convert_lossless.py", str(self.snapshot), "--component", "transformer",
                                      "--keep-free-gib", "0"]), mock.patch("builtins.print"):
@@ -341,8 +345,14 @@ class RetryMetrics(unittest.TestCase):
         engine._runtime_for = runtime_for
         engine._start_measure = lambda: Rss()
         engine.drop_runtime = lambda: None
+        # As on a machine with no CUDA driver (the third re-review of 0.2.0 ran it so): a
+        # CUDA generator cannot be made, whatever CUDA_VISIBLE_DEVICES says here. The fake
+        # pipeline needs none: the engine's generator is stubbed, as the pipeline is.
+        no_driver = RuntimeError("Found no NVIDIA driver on your system (simulated)")
         with mock.patch.object(torch.cuda, "max_memory_reserved", return_value=int(4.5 * GiB)), \
                 mock.patch.object(torch.cuda, "max_memory_allocated", return_value=4 * GiB), \
+                mock.patch.object(torch, "Generator", side_effect=no_driver), \
+                mock.patch.object(engine_module, "generator", lambda seed: f"generator({seed})"), \
                 mock.patch.object(torch, "inference_mode", contextlib.nullcontext):
             with self.assertRaises(RuntimeError) as raised:
                 engine._generate(Request("a cat", mode="performance"), lambda event: None, None)

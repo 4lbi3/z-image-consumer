@@ -1,0 +1,11 @@
+Commit 8f166b6, on the laptop.
+
+## python -m unittest discover -s tests
+Ran 472 tests in 332.612s
+
+OK (skipped=5)
+
+## CUDA_VISIBLE_DEVICES="" python -m unittest discover -s tests
+Ran 472 tests in 332.154s
+
+OK (skipped=5)
