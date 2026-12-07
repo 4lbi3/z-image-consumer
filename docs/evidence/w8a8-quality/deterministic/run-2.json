@@ -1,0 +1,401 @@
+{
+ "config": "compiled-w8a8",
+ "vram_gib": 5.5,
+ "ram_gib": 8.0,
+ "build_s": 0.82,
+ "plan": {
+  "profile": {
+   "dit": "w8a8-compiled",
+   "text": "bf16",
+   "decode": "exact",
+   "weights": "w8a8"
+  },
+  "runtime": {
+   "vram_budget_gib": 5.5,
+   "ram_cache_gib": 5.497,
+   "dit_cache_blocks": 4,
+   "vae_tiling": "exact",
+   "slots": 3,
+   "staging": 2,
+   "images": 1
+  },
+  "layout": {
+   "allocator_cap_MiB": 4234,
+   "tokens": 4224,
+   "slots": 3,
+   "text_slots": 3,
+   "resident_blocks": 11,
+   "available_MiB": 2734,
+   "cached_dit_blocks": 4,
+   "cached_text_layers": 21,
+   "ram_cache_MiB": 5597
+  },
+  "seconds": {
+   "encode": 1.46,
+   "load": 1.17,
+   "denoise": 16.18,
+   "total_range": [
+    19.7,
+    19.7
+   ],
+   "step": 1.904,
+   "first_step": 2.85,
+   "decode": 0.84,
+   "cache_fill_pin": 0.0,
+   "total": 19.65,
+   "per_image": 19.65
+  },
+  "block_ms_planned": 57.0
+ },
+ "compiled": {
+  "mode": "w8a8",
+  "sage": false,
+  "real_rope": true,
+  "compiles": 2,
+  "compile_seconds": 17.51,
+  "calls": 1024,
+  "eager_calls": 8,
+  "tokens": {
+   "4096": 64,
+   "4224": 960
+  },
+  "patterns": 1,
+  "simulate": false,
+  "smoothed_blocks": 0
+ },
+ "images": [
+  {
+   "item": "hanfu-1024-s42",
+   "occurrence": 0,
+   "seconds": 44.06,
+   "step_seconds": [
+    1.939,
+    1.893,
+    2.063,
+    1.905,
+    1.931,
+    1.908,
+    1.899
+   ],
+   "compiles": 2,
+   "device_peak_MiB": 5113,
+   "torch_peak_allocated_MiB": 3929,
+   "torch_peak_reserved_MiB": 4054,
+   "context_MiB": 1013,
+   "disk_bytes": 46518563720,
+   "cache_fill_bytes": 5869072384,
+   "h2d_bytes": 53617363590,
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 4.141
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "slots": 3,
+     "resident_blocks": 11,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.layers.8",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 4234,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 1.219,
+     "cache_estimate": null,
+     "dit_cache_need": 4,
+     "block_ms_measured": 53.21,
+     "refiner_hits": 14,
+     "seconds": 38.906
+    },
+    {
+     "phase": "vae",
+     "estimate_MiB": 2457,
+     "tiled": false,
+     "exact": true,
+     "tiles": false,
+     "device_limit_MiB": 4135,
+     "host_peak_MiB": 0,
+     "host_live_peak_MiB": 0,
+     "pinned_MiB": 0,
+     "moved_MiB": 0,
+     "host_read_MiB": 0,
+     "host_write_MiB": 0,
+     "scratch_ops": 0,
+     "scratch_MiB": 0,
+     "scratch_peak_MiB": 0,
+     "scratch_device_need_MiB": 0,
+     "device_peak_MiB": 1280,
+     "seconds": 0.891
+    }
+   ],
+   "gpu": {
+    "clocks.sm": "1425 MHz",
+    "clocks.mem": "7001 MHz",
+    "temperature.gpu": "77",
+    "power.draw": "76.04 W",
+    "pstate": "P0"
+   },
+   "name": "hanfu-1024-s42"
+  },
+  {
+   "item": "hanfu-1024-s42",
+   "occurrence": 1,
+   "seconds": 19.54,
+   "step_seconds": [
+    1.924,
+    1.958,
+    1.954,
+    1.956,
+    1.91,
+    1.912,
+    1.908
+   ],
+   "compiles": 0,
+   "device_peak_MiB": 5115,
+   "torch_peak_allocated_MiB": 3928,
+   "torch_peak_reserved_MiB": 4054,
+   "context_MiB": 1013,
+   "disk_bytes": 40903304368,
+   "cache_fill_bytes": 0,
+   "h2d_bytes": 53871162502,
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.625
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "slots": 3,
+     "resident_blocks": 11,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.layers.8",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 4234,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 1.312,
+     "cache_estimate": null,
+     "dit_cache_need": 4,
+     "block_ms_measured": 54.04,
+     "refiner_hits": 14,
+     "seconds": 17.078
+    },
+    {
+     "phase": "vae",
+     "estimate_MiB": 2457,
+     "tiled": false,
+     "exact": true,
+     "tiles": false,
+     "device_limit_MiB": 4135,
+     "host_peak_MiB": 0,
+     "host_live_peak_MiB": 0,
+     "pinned_MiB": 0,
+     "moved_MiB": 0,
+     "host_read_MiB": 0,
+     "host_write_MiB": 0,
+     "scratch_ops": 0,
+     "scratch_MiB": 0,
+     "scratch_peak_MiB": 0,
+     "scratch_device_need_MiB": 0,
+     "device_peak_MiB": 1280,
+     "seconds": 0.75
+    }
+   ],
+   "gpu": {
+    "clocks.sm": "1635 MHz",
+    "clocks.mem": "7001 MHz",
+    "temperature.gpu": "79",
+    "power.draw": "78.03 W",
+    "pstate": "P0"
+   },
+   "name": "hanfu-1024-s42-r1"
+  },
+  {
+   "item": "hanfu-1024-s42",
+   "occurrence": 2,
+   "seconds": 19.21,
+   "step_seconds": [
+    1.958,
+    1.912,
+    1.912,
+    1.91,
+    1.918,
+    1.916,
+    1.913
+   ],
+   "compiles": 0,
+   "device_peak_MiB": 5115,
+   "torch_peak_allocated_MiB": 3928,
+   "torch_peak_reserved_MiB": 4054,
+   "context_MiB": 1013,
+   "disk_bytes": 40903304368,
+   "cache_fill_bytes": 0,
+   "h2d_bytes": 53871162502,
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.516
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "slots": 3,
+     "resident_blocks": 11,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.layers.8",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 4234,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 1.219,
+     "cache_estimate": null,
+     "dit_cache_need": 4,
+     "block_ms_measured": 53.29,
+     "refiner_hits": 14,
+     "seconds": 16.875
+    },
+    {
+     "phase": "vae",
+     "estimate_MiB": 2457,
+     "tiled": false,
+     "exact": true,
+     "tiles": false,
+     "device_limit_MiB": 4135,
+     "host_peak_MiB": 0,
+     "host_live_peak_MiB": 0,
+     "pinned_MiB": 0,
+     "moved_MiB": 0,
+     "host_read_MiB": 0,
+     "host_write_MiB": 0,
+     "scratch_ops": 0,
+     "scratch_MiB": 0,
+     "scratch_peak_MiB": 0,
+     "scratch_device_need_MiB": 0,
+     "device_peak_MiB": 1280,
+     "seconds": 0.75
+    }
+   ],
+   "gpu": {
+    "clocks.sm": "1492 MHz",
+    "clocks.mem": "7001 MHz",
+    "temperature.gpu": "81",
+    "power.draw": "78.47 W",
+    "pstate": "P0"
+   },
+   "name": "hanfu-1024-s42-r2"
+  },
+  {
+   "item": "hanfu-1024-s42",
+   "occurrence": 3,
+   "seconds": 19.18,
+   "step_seconds": [
+    1.969,
+    1.916,
+    1.922,
+    1.92,
+    1.923,
+    1.924,
+    1.925
+   ],
+   "compiles": 0,
+   "device_peak_MiB": 5115,
+   "torch_peak_allocated_MiB": 3928,
+   "torch_peak_reserved_MiB": 4054,
+   "context_MiB": 1013,
+   "disk_bytes": 40903304368,
+   "cache_fill_bytes": 0,
+   "h2d_bytes": 53871162502,
+   "phases": [
+    {
+     "phase": "text",
+     "seconds": 1.531
+    },
+    {
+     "phase": "transformer",
+     "tokens": 4224,
+     "slots": 3,
+     "resident_blocks": 11,
+     "resident_names": [
+      "dit.layers.0",
+      "dit.layers.10",
+      "dit.layers.14",
+      "dit.layers.16",
+      "dit.layers.18",
+      "dit.layers.2",
+      "dit.layers.22",
+      "dit.layers.26",
+      "dit.layers.6",
+      "dit.layers.8",
+      "dit.noise_refiner.0"
+     ],
+     "allocator_cap_MiB": 4234,
+     "activation_reserve_MiB": 751,
+     "load_seconds": 1.188,
+     "cache_estimate": null,
+     "dit_cache_need": 4,
+     "block_ms_measured": 54.25,
+     "refiner_hits": 14,
+     "seconds": 16.828
+    },
+    {
+     "phase": "vae",
+     "estimate_MiB": 2457,
+     "tiled": false,
+     "exact": true,
+     "tiles": false,
+     "device_limit_MiB": 4135,
+     "host_peak_MiB": 0,
+     "host_live_peak_MiB": 0,
+     "pinned_MiB": 0,
+     "moved_MiB": 0,
+     "host_read_MiB": 0,
+     "host_write_MiB": 0,
+     "scratch_ops": 0,
+     "scratch_MiB": 0,
+     "scratch_peak_MiB": 0,
+     "scratch_device_need_MiB": 0,
+     "device_peak_MiB": 1280,
+     "seconds": 0.75
+    }
+   ],
+   "gpu": {
+    "clocks.sm": "1462 MHz",
+    "clocks.mem": "7001 MHz",
+    "temperature.gpu": "83",
+    "power.draw": "79.26 W",
+    "pstate": "P0"
+   },
+   "name": "hanfu-1024-s42-r3"
+  }
+ ],
+ "torch": "2.15.0+cu132"
+}

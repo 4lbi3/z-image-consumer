@@ -27,6 +27,18 @@ Two arithmetic modes:
   norms stay bf16. Inductor fuses each token quantization and each rescale into the
   neighbouring kernels.
 
+Each Linear chooses its arithmetic by its weight: with a scale, W8A8; without, bf16. A
+converted file may keep some Linears in bf16 (``policy``, docs/w8a8-quality.md); every
+distinct pattern of int8 and bf16 Linears is one more graph per token count.
+
+SmoothQuant (``smoothing_scales``, ``smooth``) moves per-channel scales from the
+activations to the weights, folded into the preceding RMSNorm weight (q, k, v and w1,
+w3), the rows of v (out) and the rows of w3 (w2): free at run time.
+
+``simulate`` (measurements only): the weights are the bf16 ones and are smoothed and
+quantized on the GPU before every call, the same numbers ``tools/convert_int8.py``
+writes, so that any policy and smoothing can be measured without a converted file.
+
 CUDA graphs are off (the default mode, not ``reduce-overhead``): a graph would fix
 the addresses of the weights, and they change with every slot.
 """
@@ -52,10 +64,17 @@ def _owner(module, dotted):
     return module, attribute
 
 
-def quantize_rows(weight):
-    """int8 weight and one float32 scale per output row (symmetric, amax / 127)."""
+def quantize_rows(weight, chunk=None):
+    """int8 weight and one float32 scale per output row (symmetric, amax / 127).
+    ``chunk``: rows at a time (the same numbers, smaller temporaries)."""
+    if chunk and weight.shape[0] > chunk:
+        parts = [quantize_rows(weight[i:i + chunk]) for i in range(0, weight.shape[0], chunk)]
+        return torch.cat([q for q, _ in parts]), torch.cat([s for _, s in parts])
     w = weight.float()
-    scale = (w.abs().amax(dim=1, keepdim=True) / 127).clamp(min=2.0 ** -30)
+    amax = w.abs().amax(dim=1, keepdim=True)
+    # A tensor divisor: CUDA divides by a Python scalar through its reciprocal, which
+    # rounds differently from the CPU conversion.
+    scale = (amax / torch.full_like(amax, 127.0)).clamp(min=2.0 ** -30)
     q = (w / scale).round().clamp(-127, 127).to(torch.int8)
     return q, scale.reshape(-1)
 
@@ -86,6 +105,118 @@ def _linear_bf16(x, weight, scale=None):
     return F.linear(x, weight)
 
 
+def _linear(x, weight, scale):
+    """W8A8 when the weight has a scale (int8), bf16 otherwise."""
+    return F.linear(x, weight) if scale is None else _linear_w8a8(x, weight, scale)
+
+
+def block_name(block):
+    """The block's name in the checkpoint, from diffusers' ``layer_id`` numbering."""
+    if not block.modulation:
+        return f"context_refiner.{block.layer_id}"
+    if block.layer_id >= 1000:
+        return f"noise_refiner.{block.layer_id - 1000}"
+    return f"layers.{block.layer_id}"
+
+
+# SmoothQuant groups: the Linears that read one activation, and where 1/s is folded.
+GROUPS = {"qkv": ("attention.to_q", "attention.to_k", "attention.to_v"),
+          "out": ("attention.to_out.0",),
+          "ffn": ("feed_forward.w1", "feed_forward.w3"),
+          "w2": ("feed_forward.w2",)}
+
+
+SHORT = {"q": "attention.to_q", "k": "attention.to_k", "v": "attention.to_v", "out": "attention.to_out.0",
+         "w1": "feed_forward.w1", "w3": "feed_forward.w3", "w2": "feed_forward.w2"}
+LAYERS = 30
+
+
+def parse_policy(text):
+    """``linears=q,k;layers=0-4,29;refiners=0`` -> spec dict (every key optional: all
+    seven Linears, all 30 layers, the refiners quantized)."""
+    spec = {}
+    for part in filter(None, (text or "").split(";")):
+        key, _, value = part.partition("=")
+        if key == "linears":
+            spec["linears"] = [SHORT.get(v, v) for v in value.split(",") if v]
+        elif key == "layers":
+            layers = []
+            for item in filter(None, value.split(",")):
+                a, _, b = item.partition("-")
+                layers += list(range(int(a), int(b or a) + 1))
+            spec["layers"] = layers
+        elif key == "refiners":
+            spec["refiners"] = value not in ("0", "no", "false")
+        else:
+            raise ValueError(f"policy key {key!r}")
+    return spec
+
+
+def policy_from(spec):
+    """``policy(name, linear)`` of a spec dict (``parse_policy``); None: everything int8."""
+    spec = spec or {}
+    linears = set(spec["linears"]) if spec.get("linears") is not None else set(INT8_LINEARS)
+    layers = set(spec["layers"]) if spec.get("layers") is not None else set(range(LAYERS))
+    refiners = spec.get("refiners", True)
+
+    def policy(name, linear):
+        if linear not in linears:
+            return False
+        if name.startswith("layers."):
+            return int(name.split(".")[1]) in layers
+        return refiners
+
+    return policy
+
+
+def smoothing_scales(act_amax, weights, alpha):
+    """Per group, s_j = max|X_j|^alpha / max|W_j|^(1 - alpha), W over the group's Linears.
+
+    ``act_amax``: group -> (channels,) float32 activation maxima; ``weights``: inner name
+    -> weight (rows, channels), or its column maxima (channels,). Channels never seen
+    active keep s = 1."""
+    scales = {}
+    for group, amax in act_amax.items():
+        columns = []
+        for name in GROUPS[group]:
+            w = weights[name].float().abs()
+            columns.append(w.amax(dim=0) if w.dim() == 2 else w)
+        w = torch.stack(columns).amax(dim=0)
+        a = amax.float().to(w.device)
+        s = (a.clamp(min=1e-5) ** alpha) / (w.clamp(min=1e-5) ** (1 - alpha))
+        s = torch.where(a > 0, s, torch.ones_like(s)).clamp(1e-4, 1e4)
+        scales[group] = s
+    return scales
+
+
+def smooth_one(name, tensor, scales):
+    """One tensor of a block with the smoothing folded in, float32 (see ``smooth``)."""
+    t = tensor.float()
+    if name == "attention_norm1" and "qkv" in scales:
+        return t / scales["qkv"]
+    if name == "ffn_norm1" and "ffn" in scales:
+        return t / scales["ffn"]
+    for group, members in GROUPS.items():
+        if name in members and group in scales:
+            t = t * scales[group].view(1, -1)
+    if name == "attention.to_v" and "out" in scales:
+        t = t / scales["out"].view(-1, 1)
+    if name == "feed_forward.w3" and "w2" in scales:
+        t = t / scales["w2"].view(-1, 1)
+    return t
+
+
+def smooth(tensors, scales):
+    """The block's tensors with the smoothing folded in, float32.
+
+    ``tensors``: inner name -> tensor (the seven Linears' weights and the norms, e.g.
+    ``attention.to_q`` and ``attention_norm1``); returns the same names. q, k, v read
+    ``rms(x) * norm1 (* modulation)``: 1/s goes into ``attention_norm1``, s into their
+    columns. ``to_out`` reads the attention output, linear in v: 1/s into v's rows.
+    w1, w3: ``ffn_norm1``. w2 reads ``silu(w1 h) * w3 h``: 1/s into w3's rows."""
+    return {name: smooth_one(name, value, scales) for name, value in tensors.items()}
+
+
 def _linear_w8a8(x, weight, scale):
     """``x`` (..., k) bf16; ``weight`` (n, k) int8; ``scale`` (n,) float32."""
     shape = x.shape
@@ -101,16 +232,19 @@ def _linear_w8a8(x, weight, scale):
     return y.reshape(*shape[:-1], weight.shape[0])
 
 
-def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False):
+def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False, observe=None):
     """The computation of one modulated ``ZImageTransformerBlock`` (diffusers 0.43, no
-    per-token modulation) as a function of its inputs and weights.
+    per-token modulation) as a function of its inputs and weights. Each Linear is W8A8
+    when its scale is given, bf16 when it is None (``mode`` is kept for the callers).
+    ``observe(group, x)``, eager only: called with each Linear group's input.
 
     ``attention(q, k, v, mask)``: q, k, v of shape (batch, heads, tokens, head_dim);
     default ``F.scaled_dot_product_attention``, as diffusers' native backend calls it.
     ``real_rope``: ``freqs_cis`` is given as ``view_as_real(freqs_cis)`` and the rotation
     is computed with real numbers (``_rope_real``)."""
     rope = _rope_real if real_rope else _rope
-    linear = _linear_w8a8 if mode == "w8a8" else _linear_bf16
+    linear = _linear
+    see = observe or (lambda group, x: None)
     attend = attention or (lambda q, k, v, mask: F.scaled_dot_product_attention(q, k, v, attn_mask=mask))
 
     def block(x, attn_mask, freqs_cis, adaln_input,
@@ -126,6 +260,7 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
         h = _rms(x, n_attn1, eps)
         if modulated:
             h = h * scale_msa
+        see("qkv", h)
         q = linear(h, wq, sq).unflatten(-1, (heads, -1))
         k = linear(h, wk, sk).unflatten(-1, (heads, -1))
         v = linear(h, wv, sv).unflatten(-1, (heads, -1))
@@ -136,13 +271,17 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
         mask = attn_mask[:, None, None, :] if attn_mask is not None and attn_mask.ndim == 2 else attn_mask
         out = attend(q.permute(0, 2, 1, 3), k.permute(0, 2, 1, 3), v.permute(0, 2, 1, 3), mask)
         out = out.permute(0, 2, 1, 3).flatten(2, 3).to(dtype)
+        see("out", out)
         attn_out = _rms(linear(out, wo, so), n_attn2, eps)
         x = x + gate_msa * attn_out if modulated else x + attn_out
 
         h = _rms(x, n_ffn1, eps)
         if modulated:
             h = h * scale_mlp
-        ff = _rms(linear(F.silu(linear(h, w1, s1)) * linear(h, w3, s3), w2, s2), n_ffn2, eps)
+        see("ffn", h)
+        gated = F.silu(linear(h, w1, s1)) * linear(h, w3, s3)
+        see("w2", gated)
+        ff = _rms(linear(gated, w2, s2), n_ffn2, eps)
         return x + gate_mlp * ff if modulated else x + ff
 
     return block
@@ -164,7 +303,7 @@ class CompiledBlocks:
     """One compiled block function for every modulated transformer block of a model.
 
     ``prepare(blocks)`` before the runtime builds its weight units: in ``w8a8`` mode the
-    seven Linears of every block get an int8 weight and a float32 ``weight_scale``
+    Linears the ``policy`` quantizes get an int8 weight and a float32 ``weight_scale``
     parameter (meta placeholders, as the runtime builds every parameter), so the units
     stream the converted file's tensors. ``install(blocks)`` after: each modulated
     block's ``forward`` becomes a call of the shared compiled function with that block's
@@ -176,14 +315,27 @@ class CompiledBlocks:
     slot, has the 8-bit size, and run the same function eagerly; in ``bf16`` mode they
     stay diffusers' own blocks.
 
+    ``policy(name, linear)``: whether the block ``name`` (``layers.3``) quantizes the
+    Linear ``linear`` (``attention.to_q``); default all of them in ``w8a8``. Measurement
+    options: ``simulate`` (bf16 weights, smoothed by ``smoothing[name][group]`` and
+    quantized before each call), ``probe`` (each block also runs in bf16 on the same
+    input: ``probes`` holds the error of the quantized update), ``calibrate`` (bf16,
+    eager: ``amax[name][group]`` holds the per-channel maxima of each Linear group's
+    input).
+
     ``compiles`` counts the graphs inductor compiled; ``seconds`` the time spent in
     calls that compiled (dynamo and inductor, the first run included)."""
 
-    def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True):
+    def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
+                 simulate=False, smoothing=None, probe=False, calibrate=False):
         if mode not in MODES:
             raise ValueError(mode)
+        if (simulate or probe) and mode != "w8a8":
+            raise ValueError("simulate and probe are W8A8 measurements")
         self.mode, self.sage, self.real_rope = mode, sage, real_rope
         self.recompile_limit = recompile_limit
+        self.policy = policy or (lambda name, linear: mode == "w8a8")
+        self.simulate, self.smoothing, self.probe, self.calibrate = simulate, smoothing or {}, probe, calibrate
         self.function = None
         self.eager_function = None  # the context refiners' (w8a8)
         self.compiles = 0
@@ -191,13 +343,21 @@ class CompiledBlocks:
         self.calls = 0
         self.eager_calls = 0  # per-token modulation or no modulation: diffusers' own forward
         self.shapes = {}  # tokens -> calls
+        self.patterns = set()  # the int8/bf16 patterns of the Linears seen
+        self.probes = []  # (block name, tokens, error of the update)
+        self.amax = {}  # block name -> group -> per-channel maxima
+        self._device_scales = {}
+        self._current = None
 
     def prepare(self, blocks):
-        if self.mode != "w8a8":
+        if self.mode != "w8a8" or self.simulate:
             return
         for block in blocks:
-            for name in INT8_LINEARS:
-                linear, _ = _owner(block, name + ".weight")
+            name = block_name(block)
+            for linear_name in INT8_LINEARS:
+                if not self.policy(name, linear_name):
+                    continue
+                linear, _ = _owner(block, linear_name + ".weight")
                 n, k = linear.weight.shape
                 linear._parameters["weight"] = torch.nn.Parameter(
                     torch.empty(n, k, dtype=torch.int8, device="meta"), requires_grad=False)
@@ -221,8 +381,11 @@ class CompiledBlocks:
 
         self.function = torch.compile(function, backend=backend, dynamic=False, fullgraph=False)
 
-    def tensors(self, block):
-        """The block's tensors in the function's argument order (bound by the hooks)."""
+    def tensors(self, block, bf16=False):
+        """The block's tensors in the function's argument order (bound by the hooks).
+        ``bf16``: the simulated block's unquantized, unsmoothed tensors."""
+        if self.simulate and not bf16:
+            return self._simulated(block)
         values = [getattr(*_owner(block, name + ".weight")) for name in NORMS]
         if block.modulation:
             values += [block.adaLN_modulation[0].weight, block.adaLN_modulation[0].bias]
@@ -230,14 +393,37 @@ class CompiledBlocks:
             values += [None, None]
         for name in INT8_LINEARS:
             linear, _ = _owner(block, name + ".weight")
-            values += [linear.weight, linear.weight_scale if self.mode == "w8a8" else None]
+            values += [linear.weight, getattr(linear, "weight_scale", None)]
+        return values
+
+    def _simulated(self, block):
+        name = block_name(block)
+        raw = {n: getattr(*_owner(block, n + ".weight")) for n in NORMS + INT8_LINEARS}
+        scales = {}
+        if self.smoothing.get(name):
+            if name not in self._device_scales:
+                self._device_scales[name] = {g: v.to(raw["attention_norm1"].device, torch.float32)
+                                             for g, v in self.smoothing[name].items()}
+            scales = self._device_scales[name]
+        values = [smooth_one(n, raw[n], scales).to(torch.bfloat16) if scales else raw[n] for n in NORMS]
+        if block.modulation:
+            values += [block.adaLN_modulation[0].weight, block.adaLN_modulation[0].bias]
+        else:
+            values += [None, None]
+        for linear in INT8_LINEARS:
+            weight = smooth_one(linear, raw[linear], scales) if scales else raw[linear]
+            if self.policy(name, linear):
+                values += list(quantize_rows(weight, chunk=2048))
+            else:
+                values += [weight.to(torch.bfloat16), None]
+            del weight
         return values
 
     def install(self, blocks):
         for block in blocks:
             original = type(block).forward
             if not block.modulation:
-                if self.mode == "w8a8":
+                if self.mode == "w8a8" or self.calibrate:
                     block.forward = lambda x, attn_mask, freqs_cis, block=block: self.eager(block, x, attn_mask,
                                                                                              freqs_cis)
                 continue
@@ -250,6 +436,8 @@ class CompiledBlocks:
                     self.eager_calls += 1
                     return original(block, x, attn_mask, freqs_cis, adaln_input, noise_mask, adaln_noisy,
                                     adaln_clean)
+                if self.calibrate:
+                    return self.eager(block, x, attn_mask, freqs_cis, adaln_input)
                 return self(block, x, attn_mask, freqs_cis, adaln_input)
 
             block.forward = forward
@@ -263,21 +451,36 @@ class CompiledBlocks:
         started = time.perf_counter()
         if self.real_rope and freqs_cis is not None and freqs_cis.is_complex():
             freqs_cis = torch.view_as_real(freqs_cis)  # a view, outside the graph: no complex input
-        out = self.function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block))
+        tensors = self.tensors(block)
+        self.patterns.add(tuple(t is None for t in tensors[9::2]))
+        out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
+        if self.probe:
+            reference = self.function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block, bf16=True))
+            update = (reference.float() - x.float()).norm()
+            error = (out.float() - reference.float()).norm() / update.clamp(min=1e-30)
+            self.probes.append((block_name(block), x.shape[1], error))
         if self.compiles != before:
             torch.cuda.synchronize()
             self.seconds += time.perf_counter() - started
         return out
 
-    def eager(self, block, x, attn_mask, freqs_cis):
+    def _observe(self, group, x):
+        amax = x.detach().abs().reshape(-1, x.shape[-1]).amax(dim=0).float()
+        stats = self.amax.setdefault(self._current, {})
+        stats[group] = amax if group not in stats else torch.maximum(stats[group], amax)
+
+    def eager(self, block, x, attn_mask, freqs_cis, adaln_input=None):
         if self.eager_function is None:
             attention = block.attention
             self.eager_function = make_block_function(attention.heads, block.attention_norm1.eps,
-                                                      attention.norm_q.eps, self.mode)
+                                                      attention.norm_q.eps, self.mode,
+                                                      observe=self._observe if self.calibrate else None)
         self.eager_calls += 1
-        return self.eager_function(x, attn_mask, freqs_cis, None, *self.tensors(block))
+        self._current = block_name(block)
+        return self.eager_function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block))
 
     def report(self):
         return {"mode": self.mode, "sage": self.sage, "real_rope": self.real_rope, "compiles": self.compiles,
                 "compile_seconds": round(self.seconds, 2), "calls": self.calls, "eager_calls": self.eager_calls,
-                "tokens": {str(k): v for k, v in sorted(self.shapes.items())}}
+                "tokens": {str(k): v for k, v in sorted(self.shapes.items())},
+                "patterns": len(self.patterns), "simulate": self.simulate, "smoothed_blocks": len(self.smoothing)}
