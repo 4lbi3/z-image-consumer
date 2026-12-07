@@ -946,8 +946,12 @@ class Manager:
         weights = self._calibration_weights()
         if weights != self.registry.snapshot / "transformer":
             command += ["--disk-dir", str(weights)]
-        if not self.registry.mode_ready("exact"):
-            command.append("--quick")  # its real image runs in the exact mode
+        installed = self.registry.installed()
+        if not {"transformer-bf16", "text-encoder-bf16"} <= installed:
+            # Its real image runs on the snapshot's bf16 weights (tools/capture.py): without
+            # them, the quick measure (DF11 alone runs the exact mode, and used to make the
+            # measure fail: 0.2.0's external review).
+            command.append("--quick")
         with self._exclusive(task, drop=True):
             task.phase = "measure"
             self._run(task, command)

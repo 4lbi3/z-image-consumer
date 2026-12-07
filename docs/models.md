@@ -137,7 +137,7 @@ ConvRot runs through `torch.compile`, whose kernels are Triton's. On Linux, PyTo
 `tools/calibrate.py` measures the disk by reading a transformer's files, and the real image it runs uses the exact mode. So it runs after the first download:
 - the panel's "This computer" row offers "Measure now" once a transformer is installed (`POST /api/models/calibrate`);
 - the disk is measured on the bf16 transformer, or on the installed one (`--disk-dir`, new): the speed of the disk does not depend on the files' format;
-- without the exact mode's models it runs `--quick`: no real image; the process RAM and the per-step overheads keep their defaults.
+- without the bf16 transformer or the bf16 text encoder it runs `--quick`: no real image; the process RAM and the per-step overheads keep their defaults. The real image runs `tools/capture.py` in the exact mode on the snapshot's bf16 weights, and its inventory reads them too. So with DF11 as the only transformer (the exact mode runs) the measure is the quick one, and `tools/calibrate.py` run by hand falls back to it the same way, saying so (`full_probe_missing`). (Found in 0.2.0's external review: the manager passed DF11 to `--disk-dir` only and chose the full measure, whose image then opened the missing bf16 transformer, so a computer without a profile could not finish its setup.)
 
 The engine is built when the base files and `profile.json` are there. Until then the server answers in setup mode. `/api/info` says `setup: true`, plans are refused with "the models are not installed yet", and the page opens on the Models panel.
 
@@ -219,7 +219,8 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - a bf16 shard whose header is damaged, its length kept, makes the component partial; Resume downloads that shard alone, for the cast and for the text encoder, and a kept file is hashed before it is kept;
   - an update of `.zic-models.json` that read the record before another one wrote keeps the other's; two processes recording different components 60 times each keep every entry; a cast keeps what another manager recorded in `CONVERSION.json` while its shard was cast;
   - Cancel during a real cast subprocess, stopped at its second tensor, leaves none of its files beside the shards and keeps the float32 download; Resume casts it without a request for it;
-  - with the first two bf16 shards in place, a resume of the real `transformer-bf16` needs 7.01 GB and the reserve: refused one byte short of it, accepted with 10 GB free; a file in place but not recorded as done counts again.
+  - with the first two bf16 shards in place, a resume of the real `transformer-bf16` needs 7.01 GB and the reserve: refused one byte short of it, accepted with 10 GB free; a file in place but not recorded as done counts again;
+  - with DF11 and the bf16 text encoder only, the manager's Measure asks for `--quick` and reads DF11 for the disk; `tools/calibrate.py` run with those arguments, its GPU measures replaced, writes a new profile without opening the bf16 transformer; run alone it finds the bf16 transformer missing.
 
 ## Not done here
 

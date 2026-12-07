@@ -1,6 +1,6 @@
 """Measure this computer for the planner: writes a machine profile (JSON).
 
-usage: calibrate.py SNAPSHOT PROFILE.json [--name NAME] [--quick]
+usage: calibrate.py SNAPSHOT PROFILE.json [--name NAME] [--quick] [--disk-dir DIR]
 
 What it measures, in about two minutes:
 
@@ -17,7 +17,8 @@ What it measures, in about two minutes:
   planner then uses ``budget.CONVROT_BLOCK_RATIO`` and the default compile times);
 - the full-frame VAE decode at a few sizes that fit in VRAM;
 - one real 512x512 image without caches, for what the pipeline adds around the
-  phases and for the process RAM (``--quick`` skips it and keeps defaults).
+  phases and for the process RAM (``--quick`` skips it and keeps defaults; so does a
+  snapshot without the bf16 transformer or text encoder, e.g. with DF11 only).
 
 Nothing here touches the weights' bytes or the results: it only times.
 """
@@ -422,6 +423,14 @@ def run_image(snapshot, workdir, vram_gib):
     return [json.loads(p.read_text(encoding="utf-8")) for p in output.glob("*/manifest.json")]
 
 
+def full_probe_missing(snapshot):
+    """The bf16 components the real image needs and the snapshot lacks: it runs
+    tools/capture.py's runtime in the exact mode on the snapshot's own weights, and its
+    planner's inventory reads them too. [] when it can run."""
+    from zimage_consumer.models import bf16_component
+    return [name for name in ("transformer", "text_encoder") if bf16_component(snapshot, name) is None]
+
+
 def measure_into(machine, snapshot, convrot_dir, measured=None):
     """ConvRot's block and compiles into ``machine`` when Triton and its weights are there."""
     from zimage_consumer.models import int8_component
@@ -481,6 +490,12 @@ def main():
         machine.save(args.profile)
         print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16, saved in {args.profile}", flush=True)
         return
+
+    missing = [] if args.quick else full_probe_missing(args.snapshot)
+    if missing:  # e.g. the compressed transformer only (docs/models.md#calibration)
+        print(f"the real image needs the bf16 {' and '.join(missing)}, not installed: measuring without it "
+              "(--quick; the process RAM and the per-step overheads keep their defaults)", flush=True)
+        args.quick = True
 
     before = device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
     machine = budget.Machine(name=args.name)

@@ -370,5 +370,77 @@ class ResumeDisk(Isolated):
                                                                 first.size + index.remote_size + index.size))
 
 
+# ---- item 8: a measure with the compressed transformer only ----------------------------------
+
+
+class MeasureWithDf11(Isolated):
+    """Item 8 (P2): with DF11 and the bf16 text encoder only (the exact mode runs), the
+    panel's Measure makes a new profile: the arguments the manager gives, and the paths
+    tools/calibrate.py then reads, never ask for the bf16 transformer."""
+
+    def setUp(self):
+        super().setUp()
+        snapshot = self.root / S
+        base.write_bf16(snapshot / "text_encoder")
+        self.df11 = self.root / f"{S}-lossless" / "transformer"
+        self.df11.mkdir(parents=True)
+        self.profile = self.tmp / "profile.json"
+        self.manager = Manager(self.root, profile=self.profile)
+
+    def command(self):
+        seen = []
+        installed = {"base", "transformer-df11", "text-encoder-bf16"}
+        with mock.patch.object(Registry, "installed", lambda registry: installed), \
+                mock.patch.object(self.manager, "_run", side_effect=lambda task, command, timeout=None:
+                                  seen.append(command)):
+            self.assertTrue(self.manager.registry.mode_ready("exact"))  # DF11 and the bf16 text encoder
+            self.manager._calibrate(downloads.Task("calibrate", str(self.profile)))
+        self.assertEqual(len(seen), 1)
+        return seen[0]
+
+    def test_the_manager_asks_for_the_quick_measure_and_reads_df11(self):
+        command = self.command()
+        self.assertEqual(Path(command[1]).name, "calibrate.py")
+        self.assertIn("--quick", command)
+        self.assertEqual(Path(command[command.index("--disk-dir") + 1]), self.df11)
+
+    def test_calibrate_writes_a_profile_without_the_bf16_transformer(self):
+        calibrate = base.load_tool("calibrate")
+        command = self.command()
+        read = []
+        GiB = 2**30
+        mocks = {"device_count_before_cuda": lambda: (None, None),
+                 "measure_context": lambda before=None: (6 * GiB, GiB // 2, "test"),
+                 "measure_copies": lambda: (10e9, 0.1), "measure_dequant": lambda: 50e9,
+                 "measure_lossless": lambda: 200e9,
+                 "measure_disk": lambda directory: read.append(("disk", Path(directory))) or 2e9,
+                 "measure_blocks": lambda snapshot, tokens: {t: t * 1e-5 for t in tokens},
+                 "measure_into": lambda *args, **kwargs: False,
+                 "measure_decodes": lambda snapshot, sizes: {s * s: s * s * 1e-6 for s in (512, 768, 1024)},
+                 "measure_decode_paths": lambda: {"move_Bps": 10e9, "read_Bps": 8e9, "write_Bps": 8e9,
+                                                  "scratch_s_per_GiB": 1.0},
+                 "measure_decode_probes": lambda snapshot, machine: (1.0, [{"seconds": 1.0}, {"seconds": 1.2}]),
+                 "run_image": lambda *args: read.append(("image", args))}
+        with contextlib.ExitStack() as stack:
+            for name, function in mocks.items():
+                stack.enter_context(mock.patch.object(calibrate, name, function))
+            stack.enter_context(mock.patch.object(torch.cuda, "get_device_name", return_value="test GPU"))
+            stack.enter_context(mock.patch.object(torch.cuda, "mem_get_info", return_value=(5 * GiB, 6 * GiB)))
+            stack.enter_context(mock.patch.object(torch.cuda, "empty_cache"))
+            stack.enter_context(mock.patch("sys.argv", ["calibrate.py", *command[2:]]))
+            stack.enter_context(mock.patch("builtins.print"))
+            calibrate.main()
+        self.assertEqual(read, [("disk", self.df11)])  # no real image: it would open the bf16 transformer
+        profile = json.loads(self.profile.read_text(encoding="utf-8"))
+        self.assertEqual(profile["disk_Bps"], 2e9)
+
+    def test_calibrate_alone_falls_back_to_the_quick_measure(self):
+        calibrate = base.load_tool("calibrate")
+        snapshot = self.root / S
+        self.assertEqual(calibrate.full_probe_missing(snapshot), ["transformer"])
+        base.write_bf16(snapshot / "transformer")
+        self.assertEqual(calibrate.full_probe_missing(snapshot), [])
+
+
 if __name__ == "__main__":
     unittest.main()
