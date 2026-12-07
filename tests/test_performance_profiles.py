@@ -398,8 +398,11 @@ class BudgetCommandLine(unittest.TestCase):
         installed = models.Weights(dit={"bf16": "t"}, text={"bf16": "e"})  # the CLI adds --convrot-dir
         with mock.patch.object(budget.Inventory, "from_snapshot", side_effect=lambda *a, **k: synthetic.inventory()), \
                 mock.patch.object(models, "planner_weights", return_value=installed), \
+                mock.patch.object(models, "convrot_component", side_effect=lambda snapshot, d: d), \
                 mock.patch.object(budget.Machine, "load", return_value=synthetic.laptop()), \
                 mock.patch.object(budget, "plan", side_effect=plan), mock.patch("builtins.print"):
+            # The weights are synthetic: --convrot-dir's check on files is
+            # tests/test_convrot_staging.py's (third re-review of 0.2.0).
             budget.main(["--machine", "m.json", "--mode", "performance", "--convrot-dir", "x/transformer"])
         self.assertTrue(seen["convrot"].compiled)
 
