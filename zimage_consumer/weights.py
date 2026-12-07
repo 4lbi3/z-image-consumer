@@ -8,7 +8,7 @@ import struct
 import torch
 
 DTYPES = {"F8_E4M3": torch.float8_e4m3fn, "BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32,
-          "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "U8": torch.uint8}
+          "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8}
 PACKED_SUFFIX = ".lossless."  # compress.SUFFIX: tensor X compressed is stored as X.lossless.<part>
 PACKED_PARTS = ("lut", "tiles", "lengths", "words", "sm")  # compress.PARTS
 
