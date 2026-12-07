@@ -291,5 +291,127 @@ class LeastAtEverySize(unittest.TestCase):
         self.check(1024)
 
 
+# ---- P3: the metrics of a ConvRot retry --------------------------------------------------------
+
+
+class RetryMetrics(unittest.TestCase):
+    """A ConvRot image that fails and is made again without ConvRot: the result reports the
+    whole request (the time since the first start, the largest peaks of both attempts) and
+    keeps the second attempt's own figures, labelled as such."""
+
+    def engine(self):
+        engine = Engine.__new__(Engine)
+        engine.convrot_error = None
+        engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
+        engine.inventory = object()
+        engine.lock = threading.Lock()
+        engine.runtime = engine.loaded = None
+        engine.cached_now = set()
+        engine.encoded = {}
+        return engine
+
+    def test_the_failed_attempt_measures_itself(self):
+        """``_generate``'s own failure path: the first attempt's peaks and seconds go with
+        the error, read before the next attempt resets them."""
+        engine = self.engine()
+        plan = {"profile": {"dit": "convrot", "text": "bf16", "decode": "tiles"}}
+        engine.plan = lambda request: plan
+
+        class Pipe:
+            def __call__(self, **kwargs):
+                error = RuntimeError("triton: launch failed")
+                error.zic_compiled_block = True
+                raise error
+
+        class Runtime:
+            pipeline = Pipe()
+            text_encoder = transformer = None
+
+        class Rss:
+            peak = 9 * GiB
+
+            def stop(self):
+                return self.peak
+
+        def runtime_for(plan, request):
+            engine.runtime = Runtime()
+            return 0.5
+
+        Pipe.text_encoder = Pipe.transformer = mock.Mock()
+        engine._runtime_for = runtime_for
+        engine._start_measure = lambda: Rss()
+        engine.drop_runtime = lambda: None
+        with mock.patch.object(torch.cuda, "max_memory_reserved", return_value=int(4.5 * GiB)), \
+                mock.patch.object(torch.cuda, "max_memory_allocated", return_value=4 * GiB), \
+                mock.patch.object(torch, "inference_mode", contextlib.nullcontext):
+            with self.assertRaises(RuntimeError) as raised:
+                engine._generate(Request("a cat", mode="performance"), lambda event: None, None)
+        attempt = raised.exception.zic_attempt
+        self.assertTrue(raised.exception.zic_convrot_failed)
+        self.assertEqual(attempt["memory"]["gpu_peak_GiB"], 4.5)
+        self.assertEqual(attempt["memory"]["torch_max_allocated_GiB"], 4.0)
+        self.assertEqual(attempt["memory"]["process_rss_peak_GiB"], 9.0)
+        self.assertGreaterEqual(attempt["seconds"]["total"], 0)
+
+    def test_the_result_covers_the_whole_request(self):
+        engine = self.engine()
+        clock = iter([100.0, 131.0])  # the first start, the end
+        second = {"load": 3.0, "encode": 1.0, "denoise": 15.0, "decode": 2.0, "total": 21.0}
+        second_memory = {"gpu_peak_GiB": 3.67, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+                         "measured_from": "before the runtime", "torch_max_allocated_GiB": 3.2,
+                         "torch_max_reserved_GiB": 3.67, "ram_cache_GiB": 1.0, "process_rss_GiB": 6.0,
+                         "process_rss_peak_GiB": 7.84}
+        calls = []
+
+        def generate(request, progress, cancel):
+            calls.append(set(engine.allowed["dit"]))
+            if len(calls) == 1:
+                error = RuntimeError("triton: launch failed")
+                error.zic_compiled_block = True
+                assert engine._compile_failed({"profile": {"dit": "convrot"}}, error)
+                error.zic_convrot_failed = True
+                error.zic_attempt = {"seconds": {"total": 9.5},
+                                     "memory": {"gpu_peak_GiB": 4.5, "torch_max_allocated_GiB": 4.1,
+                                                "torch_max_reserved_GiB": 4.5, "process_rss_peak_GiB": 7.2}}
+                raise error
+            return Result(request=request, image=None, plan={"profile": {"dit": "bf16", "text": "bf16", "decode": "tiles"},
+                                                                  "seconds": {"total": 20}},
+                          seconds=dict(second), pixels_sha256="0" * 64, exact=False, memory=dict(second_memory))
+
+        engine._generate = generate
+        with mock.patch("zimage_consumer.engine.time.monotonic", side_effect=lambda: next(clock)):
+            result = engine.generate(Request("a cat", mode="performance"), lambda event: None)
+        self.assertEqual(calls, [{"bf16", "convrot"}, {"bf16"}])
+        self.assertIn("launch failed", result.plan["convrot_fallback"])
+        # The whole request: since the first start, and the largest peak of either attempt.
+        self.assertEqual(result.seconds["total"], 31.0)
+        self.assertEqual(result.seconds["attempts"], 2)
+        self.assertEqual(result.seconds["failed_attempt"], {"total": 9.5})
+        self.assertEqual(result.seconds["last_attempt"], second)
+        self.assertEqual(result.memory["gpu_peak_GiB"], 4.5)  # the failed attempt's
+        self.assertEqual(result.memory["torch_max_reserved_GiB"], 4.5)
+        self.assertEqual(result.memory["torch_max_allocated_GiB"], 4.1)
+        self.assertEqual(result.memory["process_rss_peak_GiB"], 7.84)  # the second attempt's
+        self.assertIn("first attempt", result.memory["measured_from"])
+        self.assertEqual(result.memory["last_attempt"], second_memory)
+        self.assertEqual(result.memory["failed_attempt"]["gpu_peak_GiB"], 4.5)
+        # The phases are the attempt that made the image; the PNG's schema still reads.
+        for phase in ("load", "encode", "denoise", "decode"):
+            self.assertEqual(result.seconds[phase], second[phase])
+        metadata = json.loads(json.dumps(result.metadata()))
+        self.assertEqual(server.public_metadata(metadata)["seconds"], {"total": 31.0})
+
+    def test_an_image_made_at_once_is_unchanged(self):
+        engine = self.engine()
+        seconds = {"load": 1.0, "encode": 1.0, "denoise": 5.0, "decode": 1.0, "total": 8.0}
+        memory = {"gpu_peak_GiB": 3.0, "measured_from": "before the runtime"}
+        engine._generate = lambda request, progress, cancel: Result(
+            request=request, image=None, plan={"profile": {"dit": "convrot"}}, seconds=dict(seconds),
+            pixels_sha256="0" * 64, exact=False, memory=dict(memory))
+        result = engine.generate(Request("a cat", mode="performance"), lambda event: None)
+        self.assertEqual(result.seconds, seconds)
+        self.assertEqual(result.memory, memory)
+
+
 if __name__ == "__main__":
     unittest.main()
