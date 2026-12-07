@@ -52,6 +52,21 @@ def _engine(args):
                   lossless_dir=args.lossless_dir, lossless=not args.no_lossless, convrot_dir=args.convrot_dir)
 
 
+def performance_note(engine):
+    """What to say when the performance mode has no lossy transformer here (no FP8 one,
+    and no ConvRot that Triton lets it use); None when it has one."""
+    if engine.allowed is not None:
+        lossy = engine.allowed.get("dit", set()) & {"fp8", "convrot"}
+    else:
+        lossy = {kind for kind, weights in (("fp8", engine.fp8), ("convrot", engine.convrot)) if weights is not None}
+    if lossy:
+        return None
+    why = ("ConvRot is installed but cannot run here yet (install and check Triton in the Models panel, then "
+           "restart)" if engine.convrot is not None else "neither ConvRot nor the FP8 transformer is installed")
+    return (f"{why}: the performance mode can only choose the step cache and the tiled decode, with the exact "
+            "weights (docs/performance.md)")
+
+
 def generate(args):
     from . import budget
     from .engine import Cancelled, Request
@@ -64,9 +79,9 @@ def generate(args):
     defaults = engine.defaults()
     vram = args.vram if args.vram is not None else defaults["vram_gib"]
     ram = args.ram if args.ram is not None else defaults["ram_gib"]
-    if args.mode == "performance" and engine.fp8 is None:
-        print(f"no FP8 weights in {engine.fp8_dir}: the performance mode can only choose the tiled decode "
-              f"(tools/convert_fp8.py makes them)", flush=True)
+    note = performance_note(engine) if args.mode == "performance" else None
+    if note:
+        print(note, flush=True)
     width, height = args.size
     try:
         # Every prompt with every seed.
@@ -100,6 +115,8 @@ def generate(args):
                       end="", flush=True)
             elif phase == "decode":
                 print("\n  decoding", flush=True)
+            elif phase == "retry":
+                print(f"\n  ConvRot failed here ({event['reason']}): planned again without it", flush=True)
             elif phase in ("load", "encode"):
                 what = "the prompt" if len(chunk) == 1 else "the prompts"
                 print(f"  {'building the runtime' if phase == 'load' else 'encoding ' + what}", flush=True)
@@ -230,7 +247,8 @@ def main(argv=None):
     g.add_argument("--vram", type=float, help="GiB of VRAM for the whole process, CUDA context included")
     g.add_argument("--ram", type=float, help="GiB of RAM for the whole process")
     g.add_argument("--mode", choices=["exact", "performance"], default="exact",
-                   help="exact: the original's bits; performance: FP8 and tiled decode when they save time")
+                   help="exact: the original's bits; performance: ConvRot (with Triton) or FP8 weights, the step "
+                        "cache and the tiled decode, when they save time (docs/performance.md)")
     g.add_argument("--plan-only", action="store_true", help="print the plan of the first group and stop")
     _common(g)
     g.set_defaults(run=generate)

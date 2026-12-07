@@ -383,14 +383,19 @@ class Engine:
             pass
 
     def _compile_failed(self, plan, error):
-        """A ConvRot image failed in torch.compile: the planner no longer offers ConvRot in
-        this process (the performance mode falls back to FP8 or the exact weights)."""
-        if plan["profile"]["dit"] != "convrot" or not type(error).__module__.startswith(("torch._dynamo",
-                                                                                           "torch._inductor")):
-            return
+        """A ConvRot image failed in its compiled blocks (torch.compile, or a Triton kernel
+        when it first ran): the planner no longer offers ConvRot in this process (the
+        performance mode falls back to FP8 or the exact weights). Out of memory is the
+        budget's, not ConvRot's. Returns whether it was such a failure."""
+        if plan["profile"]["dit"] != "convrot" or isinstance(error, (torch.OutOfMemoryError, Cancelled)):
+            return False
+        if not (getattr(error, "zic_compiled_block", False)
+                or type(error).__module__.startswith(("torch._dynamo", "torch._inductor", "triton"))):
+            return False
         self.convrot_error = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"[:300]
         if self.allowed is not None:
             self.allowed = {role: kinds - {"convrot"} for role, kinds in self.allowed.items()}
+        return True
 
     def compiled_blocks(self):
         """The process's ``CompiledBlocks`` for ConvRot (rotation and policy from its marker)."""
@@ -603,7 +608,16 @@ class Engine:
         with self.lock:
             self.busy = True
             try:
-                return self._generate(request, progress, cancel)
+                try:
+                    return self._generate(request, progress, cancel)
+                except Exception as error:
+                    if not getattr(error, "zic_convrot_failed", False):
+                        raise
+                # ConvRot failed to compile or run here: planned again without it, once.
+                progress({"phase": "retry", "reason": self.convrot_error})
+                result = self._generate(request, progress, cancel)
+                result.plan["convrot_fallback"] = self.convrot_error
+                return result
             finally:
                 self.busy = False
 
@@ -638,6 +652,7 @@ class Engine:
         handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
         torch.cuda.reset_peak_memory_stats()
+        rss = PeakRss()
         try:
             with torch.inference_mode():
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
@@ -650,11 +665,13 @@ class Engine:
         except BaseException as error:
             # A failure inside a phase may leave buffers bound: start over with a new runtime.
             self.drop_runtime()
-            self._compile_failed(plan, error)
+            if self._compile_failed(plan, error):
+                error.zic_convrot_failed = True
             raise
         finally:
             for handle in handles:
                 handle.remove()
+            rss.stop()
         finished = time.monotonic()
         image = output.images[0]
         self.encoded[request.prompt] = True
@@ -678,7 +695,7 @@ class Engine:
         memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                   "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
                   "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2)}
+                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
         return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
                       exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
 
@@ -744,6 +761,7 @@ class Engine:
         handles = [runtime.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    runtime.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
         torch.cuda.reset_peak_memory_stats()
+        rss = PeakRss()
         try:
             with torch.inference_mode():
                 images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
@@ -757,6 +775,7 @@ class Engine:
         finally:
             for handle in handles:
                 handle.remove()
+            rss.stop()
         finished = time.monotonic()
         for request in requests:
             self.encoded[request.prompt] = True
@@ -781,7 +800,7 @@ class Engine:
         memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                   "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
                   "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2)}
+                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
         created = datetime.now().isoformat(timespec="seconds")
         return [Result(request=request, image=image, plan=plan,
                        seconds={**seconds, "image": index, "ready": round(marks["done"][index] - started, 2)},
@@ -810,3 +829,33 @@ def _triton_version():
 def _rss_gib():
     import psutil
     return psutil.Process().memory_info().rss / 2**30
+
+
+class PeakRss:
+    """The process's RSS, sampled every ``interval`` seconds on a thread from creation to
+    ``stop()``: ``peak`` in bytes. A transient freed before the end of an image (the
+    decode, a compile) shows here, not in the RSS read after it."""
+
+    def __init__(self, interval=0.05):
+        import psutil
+        self._process = psutil.Process()
+        self.peak = self._process.memory_info().rss
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._sample, args=(interval,), daemon=True, name="rss")
+        self._thread.start()
+
+    def _sample(self, interval):
+        while not self._stopped.wait(interval):
+            try:
+                self.peak = max(self.peak, self._process.memory_info().rss)
+            except Exception:  # never fail an image for a sample
+                return
+
+    def stop(self):
+        self._stopped.set()
+        self._thread.join(timeout=1)
+        try:
+            self.peak = max(self.peak, self._process.memory_info().rss)
+        except Exception:
+            pass
+        return self.peak

@@ -71,7 +71,11 @@ def run(engine, machine, item, item_id, vram, ram):
         "phases_s": result.seconds, "compiles": compiles() - before,
         "graphs_planned": len(plan.get("compile", [])), "resident_blocks": plan["layout"]["resident_blocks"],
         "vram_peak_gib": round(peak / 2**30, 2), "within_vram": peak <= vram * 2**30,
-        "rss_gib": result.memory.get("process_rss_GiB"), "within_ram": result.memory.get("process_rss_GiB", 0) <= ram}
+        # The RSS sampled during the image (every 50 ms), and after it; before 0.2.0's review
+        # only the latter was recorded, and called a peak (docs/performance.md).
+        "rss_peak_gib": result.memory.get("process_rss_peak_GiB"), "rss_gib": result.memory.get("process_rss_GiB"),
+        "within_ram": max(result.memory.get("process_rss_peak_GiB") or 0, result.memory.get("process_rss_GiB", 0))
+        <= ram}
 
 
 def matrix(args):

@@ -696,7 +696,19 @@ class CompiledBlocks:
             freqs_cis = torch.view_as_real(freqs_cis)  # a view, outside the graph: no complex input
         tensors = self.tensors(block)
         self.patterns.add(tuple(t is None for t in tensors[9::2]))
-        out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
+        try:
+            out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
+        except torch.OutOfMemoryError:
+            raise  # the budget's, not the compiled function's
+        except Exception as error:
+            # Marked as the compiled block's: a Triton error raised when a kernel first runs
+            # or autotunes (after inductor returned) comes from triton.* or as a RuntimeError,
+            # not from dynamo or inductor (Engine._compile_failed).
+            try:
+                error.zic_compiled_block = True
+            except AttributeError:
+                pass
+            raise
         if self.probe:
             reference = self.function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block, bf16=True))
             update = (reference.float() - x.float()).norm()

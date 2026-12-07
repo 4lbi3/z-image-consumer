@@ -104,6 +104,36 @@ class ResidualLogic(unittest.TestCase):
         self.assertFalse(StepCache([3], noise_refiners=True).skips("layers", 2))
 
 
+    def test_a_residual_lives_only_from_the_full_step_before_a_skip_to_that_skip(self):
+        # M1: the residual of a step is kept only when the next step skips, and freed
+        # once the last skip that needs it has used it; nothing else is kept.
+        cache = StepCache([7])
+        blocks = [Counter(0.5 + 0.25 * i) for i in range(3)]
+        layers = [StepCachedBlock(b, lambda: cache, "layers", i == 0, i == 2) for i, b in enumerate(blocks)]
+        refiners = [StepCachedBlock(Counter(0.3), lambda: cache, "noise_refiner", i == 0, i == 1) for i in range(2)]
+        held = []
+        for step in range(1, 9):
+            cache.step = step
+            x = torch.randn(5, 7, dtype=torch.bfloat16)
+            for block in refiners + layers:
+                x = block(x)
+            held.append(sorted(cache.residuals))
+            self.assertEqual(cache.inputs, {})
+        self.assertEqual(held, [[], [], [], [], [], ["layers"], [], []])
+        self.assertEqual([b.calls for b in blocks], [7, 7, 7])
+        # Two skips in a row share the residual and free it after the second.
+        cache = StepCache([3, 4])
+        layers = [StepCachedBlock(Counter(0.5), lambda: cache, "layers", i == 0, i == 1) for i in range(2)]
+        held = []
+        for step in range(1, 6):
+            cache.step = step
+            x = torch.randn(5, 7, dtype=torch.bfloat16)
+            for block in layers:
+                x = block(x)
+            held.append(sorted(cache.residuals))
+        self.assertEqual(held, [[], ["layers"], ["layers"], [], []])
+
+
 class Transformer(unittest.TestCase):
     def test_without_a_schedule_the_transformer_gives_the_same_bits(self):
         model = tiny_model()
