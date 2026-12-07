@@ -123,8 +123,8 @@ under the budget).
 
 97.86 GB free before the clone; 67.60 GB with both packs, the FP8 transformer, the clone's
 `.venv` and the raw logs. Deleting the clone (its models, `.venv` and outputs) freed
-33.14 GB: 100.74 GB free afterwards (more than at the start: the page file shrank
-meanwhile). The `.venv` is mostly hard links into uv's cache, so it freed little.
+33.14 GB: 100.74 GB free afterwards (2.9 GB more than at the start: other programs
+wrote and freed space on C: meanwhile, as noted for the exact pack). The `.venv` is mostly hard links into uv's cache, so it freed little.
 
 ## Files
 
