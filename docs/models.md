@@ -7,7 +7,7 @@ The installation installs the program and its page only (`install.bat`: uv, the 
 - The command line has the same: `python -m zimage_consumer models list|install|verify`.
 - The manager knows only the default layout: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. `serve` with another `--snapshot` name or a `--fp8-dir`, `--lossless-dir` or `--convrot-dir` turns the manager off and says so (the page's Models panel then installs nothing), and stops if those weights cannot build the engine.
 
-Code: [zimage_consumer/models.py](../zimage_consumer/models.py) (registry), [zimage_consumer/downloads.py](../zimage_consumer/downloads.py) (download manager), [zimage_consumer/triton_setup.py](../zimage_consumer/triton_setup.py) (Triton), the Models panel in [zimage_consumer/ui/index.html](../zimage_consumer/ui/index.html). Tests: [tests/test_models.py](../tests/test_models.py).
+Code: [zimage_consumer/models.py](../zimage_consumer/models.py) (registry), [zimage_consumer/downloads.py](../zimage_consumer/downloads.py) (download manager), [zimage_consumer/triton_setup.py](../zimage_consumer/triton_setup.py) (Triton), the Models panel in [zimage_consumer/ui/index.html](../zimage_consumer/ui/index.html). Tests: [tests/test_models.py](../tests/test_models.py), [tests/test_models_review.py](../tests/test_models_review.py).
 
 ## Registry
 
@@ -45,7 +45,7 @@ A component is **available** when its files are complete in their final place. T
 | bf16 | every shard and the index at their sizes, the headers readable (`bf16_component` for directories outside the registry) |
 | lossless | `budget.lossless_component`: `CONVERSION_LOSSLESS.json` in the decoder's format and the index's shards all there. It is also checked against the bf16 component's tensor names, when that component is installed |
 | fp8 | `budget.fp8_component`: `CONVERSION_FP8.json` and the index's shards all there |
-| convrot | `models.int8_component`: `CONVERSION_INT8.json` with `rotate=256` and the index's shards all there |
+| convrot | `models.int8_component`: `CONVERSION_INT8.json` with `rotate=256`, its `config.json` readable, and the index's shards all there; for the registry, its index and every file the import writes there too |
 
 These are the checks the runtime already relies on, and in each case the file they look for is written last. So a component is never seen half installed.
 - **Partial:** some files are there but the check fails, or the staging area holds bytes of an interrupted download. The panel then offers "Resume". Resume keeps a file already in its final place only once its bytes match its pinned digest (phase `check`): a file damaged in place, its length kept, is moved to the quarantine and downloaded or made again, alone. (Found in 0.2.0's external review: a bf16 shard whose header changed made the component partial, Resume trusted its size and its `done` in `CONVERSION.json`, sent no request and failed with "incomplete after its installation"; the text encoder's path did the same.) Hashing what is kept costs about as long as reading it (10 GB for two cast shards), far less than downloading it again.
@@ -56,6 +56,10 @@ Verifying hashes is a task of its own ("Verify" in the panel, `models verify ID`
 - its pinned digest (the base and bf16 components);
 - the digest recorded in `.zic-models.json` when the manager made it;
 - for a converted shard with neither, the per-tensor digests its conversion tool wrote into its marker (`CONVERSION_FP8.json`, `CONVERSION_INT8.json`: `sha256`; `CONVERSION_LOSSLESS.json`: `source_sha256` for a tensor stored as it is, `parts_sha256` over a compressed tensor's parts). The bytes of each tensor are read from the file and hashed.
+
+ConvRot's `config.json` and index are made by the import: their digests are recorded at the install like the shards'. For an import made before they were recorded, the config is compared with the snapshot's transformer config and the index's weight map with the shards' headers. (Found in 0.2.0's external review: the registry did not list them, so without its `config.json` ConvRot stayed available, Verify passed, Install found nothing to do, and the engine could not build its inventory with the performance pack alone. `int8_component` now needs the config too, so the engine leaves such a ConvRot out instead of failing.)
+
+**Repairing ConvRot's own files.** When only the config or the index is missing (removed, or moved aside by a Verify), Install writes them again here, without the 6.2 GB download and the import: the config copied from the snapshot, the index from the shards' headers as the import writes it. The shards and the marker are hashed first against their records (the digests recorded at the install, or the marker's per-tensor digests), and a file written again must match its own record when there is one. Otherwise the whole import runs again.
 
 A file with none of these cannot be checked. The task then says so ("cannot check …; nothing found wrong") and the component is not marked verified. The marker itself is the record the shards are checked against.
 
@@ -220,7 +224,8 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - an update of `.zic-models.json` that read the record before another one wrote keeps the other's; two processes recording different components 60 times each keep every entry; a cast keeps what another manager recorded in `CONVERSION.json` while its shard was cast;
   - Cancel during a real cast subprocess, stopped at its second tensor, leaves none of its files beside the shards and keeps the float32 download; Resume casts it without a request for it;
   - with the first two bf16 shards in place, a resume of the real `transformer-bf16` needs 7.01 GB and the reserve: refused one byte short of it, accepted with 10 GB free; a file in place but not recorded as done counts again;
-  - with DF11 and the bf16 text encoder only, the manager's Measure asks for `--quick` and reads DF11 for the disk; `tools/calibrate.py` run with those arguments, its GPU measures replaced, writes a new profile without opening the bf16 transformer; run alone it finds the bf16 transformer missing.
+  - with DF11 and the bf16 text encoder only, the manager's Measure asks for `--quick` and reads DF11 for the disk; `tools/calibrate.py` run with those arguments, its GPU measures replaced, writes a new profile without opening the bf16 transformer; run alone it finds the bf16 transformer missing;
+  - ConvRot installed through the real import of a small Comfy-format file records its `config.json` and index; without the config it is partial and the engine leaves it out without failing; Install writes it again with no download, and the engine's ConvRot inventory builds again; a changed config or index is found by Verify and repaired; without recorded digests they are checked against the snapshot's config and the shards' headers.
 
 ## Not done here
 

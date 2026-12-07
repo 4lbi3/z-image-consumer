@@ -442,5 +442,128 @@ class MeasureWithDf11(Isolated):
         self.assertEqual(calibrate.full_probe_missing(snapshot), [])
 
 
+# ---- item 11: ConvRot's own config and index -------------------------------------------------
+
+INT8_INDEX = Path(models.TRANSFORMER_INDEX).name
+
+
+class ConvRotFiles(Isolated):
+    """Item 11 (P2): ConvRot's config.json and index, written by the import, are recorded,
+    verified and repaired; without its config the component is not available, and the
+    engine's inventory builds again once it is repaired."""
+
+    def setUp(self):
+        super().setUp()
+        import test_import_comfy as comfy
+        orig = comfy.originals()
+        comfy_path = self.tmp / "comfy.safetensors"
+        comfy.comfy_file(orig, comfy_path)
+        real = models.component("transformer-convrot")
+        shards = [Path(f.path).name for f in real.files if f.path.endswith(".safetensors")
+                  and not f.path.startswith(models.STAGING)]
+        self.assertEqual(len(shards), 3)
+        names = sorted(orig)
+        weight_map = {name: shards[min(2, i * 3 // len(names))] for i, name in enumerate(names)}
+        hub_index = json.dumps({"metadata": {}, "weight_map": weight_map}).encode()
+        config = json.dumps({"dim": 256, "n_heads": 2, "n_refiner_layers": 0, "n_layers": 1}).encode()
+        text_config = json.dumps({"num_hidden_layers": 1}).encode()
+        vae_config = b'{"latent_channels": 16}'
+        save_file({"decoder.w": torch.zeros(4, dtype=torch.bfloat16)}, str(self.tmp / "vae.safetensors"))
+        vae = (self.tmp / "vae.safetensors").read_bytes()
+        hub = {"transformer/config.json": config, "text_encoder/config.json": text_config,
+               "vae/config.json": vae_config, "vae/diffusion_pytorch_model.safetensors": vae,
+               models.COMFY_FILE: comfy_path.read_bytes(), models.TRANSFORMER_INDEX: hub_index}
+        base_comp = Component("base", "Base", "base", "base", None, S, tuple(
+            File(f"{S}/{name}", len(data), base.sha256(data), remote=name)
+            for name, data in hub.items() if not name.startswith(("split_files", models.TRANSFORMER_INDEX))),
+            (Source("hub", REPO, REVISION),), 10**4)
+        staged = tuple(File(f.path, len(hub[f.remote]), base.sha256(hub[f.remote]), remote=f.remote)
+                       for f in real.files if f.path.startswith(models.STAGING))
+        self.comp = replace(real, files=tuple(f for f in real.files if not f.path.startswith(models.STAGING))
+                            + staged, sources=(Source("hub", REPO, REVISION, step="import_comfy",
+                                                      requires=("base",)),), disk_bytes=10**6)
+        self.use(base_comp, self.comp)
+        self.serve(hub)
+        base.write_bf16(self.root / S / "text_encoder")
+        self.directory = self.root / f"{S}-convrot" / "transformer"
+        self.config, self.index = self.directory / "config.json", self.directory / INT8_INDEX
+
+    def engine(self):
+        """Engine.refresh_weights on this models directory, Triton taken as checked."""
+        from types import SimpleNamespace
+        from zimage_consumer.engine import Engine
+        snapshot = self.root / S
+        stub = SimpleNamespace(snapshot=snapshot, fp8_dir=Path(f"{snapshot}-fp8"),
+                               lossless_dir=Path(f"{snapshot}-lossless"), lossless_wanted=False,
+                               convrot_dir=Path(f"{snapshot}-convrot"), convrot_error=None,
+                               triton_ready=lambda: True)
+        Engine.refresh_weights(stub)
+        return stub
+
+    def test_the_registry_lists_them(self):
+        files = {Path(f.path).name for f in models.component("transformer-convrot").files
+                 if not f.path.startswith(models.STAGING)}
+        self.assertTrue({"config.json", INT8_INDEX, "CONVERSION_INT8.json"} <= files)
+
+    def test_a_missing_config_is_not_available_and_repair_restores_it(self):
+        self.assertEqual(self.finish(self.manager.install(self.comp.id)).status, "done")
+        registry = Registry(self.root)
+        self.assertTrue(registry.available(self.comp.id))
+        self.assertIsNotNone(self.engine().convrot)
+        config = self.config.read_bytes()
+        self.config.unlink()
+        self.assertFalse(registry.available(self.comp.id))
+        recorded = registry.records()[self.comp.id]["files"]
+        self.assertEqual(recorded[self.config.relative_to(self.root).as_posix()]["sha256"], base.sha256(config))
+        self.assertEqual(recorded[self.index.relative_to(self.root).as_posix()]["sha256"],
+                         models.file_sha256(self.index))
+        self.assertEqual(registry.state(self.comp.id)["state"], "partial")  # Resume, from the page
+        stub = self.engine()  # the engine does not fail on it: ConvRot is just not there
+        self.assertIsNone(stub.convrot)
+        self.assertNotIn("convrot", stub.allowed["dit"])
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install(self.comp.id))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.hub.ranges, [])  # made again here, not the 6.2 GB import
+        self.assertEqual(self.config.read_bytes(), config)
+        self.assertTrue(registry.available(self.comp.id))
+        stub = self.engine()
+        self.assertIsNotNone(stub.convrot)
+        self.assertTrue(stub.convrot.compiled)
+        self.assertIn("convrot", stub.allowed["dit"])
+        self.assertEqual(self.finish(self.manager.verify(self.comp.id)).status, "done")
+
+    def test_a_changed_config_or_index_is_found_and_repaired(self):
+        self.finish(self.manager.install(self.comp.id))
+        registry = Registry(self.root)
+        for path in (self.config, self.index):
+            with self.subTest(path.name):
+                before = path.read_bytes()
+                path.write_bytes(before.replace(b"{", b"{ ", 1))
+                task = self.finish(self.manager.verify(self.comp.id))
+                self.assertEqual(task.status, "failed")
+                self.assertIn(path.name, task.error)
+                self.assertFalse(registry.available(self.comp.id))
+                task = self.finish(self.manager.install(self.comp.id))  # Repair
+                self.assertEqual(task.status, "done", task.error)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertTrue(registry.available(self.comp.id))
+
+    def test_an_import_made_before_the_records_is_checked_without_them(self):
+        self.finish(self.manager.install(self.comp.id))
+        registry = Registry(self.root)
+        for path in (self.config, self.index):  # as an import made before this fix left them
+            registry.update(lambda data, key=path.relative_to(self.root).as_posix():
+                            data[self.comp.id]["files"].pop(key))
+        result = registry.verify(self.comp.id)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["unchecked"], [])
+        index = json.loads(self.index.read_text(encoding="utf-8"))
+        index["weight_map"][next(iter(index["weight_map"]))] = "elsewhere.safetensors"
+        self.index.write_text(json.dumps(index), encoding="utf-8")
+        result = registry.verify(self.comp.id)
+        self.assertIn("shards", result["files"][self.index.relative_to(self.root).as_posix()])
+
+
 if __name__ == "__main__":
     unittest.main()

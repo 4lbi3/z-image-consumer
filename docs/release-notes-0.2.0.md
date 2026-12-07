@@ -53,6 +53,7 @@ The external review of the 0.2.0 candidate found more. These fixes in the model 
 - **A cancelled cast.** Cancel removes the cast subprocess's temporary output (`*.zic-new.tmp`, up to 5 GB) once it has exited, and keeps the float32 download for Resume.
 - **The disk a resume needs.** The disk check counts only the files still to make. Resuming the bf16 transformer after two of its three shards asked for 22.3 GB, and was refused with 10 GB free; it needs 7.0 GB and the reserve.
 - **Measure with DF11 only.** With DF11 as the only transformer, Measure runs the quick measure (no real image, whose runtime needs the bf16 weights). It used to fail, so a new computer could not finish its setup.
+- **ConvRot's config and index.** The registry now records, verifies and repairs the `config.json` and the index the import writes. Without its config, ConvRot used to stay available and pass Verify, and the engine could not start with the performance pack alone. Repair writes those two files again without downloading 6.2 GB.
 
 ## Known limits
 

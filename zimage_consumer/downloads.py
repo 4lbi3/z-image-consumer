@@ -97,6 +97,7 @@ class Task:
         self.started = self.finished = None
         self.error = None
         self.checked = set()  # files whose bytes this task hashed (downloaded, cast, recorded)
+        self.digests = {}  # path: SHA-256 of a file made here, hashed and checked in this task
         self.log = deque(maxlen=40)
         self.cancel = threading.Event()
         self._rate = deque(maxlen=20)  # (time, bytes received)
@@ -426,7 +427,8 @@ class Manager:
             if source.step == "cast_bf16":
                 self._install_cast(task, comp, source)
             elif source.step == "import_comfy":
-                self._install_import(task, comp, source)
+                if not self._repair_import(task, comp):
+                    self._install_import(task, comp, source)
             else:
                 self._install_files(task, comp, source)
         elif source.kind == "convert":
@@ -441,7 +443,7 @@ class Manager:
         files = [f for f in comp.files if not f.path.startswith(STAGING)]
         for file in files:
             path = self.registry.path(file)
-            digest = file.sha256
+            digest = file.sha256 or task.digests.get(file.path)  # hashed earlier in this task
             if digest is None and not file.git_blob and not stopped:  # made here: its digest, for a later verify
                 task.phase, task.file = "record", file.path
                 task.file_done, task.file_total = 0, path.stat().st_size
@@ -576,6 +578,72 @@ class Manager:
                 manifest["files"][name] = record
 
             self._update_manifest(merge)
+
+    def _repair_import(self, task, comp):
+        """ConvRot's own small files, when only they are missing (removed, or moved aside
+        by a Verify): ``config.json``, the snapshot's transformer config copied, and the
+        index, written from the shards' headers as the import writes it. The shards and
+        the marker must be there and match their records (the digests recorded at the
+        install, or the marker's per-tensor digests), and a file written must match its
+        own record when there is one. Otherwise False: the whole import runs again (6.2 GB
+        downloaded and 7 GB of RAM, for a 473-byte file)."""
+        own = ("config.json", Path(models.TRANSFORMER_INDEX).name)
+        made = [f for f in comp.files if not f.path.startswith(STAGING)]
+        missing = [f for f in made if not self.registry.path(f).is_file()]
+        if not missing or any(Path(f.path).name not in own for f in missing):
+            return False
+        directory = self.registry.path(comp.directory)
+        recorded = self.registry.records().get(comp.id, {}).get("files", {})
+        tensors = models._marker_tensors(directory / models.MARKERS[comp.kind])
+        shards = [f for f in made if f.path.endswith(".safetensors")]
+
+        def seen(count):
+            task.file_done += count
+
+        for file in made:
+            if file in missing:
+                continue
+            path = self.registry.path(file)
+            expected = (recorded.get(file.path) or {}).get("sha256")
+            task.phase, task.file = "check", file.path
+            task.file_done, task.file_total = 0, path.stat().st_size
+            self.changed()
+            if expected:
+                actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
+                ok = actual == expected
+                task.digests[file.path] = actual
+            elif file in shards:
+                problem, unknown = models.tensor_digests(path, tensors, progress=seen, cancelled=task.cancel.is_set)
+                ok = problem is None and not unknown
+            else:  # nothing recorded to check it against (the marker is the shards' record)
+                continue
+            if not ok:
+                task.log.append(f"{file.path} does not match its record: the import runs again")
+                return False
+            task.checked.add(file.path)
+        task.phase = "install"
+        for file in missing:
+            path = self.registry.path(file)
+            if path.name == "config.json":
+                data = (self.registry.snapshot / "transformer" / "config.json").read_bytes()
+            else:
+                data = models.int8_index_bytes(directory, [Path(s.path).name for s in shards])
+            digest = hashlib.sha256(data).hexdigest()
+            expected = (recorded.get(file.path) or {}).get("sha256")
+            if expected and digest != expected:
+                task.log.append(f"{file.path}: made again here it differs from its record: the import runs again")
+                return False
+            written = path.with_name(path.name + ".zic-new")
+            try:
+                written.write_bytes(data)
+                os.replace(written, path)
+            finally:
+                _unlink(written)
+            task.digests[file.path] = digest
+            if expected:
+                task.checked.add(file.path)
+            task.log.append(f"{file.path}: written again")
+        return True
 
     def _install_import(self, task, comp, source):
         """Comfy-Org's ConvRot file and the Hub's transformer index into the staging area,
