@@ -21,6 +21,7 @@ import torch
 from safetensors.torch import save_file
 
 from zimage_consumer import budget, models, server
+from zimage_consumer import engine as engine_module
 from zimage_consumer.engine import Engine, Request, Result
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -344,8 +345,14 @@ class RetryMetrics(unittest.TestCase):
         engine._runtime_for = runtime_for
         engine._start_measure = lambda: Rss()
         engine.drop_runtime = lambda: None
+        # As on a machine with no CUDA driver (the third re-review of 0.2.0 ran it so): a
+        # CUDA generator cannot be made, whatever CUDA_VISIBLE_DEVICES says here. The fake
+        # pipeline needs none: the engine's generator is stubbed, as the pipeline is.
+        no_driver = RuntimeError("Found no NVIDIA driver on your system (simulated)")
         with mock.patch.object(torch.cuda, "max_memory_reserved", return_value=int(4.5 * GiB)), \
                 mock.patch.object(torch.cuda, "max_memory_allocated", return_value=4 * GiB), \
+                mock.patch.object(torch, "Generator", side_effect=no_driver), \
+                mock.patch.object(engine_module, "generator", lambda seed: f"generator({seed})"), \
                 mock.patch.object(torch, "inference_mode", contextlib.nullcontext):
             with self.assertRaises(RuntimeError) as raised:
                 engine._generate(Request("a cat", mode="performance"), lambda event: None, None)
