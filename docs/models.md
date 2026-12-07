@@ -5,6 +5,7 @@ The installation installs the program and its page only (`install.bat`: uv, the 
 - The panel shows every component as available or not, with its size. While one downloads, it shows a progress bar, the speed and the time left. It becomes "available" only once its files are checked.
 - The planner chooses only among installed weights. A mode whose models are missing is disabled, with "download X GB to enable".
 - The command line has the same: `python -m zimage_consumer models list|install|verify`.
+- The manager knows only the default layout: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. `serve` with another `--snapshot` name or a `--fp8-dir`, `--lossless-dir` or `--convrot-dir` turns the manager off and says so (the page's Models panel then installs nothing), and stops if those weights cannot build the engine.
 
 Code: [zimage_consumer/models.py](../zimage_consumer/models.py) (registry), [zimage_consumer/downloads.py](../zimage_consumer/downloads.py) (download manager), [zimage_consumer/triton_setup.py](../zimage_consumer/triton_setup.py) (Triton), the Models panel in [zimage_consumer/ui/index.html](../zimage_consumer/ui/index.html). Tests: [tests/test_models.py](../tests/test_models.py).
 
@@ -48,6 +49,7 @@ A component is **available** when its files are complete in their final place. T
 
 These are the checks the runtime already relies on, and in each case the file they look for is written last. So a component is never seen half installed.
 - **Partial:** some files are there but the check fails, or the staging area holds bytes of an interrupted download. The panel then offers "Resume".
+- **Damaged:** a Verify found a file that does not match ([below](#verify)). The component is partial, whatever its structural check says: the planner and the engine no longer use it, and the panel offers "Repair".
 - **Missing:** otherwise.
 
 Verifying hashes is a task of its own ("Verify" in the panel, `models verify ID`). Every file is hashed against, in this order:
@@ -57,18 +59,21 @@ Verifying hashes is a task of its own ("Verify" in the panel, `models verify ID`
 
 A file with none of these cannot be checked. The task then says so ("cannot check …; nothing found wrong") and the component is not marked verified. The marker itself is the record the shards are checked against.
 
+<a id="verify"></a>**A file that does not match.** The component is recorded as damaged in `.zic-models.json` (`damaged`: its paths) before anything else, so it is no longer available even if what follows fails: the planner and the engine leave it out (`models.planner_weights` skips its directory; a damaged base leaves no weights at all), and its pack is no longer ready. The task then moves the bad files out of the component, into `.zic-staging/<component>/damaged/` (phase `quarantine`; the engine's runtime is dropped first, since it may have them open), and fails with "… is marked damaged and no longer used (…): Install repairs it". Install (the panel's "Repair") moves any damaged file still in place to the same quarantine, downloads or makes the missing files again, and clears the record once the component's check passes. The quarantine is removed with the component's staging directory after a success. (Found in 0.2.0's review: a failed Verify only said so, the damaged file stayed in use, and Install saw the component as installed.)
+
 An installation made by `tools/fetch_weights.py` and the conversion tools is recognized: the checks are the same. Its converted directories have no record in `.zic-models.json`; their shards are verified against their markers' tensor digests.
 
 ## Download flow
 
 One task at a time runs on a server thread (`downloads.Manager`), in the order asked for. The page polls `GET /api/models` (every second while a task runs or the panel is open, every five seconds otherwise).
 
+0. **One process at a time per component.** Each install, verify or repair holds a lock file, `.zic-staging/<component>.lock` (`msvcrt` on Windows, `fcntl` elsewhere), for its component. A second server, or the command line, on the same models directory waits for it, then sees what the first one installed. When the manager starts, and after each task, it removes the staging directories of components that are available, unless another task or process holds them (a server closed after a ConvRot import, before its clean-up, left the 6.2 GB Comfy file there for good before 0.2.0's review). The staging of a component that is not available is kept: its partial downloads resume.
 1. **Plan.** The target (a component, or `pack:exact` / `pack:performance`) is resolved with its requirements first. Components already available, or already in a queued or running task, are left out.
 2. **Disk check when asked, and again when it starts.** The disk must hold the most the task needs at once and `KEEP_FREE` (1 GiB) more. That is everything the task leaves installed, plus its largest transient staging (one float32 shard of 10 GB for the cast; the 6.2 GB Comfy file until its import is done), less what partial files already hold. When asked, the components of the running and queued install tasks count first, as if installed before it: queuing the exact pack and then the performance pack checks the disk for both. When the task starts, the check runs again on what is still missing (other tasks or programs may have written since). Otherwise the task is refused, or fails, before anything is written. A full disk during the task makes it fail, with its partial file kept.
-3. **Download with resume.** Every partial file is in the manager's own staging area, `models/.zic-staging/<component>/`, marked as its own. A new attempt sends an HTTP `Range` request from what the partial file holds, after hashing those bytes. While it hashes them the panel says so (phase `resume`); those bytes count toward the progress, not toward the speed, and the speed and the time left are shown only while bytes come in (a verify task: while it hashes). (Found in 0.2.0's laptop acceptance: a resume showed the hash's 850 MB/s and "15 s left" for 11.6 GB.) A dropped connection resumes the same way, up to three times, with a back-off. A server that ignores the range gets the file from the start.
+3. **Download with resume.** Every partial file is in the manager's own staging area, `models/.zic-staging/<component>/`, marked as its own. A new attempt sends an HTTP `Range` request from what the partial file holds, after hashing those bytes. While it hashes them the panel says so (phase `resume`); those bytes count toward the progress, not toward the speed, and the speed and the time left are shown only while bytes come in (a verify task: while it hashes). (Found in 0.2.0's laptop acceptance: a resume showed the hash's 850 MB/s and "15 s left" for 11.6 GB.) A dropped connection resumes the same way, up to three times in a row, with a back-off; a try that brought bytes resets the count. A server that ignores the range gets the file from the start.
 4. **Verify.** Every download's size and SHA-256 (or git blob id) are checked against the registry. A file that does not match is removed (its own partial file, nothing else) and the task fails, saying so. Trying again starts that file anew.
-5. **Into place.** A checked file is moved to its final place with `os.replace` on the same disk. For the cast, the bf16 shard is written under another name, checked against its pinned SHA-256, then renamed. The file that completes a component comes last. Its directory is never written in place: the conversion tools write their marker last themselves.
-6. **Available.** The component's check runs. Its files' digests are recorded in `.zic-models.json`, and its staging directory is removed. For the original snapshot, `CONVERSION.json` is kept in `tools/fetch_weights.py`'s format. The runtime's prompt cache reads its digests there, and `fetch_weights.py` sees what is done.
+5. **Into place.** A checked file's size on the disk is checked again, then it is moved to its final place with `os.replace` on the same disk. For the cast, the bf16 shard is written under another name by a subprocess (`tools/cast_bf16.py`), checked against its pinned SHA-256, then renamed. The cast reads and writes one tensor at a time (`fetch_weights.convert_shard`): its RAM is one float32 tensor and its bf16 copy, not the whole 10 GB shard (the server's RSS reached 11.9 GiB in 0.2.0's laptop acceptance, [r4-laptop](evidence/acceptance/r4-laptop/README.md)). In a subprocess it can be stopped, and its memory goes back to the system when it ends. The file that completes a component comes last. Its directory is never written in place: the conversion tools write their marker last themselves.
+6. **Available.** The component's check runs. Its files' digests are recorded in `.zic-models.json`, and its staging directory is removed. A file is recorded as verified only when its bytes were hashed against a pinned digest during this task; the component is marked verified only when every file was. For the original snapshot, `CONVERSION.json` is kept in `tools/fetch_weights.py`'s format. The runtime's prompt cache reads its digests there, and `fetch_weights.py` sees what is done.
 
 **Never deleting outside the models directory.** The manager removes only:
 - partial files inside its marked staging area;
@@ -77,11 +82,13 @@ One task at a time runs on a server thread (`downloads.Manager`), in the order a
 
 `_remove_own` refuses any other path. It also refuses everything when the staging area is not marked as the manager's.
 
-**Cancel.** The running task stops between two chunks of a download or of a hash, or its subprocess is stopped. Partial downloads are kept, to resume. A cast's output not yet in place is removed. A component already in place when the cancel comes (while its digests are recorded) is recorded as installed, without the digests left and not marked verified, and its staging directory is removed. A queued task is removed from the queue.
+**Cancel.** The running task stops between two chunks of a download or of a hash, or its subprocess is stopped, with every process it started (`taskkill /T /F` on Windows, the process group elsewhere). Partial downloads are kept, to resume. A cast's output not yet in place is removed. A component already in place when the cancel comes (while its digests are recorded) is recorded as installed, without the digests left and not marked verified, and its staging directory is removed. A queued task is removed from the queue.
 
 **Not beside an image.** The server's image queue and these steps share one lock (`App.exclusive`):
-- the conversions (the bf16 cast, `convert_fp8.py`, `convert_lossless.py`, the ConvRot import), for their RAM;
-- the Triton test and the measure, which also need the GPU: the engine's weights leave the GPU first.
+- the conversions (the bf16 cast, `convert_fp8.py`, `convert_lossless.py`, the ConvRot import) and the quarantine of damaged files, for their RAM: the engine's runtime is dropped first, with its pinned RAM cache (up to the RAM budget) and its GPU memory;
+- the Triton test and the measure, which also need the GPU: the runtime is dropped the same way.
+
+The next image builds the runtime again (`rebuild_s`).
 
 Such a step waits (phase `waiting`) until no image is being made or queued. New images wait in the queue until it is done. Downloads run beside images. `POST /api/models/triton` and `/api/models/calibrate` are refused (409) while an image is being made or queued.
 
@@ -96,7 +103,7 @@ Such a step waits (phase `waiting`) until no image is being made or queued. New 
   - the manager's last check passed with the PyTorch and Triton installed now (below);
   - and this process can compile with it (`triton_setup.usable_here`). PyTorch decides once per process whether Triton is there: `torch._dynamo` asks when it is imported, and building the engine imports it. So a Triton installed from the page while the server runs is used only after a restart. The Triton row then says "Checked. Restart the server to use it", the pack's card says "Restart needed" (`/api/models` reports a pack ready only when the running engine can run its mode, with `restart` set in this case; found in 0.2.0's laptop acceptance, where the card said "Ready"), a performance request is refused with "restart the server to use Triton" when ConvRot is its only transformer, and otherwise it plans without ConvRot. (Found in the release work: without this check, the first ConvRot image after the install failed with PyTorch's `TritonMissing`.)
 
-  A ConvRot image whose compile fails takes ConvRot out of the plans for the rest of the process (`Engine.convrot_error`, shown in the Triton row). The performance mode then plans what else is installed: the FP8 transformer if installed, otherwise the exact weights (bf16 or DF11), with the step cache and the tiled decode still available. The profiles themselves are in [performance.md](performance.md#profiles).
+  A ConvRot image that fails in its compiled blocks (the compile, or a Triton kernel when it first runs; out of memory excepted) takes ConvRot out of the plans for the rest of the process (`Engine.convrot_error`, shown in the Triton row), and is made again once without it. The performance mode then plans what else is installed: the FP8 transformer if installed, otherwise the exact weights (bf16 or DF11), with the step cache and the tiled decode still available. The profiles themselves are in [performance.md](performance.md#profiles).
 
 ## Packs today, and what our repository changes
 
@@ -199,14 +206,19 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - a file with no digest anywhere is said ("cannot check") and not marked verified;
   - FP8 and DF11 directories made by `tools/convert_fp8.py` and `tools/convert_lossless.py`, run on a small synthetic transformer, verify against their markers' tensor digests; one changed byte is found; a marker without digests cannot check;
   - a tool that runs past its deadline is stopped; the Triton check gets `TEST_SECONDS` and the GPU to itself, and a timeout is recorded as a failed check;
-  - a cast that fails midway, or a shard without a pinned digest and of the wrong size, leaves no `*.zic-new` file; the cast runs inside `exclusive`;
+  - a cast that fails midway, or a shard without a pinned digest and of the wrong size, leaves no `*.zic-new` file; the cast runs inside `exclusive`, with the runtime dropped;
   - `calibrate` and `triton` are refused (409) while an image is being made; `App.exclusive` waits for the image, frees the engine's GPU memory, holds new images in the queue, and stops waiting on cancel;
   - after a task the engine reads the machine profile again (`Engine.reload_machine`);
   - with the server bound beyond loopback, `POST /api/models/*` is refused (403) and `GET /api/models` still answers.
+- **After 0.2.0's review:**
+  - a failed Verify records the component as damaged, quarantines the bad file and says that Install repairs it; a damaged component is partial, its pack not ready, and the planner's weights leave it out; Install makes the file again and clears the record; a record whose move failed is quarantined by the next Install;
+  - the cast streams tensor by tensor and gives the same bytes as `safetensors.save_file`; it runs as a subprocess; the conversions, the import, the quarantine, the Triton test and the measure drop the runtime first;
+  - a second manager waits for a component's lock; the staging of available components is removed at start and after a task, a resumable partial kept; the retry count resets after progress; a placed file of the wrong size is refused; stopping a tool stops its process tree; a file not hashed is not marked verified;
+  - without uv and without pip the Triton install says so instead of failing in pip.
 
 ## Not done here
 
 - Our Hugging Face repository: creating it and uploading need the user's go. Its URL and pinned digests are stubs.
 - Removing a component from the panel. The manager deletes nothing installed.
 - Comfy-Org's repository revision is `main`, pinned by the file's SHA-256 only: a changed file is refused, not used.
-- The real download of the performance pack (14.4 GB, from the page's API into an empty models directory) ran on the laptop in 0.2.0's release work (docs/performance.md#profiles), followed by the Triton install, check and measure. It found one bug, fixed: the Hub's transformer index is staged in a subfolder that did not exist yet. The exact pack's real download (the float32 cast) has not been run through the page.
+- The real download of the performance pack (14.4 GB, from the page's API into an empty models directory) ran on the laptop in 0.2.0's release work (docs/performance.md#profiles), followed by the Triton install, check and measure. It found one bug, fixed: the Hub's transformer index is staged in a subfolder that did not exist yet. The exact pack's real download (three float32 shards cast to bf16, 406 s) ran through the page in the laptop's clean-clone acceptance ([evidence/acceptance/r4-laptop](evidence/acceptance/r4-laptop/README.md)), with both packs, the FP8 transformer and the Triton install.

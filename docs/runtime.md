@@ -82,8 +82,8 @@ On the laptop the speed of the SSD will determine how much this limit matters.
 
 ## What is left for Phase 3
 
-- **Weight cache in RAM.** The `--ram-cache-gib` option already exists, but it is not measured yet. A cache of about 6–8 GB would take most of the blocks off the disk at every step, at zero cost to equivalence.
-- **Prompt cache.** The embeddings can be reused when the prompt is identical.
+- **Weight cache in RAM** (done: measured in [tuning.md](tuning.md#weight-cache-sweep-8-prompts-all-different), and sized by the planner from the RAM budget, [budget.md](budget.md)). A cache of about 6–8 GB takes most of the blocks off the disk at every step, at zero cost to equivalence.
+- **Prompt cache** (done: [tuning.md](tuning.md#prompt-cache)). The embeddings are reused when the prompt is identical.
 - **Other optimizations:** number of slots (done: the planner chooses 1 to 3, [budget.md](budget.md#streaming-slots)), order of the residents, CUDA graphs.
 - **Measurement campaign** with RSS as the threshold.
 - **Test on the laptop.** On the laptop the GPU has 30 SMs instead of 28, so equivalence was checked again against the original run on the laptop itself: identical ([references.md](references.md#the-original-on-the-laptop)).

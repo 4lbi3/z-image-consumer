@@ -2,7 +2,7 @@
 
 Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
 
-> Version 0.1.0, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified, on the target laptop against the original run on the same card. A command line and a local web UI drive them.
+> Version 0.2.0, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified, on the target laptop against the original run on the same card. A command line and a local web UI drive them, and the web UI downloads the models per mode. What changed since 0.1.0: [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md).
 
 ## What it does
 
@@ -84,7 +84,7 @@ uv sync --inexact
 
 `--inexact` keeps packages the lock does not list: Triton, which the Models panel installs for the ConvRot transformer, is one of them (a plain `uv sync` removes it).
 
-The page's Models panel, or `uv run python -m zimage_consumer models install pack:exact`, replaces steps 4 to 6 per mode ([docs/models.md](docs/models.md)). For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder), and the panel then installs and checks Triton; restart the server after that.
+The page's Models panel ([docs/models.md](docs/models.md)) does steps 4 to 6 per mode: it downloads a pack, measures this computer ("Measure now"), converts the optional FP8 weights (listed per component, below the packs), and installs and checks Triton for the ConvRot transformer; restart the server after the Triton install. From the command line, `uv run python -m zimage_consumer models install pack:exact` (or `pack:performance`) replaces step 4 only: step 5 is still needed, and Triton is installed from the page. For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder). The FP8 weights of step 6 are an optional extra that no pack installs.
 
 **3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
@@ -107,6 +107,12 @@ uv run python tools/fetch_weights.py models/Z-Image-Turbo
 
 ```sh
 uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
+```
+
+This reads the bf16 transformer in `models/Z-Image-Turbo/transformer` and makes one real image in the exact mode. With only the performance pack installed that directory holds no shards: read the ConvRot transformer instead and skip the real image, as the page does:
+
+```sh
+uv run python tools/calibrate.py models/Z-Image-Turbo profile.json --disk-dir models/Z-Image-Turbo-convrot/transformer --quick
 ```
 
 **6. Optional: FP8 weights for the performance mode.** These take 10 GB more. They are its fallback when Triton is missing (no ConvRot): without ConvRot or FP8, the performance mode can only choose the step cache and the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
@@ -236,7 +242,7 @@ difference of the two PNGs' pixels:
 Times are generation times on the laptop, the load excluded. The same bits, five to seven
 times faster.
 
-Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`; the acceptance of this version, on both GPUs from clean clones, in [docs/evidence/acceptance/](docs/evidence/acceptance/README.md).
+Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`. Version 0.1.0 was accepted on both GPUs from clean clones ([docs/evidence/acceptance/](docs/evidence/acceptance/README.md)). Version 0.2.0 was accepted on the laptop from a clean clone, with `install.bat`, `start.bat` and the models downloaded from the page ([r4-laptop](docs/evidence/acceptance/r4-laptop/README.md)), and its exact mode was checked again on the VAST from a fresh clone that used the main clone's venv and models ([r3](docs/evidence/acceptance/r3/README.md)).
 
 ## Measured times
 
@@ -335,20 +341,20 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
-| [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (experimental) |
-| [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
+| [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (DF11, exact) |
+| [docs/performance.md](docs/performance.md) | Performance mode: ConvRot's int8 transformer run through `torch.compile`, the step cache, FP8 weights and the tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
-| [docs/models.md](docs/models.md) | Models downloaded from the page per mode: registry, resumable checked downloads, the planner gated on what is installed, Triton for ConvRot (experimental) |
-| [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group (experimental) |
+| [docs/models.md](docs/models.md) | Models downloaded from the page per mode: registry, resumable checked downloads, the planner gated on what is installed, Triton for ConvRot |
+| [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group |
 | [docs/disk-read.md](docs/disk-read.md) | Why weight files in small pieces on the disk read slowly, and the fix |
 | [docs/int8.md](docs/int8.md) | INT8 compute (W8A8) on one block of the laptop: eager PyTorch, sd.cpp, and torch.compile (compiled, it halves the block) |
-| [docs/compiled.md](docs/compiled.md) | Compiled transformer blocks streamed through the runtime: compiled W8A8 halves the 1024² image on the laptop but drifts further from exact than FP8 (prototype, not wired) |
-| [docs/w8a8-quality.md](docs/w8a8-quality.md) | W8A8 quality: per-Linear sensitivity and SmoothQuant; with w2, k, v in bf16 the compiled image is as close to exact as FP8 at 19.2 s against 29.3 s (prototype, not wired) |
-| [docs/w2-outliers.md](docs/w2-outliers.md) | `w2` back to int8: the static outlier decomposition is a no-go (the error is in the per-token activation scales); per-128-channel activation scales on every Linear simulate at 0.038 against the finalist's 0.054, kernel not written (prototype, not wired) |
-| [docs/group-scales.md](docs/group-scales.md) | W8A8 with per-token, per-128-channel activation scales (Triton kernel, the all-int8 file): 53.4 ms per block misses the 48 ms target, but the full images beat the finalist on every measure: 18.30 s against 19.18 s warm 1024², 25.4 dB / 0.914 against 23.4 / 0.879 over 8 items (FP8 23.7 / 0.870) (prototype, not wired) |
-| [docs/convrot.md](docs/convrot.md) | ConvRot: W8A8 with a regular Hadamard rotation per 256 channels, all seven Linears int8 with cuBLAS `_int_mm`: warm 1024² in 15.9 s (finalist 19.2, group scales 18.3, baseline 29.3), 26.7 dB / 0.930 over 8 items against FP8's 23.7 / 0.870; the new W8A8 candidate (prototype, not wired); Comfy-Org's own ConvRot file uses the same scheme and, imported with `tools/import_comfy_int8.py`, matches ours on the proxy |
-| [docs/convrot-step-cache.md](docs/convrot-step-cache.md) | ConvRot with the step cache: they compose (skipped steps bypass the compiled blocks); skip 7 gives warm 1024² in 14.6 s (ConvRot alone 15.9) at 25.5 dB / 0.904 (alone 26.7 / 0.930); skip 5+7 is not worth it (14.1 s, 24.8 / 0.869); the runtime's reserve must price the step cache's tensors |
-| [docs/step-cache.md](docs/step-cache.md) | Step cache: skip the 30 main transformer layers on chosen steps and reuse their residual. Skipping step 7 stays within the natural variation of exact (33.7 dB) and skipping steps 5 and 7 beats FP8 (28.5 against 23.4 dB); both beat the 7- and 6-step schedules on 24/24 items, for about 2.9 s and 5.7 s less per 1024² image on the laptop (planner's estimate). Quality study, not wired |
+| [docs/compiled.md](docs/compiled.md) | Compiled transformer blocks streamed through the runtime: compiled W8A8 halves the 1024² image on the laptop but drifts further from exact than FP8 (study; the compiled blocks are wired in 0.2.0 for ConvRot) |
+| [docs/w8a8-quality.md](docs/w8a8-quality.md) | W8A8 quality: per-Linear sensitivity and SmoothQuant; with w2, k, v in bf16 the compiled image is as close to exact as FP8 at 19.2 s against 29.3 s (study, not wired: superseded by ConvRot) |
+| [docs/w2-outliers.md](docs/w2-outliers.md) | `w2` back to int8: the static outlier decomposition is a no-go (the error is in the per-token activation scales); per-128-channel activation scales on every Linear simulate at 0.038 against the finalist's 0.054, kernel not written (study, not wired) |
+| [docs/group-scales.md](docs/group-scales.md) | W8A8 with per-token, per-128-channel activation scales (Triton kernel, the all-int8 file): 53.4 ms per block misses the 48 ms target, but the full images beat the finalist on every measure: 18.30 s against 19.18 s warm 1024², 25.4 dB / 0.914 against 23.4 / 0.879 over 8 items (FP8 23.7 / 0.870) (study, not wired: superseded by ConvRot) |
+| [docs/convrot.md](docs/convrot.md) | ConvRot: W8A8 with a regular Hadamard rotation per 256 channels, all seven Linears int8 with cuBLAS `_int_mm`: warm 1024² in 15.9 s (finalist 19.2, group scales 18.3, baseline 29.3), 26.7 dB / 0.930 over 8 items against FP8's 23.7 / 0.870; wired in 0.2.0; Comfy-Org's own ConvRot file uses the same scheme and, imported with `tools/import_comfy_int8.py`, matches ours on the proxy |
+| [docs/convrot-step-cache.md](docs/convrot-step-cache.md) | ConvRot with the step cache: they compose (skipped steps bypass the compiled blocks); skip 7 gives warm 1024² in 14.6 s (ConvRot alone 15.9) at 25.5 dB / 0.904 (alone 26.7 / 0.930); skip 5+7 is not worth it (14.1 s, 24.8 / 0.869); wired in 0.2.0 as skip 7, with the step cache's tensors priced in the reserve |
+| [docs/step-cache.md](docs/step-cache.md) | Step cache: skip the 30 main transformer layers on chosen steps and reuse their residual. Skipping step 7 stays within the natural variation of exact (33.7 dB) and skipping steps 5 and 7 beats FP8 (28.5 against 23.4 dB); both beat the 7- and 6-step schedules on 24/24 items, for about 2.9 s and 5.7 s less per 1024² image on the laptop (planner's estimate). Wired in 0.2.0 as skip 7, one image at a time |
 
 ## Roadmap
 
@@ -356,6 +362,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 2. VRAM/RAM budget planner with a time estimate: **done**.
 3. Performance mode: **done**.
 4. User interface, local reference on the laptop, release 0.1.0: **done**.
+5. Release 0.2.0: streaming slots chosen by the planner, groups of images, DF11 lossless weights, ConvRot's int8 transformer, the step cache and the model manager: **done** ([release notes](docs/release-notes-0.2.0.md)).
 
 ## License
 

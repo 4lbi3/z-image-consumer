@@ -1,5 +1,7 @@
 # Step cache: reusing the transformer's residual on chosen steps
 
+> Wired in 0.2.0: see [performance.md](performance.md#profiles). The engine plans skip 7 for one image in the performance mode, and the planner prices its time, its reserve (`budget.step_cache_reserve`) and its loss. The study below is kept as it was written.
+
 December 7, 2026, on the VAST (RTX 3060 12 GB, sm_86), branch `exp/step-cache`. A quality study for the performance mode: the option is in the runtime, but not wired into the engine, the planner or the UI. Evidence is in [evidence/step-cache](evidence/step-cache/).
 
 **The idea.** It comes from "Skip a Step, Keep the Clip" (bennylabs, [paper](https://bennylabs.org/step-cache/paper/)), proposed on the project's Hugging Face thread. On chosen steps the whole stack of transformer layers is skipped, and the residual of the last full step is added back. The paper measured it on Wan 2.1 at 30 steps. Whether it holds on a model distilled to 8 steps was open:

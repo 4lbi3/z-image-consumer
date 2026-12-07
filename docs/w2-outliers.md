@@ -1,5 +1,7 @@
 # `w2` back to int8: outlier decomposition, and what the error really is
 
+> Not wired: 0.2.0 runs ConvRot instead ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). The study below is kept as it was written.
+
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, torch 2.15.0+cu132, triton-windows 3.9.0.post30, the `ao-venv` of [compiled.md](compiled.md)). A follow-up of [w8a8-quality.md](w8a8-quality.md) on the branch `exp/w2-outliers`: a prototype, not wired into the engine, the planner or the UI. Evidence in [evidence/w2-outliers](evidence/w2-outliers/).
 
 **The question.** The W8A8 finalist keeps `w2`, `k` and `v` in bf16 (19.2 s warm at 1024², 54 ms per block). Can `w2` go back to int8 with an LLM.int8-style decomposition, so that the block gets faster without losing quality? The decomposition keeps a fixed set of outlier input channels in bf16 and quantizes the rest.

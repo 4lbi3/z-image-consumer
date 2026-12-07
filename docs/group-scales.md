@@ -1,5 +1,7 @@
 # W8A8 with per-group activation scales: a Triton kernel
 
+> Not wired: 0.2.0 runs ConvRot instead ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). The study below is kept as it was written.
+
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, sm_86, torch 2.15.0+cu132, triton-windows 3.9.0.post30, the `ao-venv` of [compiled.md](compiled.md)). A follow-up of [w2-outliers.md](w2-outliers.md) on the branch `exp/group-scales`: a prototype, not wired into the engine, the planner or the UI. Evidence in [evidence/group-scales](evidence/group-scales/).
 
 **The question.** [w2-outliers.md](w2-outliers.md) found that the W8A8 error comes from the activations' per-token scales. With one scale per token and per 128 input channels, all seven Linears int8 simulate at a proxy of 0.0376, against 0.0541 for the finalist (`w2`, `k`, `v` in bf16) and 0.0600 for FP8. Can a real kernel run that fast enough: a block near 38–42 ms at 4224 tokens, and at most about 48 ms, against 54–58 ms for the finalist?

@@ -1,5 +1,7 @@
 # ConvRot with the step cache
 
+> Wired in 0.2.0: see [performance.md](performance.md#profiles). The planner and the runtime now price the step cache's tensors (`budget.step_cache_reserve`) and the compiled blocks' room (`budget.compiled_reserve`). The study below is kept as it was written.
+
 The step cache ([step-cache.md](step-cache.md)) and ConvRot ([convrot.md](convrot.md)) are both in `experimental`. They had never run together. This note measures them combined: full images on the laptop (RTX 3060 Laptop, 6 GB), with the protocol of convrot.md step 4.
 
 **Verdict: they compose; skip 7 is the useful combination.**

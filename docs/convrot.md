@@ -1,5 +1,7 @@
 # ConvRot: W8A8 with a regular Hadamard rotation
 
+> Wired in 0.2.0: see [performance.md](performance.md#profiles). The engine runs Comfy-Org's ConvRot file, imported with `tools/import_comfy_int8.py`, once Triton is checked ([models.md](models.md#triton)). The study below is kept as it was written.
+
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, sm_86, torch 2.15.0+cu132, triton-windows 3.9.0.post30, the `ao-venv` of [compiled.md](compiled.md)). A follow-up of [group-scales.md](group-scales.md) on the branch `exp/convrot`: a prototype, not wired into the engine, the planner or the UI. Evidence in [evidence/convrot](evidence/convrot/).
 
 **The question.** [w2-outliers.md](w2-outliers.md) found that the W8A8 error comes from the per-token activation scales. Group scales fixed it but need a slower Triton GEMM ([group-scales.md](group-scales.md): 53 ms per block, warm 1024² in 18.30 s). ConvRot (arXiv 2512.03673) keeps per-token and per-row scales, and with them cuBLAS's fast `_int_mm`. It rotates each Linear's input, and the weight's columns the same way, with a block-diagonal "regular" Hadamard matrix: H256 = (1/16)·H4^⊗4, from the 4×4 matrix with rows (1,1,1,−1), (1,1,−1,1), (1,−1,1,1), (−1,1,1,1).

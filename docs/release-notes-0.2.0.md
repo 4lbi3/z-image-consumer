@@ -1,0 +1,71 @@
+# Release notes: 0.2.0
+
+December 2026. What changed since [0.1.0](../README.md#roadmap). The exact mode gives the same bits as before: hanfu-1024-s42 is still `1f2f553f…` on the laptop, through the command line and through the page.
+
+## What is new
+
+- **The planner chooses the streaming slots.** The transformer used to stream through 3 slots. The planner now tries 3, 2 and 1 under the same VRAM budget and takes fewer only when they are predicted faster by more than 2% + 0.2 s. On the laptop's profile that is up to 7.1% faster, where the disk is the limit ([budget.md](budget.md#streaming-slots)).
+- **Groups of images.** Several images of one request run together, and each streamed block is read once per step for the whole group. Every image keeps its exact bits. On the laptop, eight 512² images with 4 GiB of RAM are estimated at 60 s instead of 289 s. `--group` sets the size, or the planner chooses it, up to 8 ([multi-image.md](multi-image.md)).
+- **DF11 lossless weights.** This is an optional copy of the transformer, 12.31 GB → 8.27 GB, that the GPU decodes into the same bytes. The planner plans each image with both copies and takes the faster. Both are exact. It is up to 32% faster at 512² on the VAST, and level at 1024² ([compression.md](compression.md)). The model manager makes the copy locally (`--lossless-dir`, `--no-lossless`).
+- **ConvRot's int8 transformer** in the performance mode. This is Comfy-Org's W8A8 file with 256-channel Hadamard rotations, imported into our layout. All of its blocks run through one `torch.compile` function, and it needs Triton. It gives 26.7 dB / SSIM 0.930 against exact on 8 items, where FP8 gives 23.7 / 0.870 ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). The first image of each size pays its compile. The inductor's cache on disk serves later processes.
+- **The step cache** in the performance mode. Step 7 skips the 30 main layers and reuses step 6's residual: 33.7 dB alone, 25.5 dB with ConvRot. The planner takes it only when the time it saves pays its loss ([step-cache.md](step-cache.md), [convrot-step-cache.md](convrot-step-cache.md)).
+- **The model manager.** The page's Models panel downloads, checks and converts the models per mode:
+  - the exact pack is 32.8 GB to download;
+  - the performance pack is 14.4 GB;
+  - FP8 and DF11 are local conversions;
+  - Triton for ConvRot is an install and a GPU check;
+  - the panel measures the computer.
+
+  Downloads resume and are checked against pinned digests. Verify hashes the files, and a damaged component is set aside until Repair. The planner sees only what is installed ([models.md](models.md)).
+- **The install flow.** `install.bat` installs the program and its page only: uv, the environment, the GPU check. `start.bat` opens the page on the Models panel when no model is there. The command line has the same actions: `python -m zimage_consumer models list|install|verify`.
+
+## Measured
+
+| What | Where | Result |
+|---|---|---|
+| Exact mode, regression | the VAST (RTX 3060 12 GB, Linux), fresh clone, r3 | 75 images compared tensor by tensor, all identical to their references. They covered six VRAM/RAM budgets, the lossless transformer, groups of 2 and 4, and 1 to 3 slots. 109/109 negative controls caught ([r3](evidence/acceptance/r3/README.md)) |
+| Clean-clone acceptance | the laptop (RTX 3060 Laptop 6 GB, Windows 11), r4 | The repository was cloned from GitHub, then `install.bat`, `start.bat` and both packs downloaded from the page. Exact: `1f2f553f…` through the page and the CLI. Performance: ConvRot with step 7 reused, 13.0 s for a warm 1024², within 5.5 / 8 GiB ([r4-laptop](evidence/acceptance/r4-laptop/README.md)) |
+| Performance profiles | the laptop, r4, `tools/release_perf_check.py` | Warm 1024² in 12.7–13.4 s against 31–42 s exact and 29–31 s FP8 in 0.1.0. The first image of a size took 24–32 s with its compiles. Median time error 2.5% against the plan. Every VRAM peak within its budget ([performance.md](performance.md#profiles), [evidence/release-perf](evidence/release-perf/)) |
+
+## Fixed after the review
+
+The internal review of the 0.2.0 candidate found 7 important and 19 minor issues. All are fixed on this branch, with tests that fail on the code before each fix:
+
+- **Damaged components.** A failed Verify now sets the component aside: the planner no longer uses it, and Install repairs it.
+- **The bf16 cast.** It runs in a subprocess and streams one tensor at a time, so its RAM is one tensor rather than a 10 GB shard. The cast and the other RAM-heavy steps drop the runtime first.
+- **Groups.** ConvRot is planned for one image at a time only, like the step cache.
+- **The first ConvRot image.** The first ConvRot image of a process pays a start cost of 2.5 s in the plan.
+- **ConvRot failures.** A ConvRot failure in a Triton kernel turns ConvRot off for the process, and the image is made again without it.
+- **Other fixes:**
+  - a lock per component between processes;
+  - the staging an import leaves when the server closes before its clean-up is removed;
+  - the server starts in setup mode when the engine cannot be built;
+  - the machine profile is written atomically;
+  - the page keeps its state when it loses the server.
+
+## Known limits
+
+- **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
+- **Triton**:
+  - It stays outside `pyproject.toml` and `uv.lock`: use `uv sync --inexact`, which keeps it. A plain `uv sync` removes it, and the page then offers to install it again.
+  - A Triton installed from the page is used after a server restart. The page says so.
+- **Compile times.** The first image of each size pays its compile: about 10 s per graph cold, 0.6 s from the disk cache. The process's start cost (2.5 s) is a default, not yet measured by `tools/calibrate.py`.
+- **Where the performance profiles were measured.** They were measured on the laptop only. The VAST was not rerun with ConvRot and the step cache. The FP8 fallback without Triton ran on the laptop in r4 (one image, 31.3 s at 4.0 / 6 GiB), not in the release-perf matrix.
+- **The model manager's layout.** The manager installs into the default layout only: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. With other directories, `serve` turns its installs off.
+- **Our own Hugging Face repository** for the converted files does not exist yet. FP8, DF11 and the bf16 cast are made locally, and ConvRot is Comfy-Org's file pinned by its SHA-256.
+- **Removing components.** The manager deletes nothing installed: a component is removed by hand.
+
+## Upgrading from 0.1.0
+
+1. `git pull`, then `uv sync --inexact`. Running `install.bat` again does the same.
+2. **Weights.** The weights that 0.1.0's `tools/fetch_weights.py` and `tools/convert_fp8.py` made are recognized as installed: nothing is downloaded again. Their files are checked against their markers and pinned digests when you click Verify.
+3. **Machine profile.** 0.1.0's `profile.json` still works. Its new fields (the ConvRot block ratio and the compile times) take defaults. For ConvRot's measured times, install Triton from the Models panel: the panel measures them after its check. Or run `tools/calibrate.py ... --convrot-only`.
+4. **Performance mode.** For ConvRot, download it from the Models panel (6.2 GB), install Triton there, and restart the server. Without it, the performance mode plans FP8 (if converted) or the exact weights, with the step cache and the tiled decode.
+5. **Command line.** New options:
+   - `--group`;
+   - `--lossless-dir` and `--no-lossless`;
+   - `--convrot-dir`;
+   - `models list|install|verify`;
+   - `check --no-disk`.
+
+   The defaults find the models in the manager's layout.

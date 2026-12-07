@@ -136,5 +136,5 @@ wrote and freed space on C: meanwhile, as noted for the exact pack). The `.venv`
 - `models-*.json`: `GET /api/models` after Triton, after the exact pack, exact only, without Triton.
 - `plan-*.json`: the plans and refusals quoted above.
 - [cli-exact.txt](cli-exact.txt), [cli-perf-second-process.txt](cli-perf-second-process.txt): the CLI runs.
-- [profile.json](profile.json): the machine profile the page measured (name withheld).
+- The machine profile the page measured is not in the repository (`.gitignore` excludes `profile.json`, and its `name` is the host name by default).
 - [unittest.txt](unittest.txt): the suite on this branch.
