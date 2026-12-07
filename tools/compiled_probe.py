@@ -272,6 +272,14 @@ def images(args):
     rt.configure_cache(plan["runtime"]["ram_cache_gib"] * GiB, plan["runtime"]["dit_cache_blocks"])
     rt.configure_slots(plan["runtime"]["slots"])
     rt.pipeline.set_progress_bar_config(disable=True)
+    if args.step_cache:  # docs/convrot-step-cache.md: skipped steps never reach the compiled blocks
+        rt.set_step_cache([int(s) for s in args.step_cache.split(",")])
+        # Its tensors stay on the GPU across blocks: the float32 residual (4 bytes per
+        # channel) and the stack's bf16 input (2), plus the two float32 copies made when the
+        # residual is computed (8). The runtime's activation reserve does not price them:
+        # without this, an OOM at 1024² and 5.5 GiB on the first image.
+        per_token, base = rt.reserve
+        rt.reserve = (per_token + 3840 * 14 / MiB, base)
     build_s = time.perf_counter() - started
     records, seen = [], {}
     for repeat in range(args.repeat):
@@ -279,6 +287,7 @@ def images(args):
             item = items[item_id]
             occurrence = seen[item_id] = seen.get(item_id, -1) + 1
             compiles = blocks.compiles if blocks else 0
+            calls = blocks.calls if blocks else 0
             torch.cuda.synchronize()
             torch.cuda.reset_peak_memory_stats()
             peak = {"device_MiB": device_used_mib()}
@@ -306,6 +315,7 @@ def images(args):
             record = {"item": item_id, "occurrence": occurrence, "seconds": round(seconds, 2),
                       "step_seconds": [round(b - a, 3) for a, b in zip(steps, steps[1:])],
                       "compiles": (blocks.compiles - compiles) if blocks else 0,
+                      "compiled_calls": (blocks.calls - calls) if blocks else 0,
                       "device_peak_MiB": peak["device_MiB"],
                       "torch_peak_allocated_MiB": torch.cuda.max_memory_allocated() // MiB,
                       "torch_peak_reserved_MiB": torch.cuda.max_memory_reserved() // MiB,
@@ -314,12 +324,14 @@ def images(args):
                       "h2d_bytes": report["io"]["h2d_bytes"], "phases": report["phases"],
                       "gpu": gpu_state(), "name": name}
             records.append(record)
-            print(json.dumps({k: record[k] for k in ("item", "occurrence", "seconds", "compiles", "device_peak_MiB",
+            print(json.dumps({k: record[k] for k in ("item", "occurrence", "seconds", "compiles", "compiled_calls",
+                                                      "device_peak_MiB",
                                                       "torch_peak_reserved_MiB", "disk_bytes")}), flush=True)
     result = {"config": args.config, "vram_gib": args.vram, "ram_gib": args.ram, "build_s": round(build_s, 2),
               "plan": {"profile": plan["profile"], "runtime": plan["runtime"], "layout": plan["layout"],
                        "seconds": plan["seconds"], "block_ms_planned": plan.get("block_ms_planned")},
-              "compiled": blocks.report() if blocks else None, "images": records,
+              "compiled": blocks.report() if blocks else None,
+              "step_cache": rt.step_cache.report() if rt.step_cache else None, "images": records,
               "torch": torch.__version__}
     rt.close()
     (out_dir / "run.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -365,6 +377,7 @@ def main():
     i.add_argument("--vram", type=float, default=5.5)
     i.add_argument("--ram", type=float, default=8.0)
     i.add_argument("--out-dir", default="logs/compiled/images")
+    i.add_argument("--step-cache", help="1-based steps that skip the main layers, e.g. 7 or 5,7 (docs/step-cache.md)")
     args = parser.parse_args()
     {"stream": stream, "images": images}[args.command](args)
 
