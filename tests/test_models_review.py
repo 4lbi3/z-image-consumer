@@ -265,5 +265,64 @@ class SharedRecords(Isolated):
         self.assertEqual(set(registry.records()), {comp.id, text.id})
 
 
+# ---- item 6: a cancelled cast ----------------------------------------------------------------
+
+SLOW_CAST = """
+import sys, time
+sys.path.insert(0, {tools!r})
+import fetch_weights
+real = fetch_weights.tensor_sha256
+calls = []
+
+def slow(tensor):
+    calls.append(1)
+    if len(calls) == 2:  # the second tensor of the shard: the first one is written
+        print("casting the second tensor", flush=True)
+        time.sleep(120)
+    return real(tensor)
+
+fetch_weights.tensor_sha256 = slow
+import runpy
+runpy.run_path({cast!r}, run_name="__main__")
+"""
+
+
+class CancelledCast(Isolated):
+    """Item 6 (P2): a cast stopped by Cancel while its subprocess writes leaves none of
+    its outputs in the models directory, and keeps the float32 download for Resume."""
+
+    def test_a_real_cancel_removes_the_childs_outputs_and_resume_does_not_download_again(self):
+        comp, hub = cast_fixture(self.tmp, shards=1)
+        self.use(comp)
+        self.serve(hub)
+        slow = self.tmp / "slow_cast.py"
+        slow.write_text(SLOW_CAST.format(tools=str(downloads.TOOLS), cast=str(downloads.TOOLS / "cast_bf16.py")),
+                        encoding="utf-8")
+        real = self.manager._run
+
+        def run(task, command, timeout=None):  # the same subprocess, slowed down at its second tensor
+            return real(task, [command[0], str(slow), *command[2:]], timeout)
+
+        with mock.patch.object(self.manager, "_run", side_effect=run):
+            task = self.manager.install(comp.id)
+            deadline = time.monotonic() + 60
+            while not any("second tensor" in line for line in list(task.log)) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            transformer = self.root / S / "transformer"
+            self.assertTrue(list(transformer.glob("*.zic-new.tmp")), "the child is writing its output")
+            self.assertTrue(self.manager.cancel(task.id))
+            self.finish(task)
+        self.assertEqual(task.status, "cancelled", task.error)
+        self.assertEqual(sorted(p.name for p in transformer.iterdir()), [])  # none of the cast's files
+        part = self.root / models.STAGING / comp.id / (comp.files[0].remote.replace("/", "__") + ".part")
+        self.assertEqual(part.stat().st_size, comp.files[0].remote_size)  # the download is kept
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install(comp.id))  # Resume, with the real cast
+        self.assertEqual(task.status, "done", task.error)
+        self.assertNotIn(comp.files[0].remote, [path for path, _ in self.hub.ranges])  # not downloaded again
+        self.assertTrue(Registry(self.root).available(comp.id))
+        self.assertEqual([p.name for p in transformer.iterdir() if "zic-new" in p.name], [])
+
+
 if __name__ == "__main__":
     unittest.main()

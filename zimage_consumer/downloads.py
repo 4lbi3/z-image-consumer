@@ -560,8 +560,12 @@ class Manager:
                 os.replace(written, final)
                 task.checked.add(file.path)
             finally:
-                written.unlink(missing_ok=True)  # still there: the cast failed or was stopped
-                tensors.unlink(missing_ok=True)
+                # Still there: the cast failed or was stopped. Its subprocess has exited by now
+                # (``_run`` waits for it): its own temporaries go too, a shard's worth of GB
+                # in the models directory (0.2.0's external review). The float32 download
+                # stays in the staging area, for Resume.
+                for leftover in (written, tensors, *(p.with_name(p.name + ".tmp") for p in (written, tensors))):
+                    _unlink(leftover)
             self._remove_own(part)
             record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
                       "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
@@ -952,6 +956,19 @@ class Manager:
 
 
 _try_lock, _unlock = models.try_lock, models.unlock
+
+
+def _unlink(path, tries=50):
+    """Remove a file this manager or its subprocess wrote, if there. Windows may refuse
+    for a moment after a stopped process's handles close."""
+    for attempt in range(tries):
+        try:
+            Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.1)
 
 
 def _stop_tree(process, wait=20):

@@ -82,7 +82,7 @@ One task at a time runs on a server thread (`downloads.Manager`), in the order a
 
 `_remove_own` refuses any other path. It also refuses everything when the staging area is not marked as the manager's.
 
-**Cancel.** The running task stops between two chunks of a download or of a hash, or its subprocess is stopped, with every process it started (`taskkill /T /F` on Windows, the process group elsewhere). Partial downloads are kept, to resume. A cast's output not yet in place is removed. A component already in place when the cancel comes (while its digests are recorded) is recorded as installed, without the digests left and not marked verified, and its staging directory is removed. A queued task is removed from the queue.
+**Cancel.** The running task stops between two chunks of a download or of a hash, or its subprocess is stopped, with every process it started (`taskkill /T /F` on Windows, the process group elsewhere). Partial downloads are kept, to resume. A cast's output not yet in place is removed once its subprocess has exited: the `*.zic-new` file and its record, and the subprocess's own temporaries, `*.zic-new.tmp` (the shard being written: up to 5 GB). The float32 download stays in the staging area, and Resume casts it again without downloading it. (Found in 0.2.0's external review: the `.zic-new.tmp` of a cancelled cast stayed beside the shards; the test wrote `.zic-new` only.) A component already in place when the cancel comes (while its digests are recorded) is recorded as installed, without the digests left and not marked verified, and its staging directory is removed. A queued task is removed from the queue.
 
 **Not beside an image.** The server's image queue and these steps share one lock (`App.exclusive`):
 - the conversions (the bf16 cast, `convert_fp8.py`, `convert_lossless.py`, the ConvRot import) and the quarantine of damaged files, for their RAM: the engine's runtime is dropped first, with its pinned RAM cache (up to the RAM budget) and its GPU memory;
@@ -217,7 +217,8 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - without uv and without pip the Triton install says so instead of failing in pip.
 - **After 0.2.0's external review** ([tests/test_models_review.py](../tests/test_models_review.py)):
   - a bf16 shard whose header is damaged, its length kept, makes the component partial; Resume downloads that shard alone, for the cast and for the text encoder, and a kept file is hashed before it is kept;
-  - an update of `.zic-models.json` that read the record before another one wrote keeps the other's; two processes recording different components 60 times each keep every entry; a cast keeps what another manager recorded in `CONVERSION.json` while its shard was cast.
+  - an update of `.zic-models.json` that read the record before another one wrote keeps the other's; two processes recording different components 60 times each keep every entry; a cast keeps what another manager recorded in `CONVERSION.json` while its shard was cast;
+  - Cancel during a real cast subprocess, stopped at its second tensor, leaves none of its files beside the shards and keeps the float32 download; Resume casts it without a request for it.
 
 ## Not done here
 
