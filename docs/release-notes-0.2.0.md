@@ -67,6 +67,15 @@ These fixes in the model manager have tests that fail on the candidate (`e59ed15
 - **Measure with DF11 only.** With DF11 as the only transformer, Measure runs the quick measure (no real image, whose runtime needs the bf16 weights). It used to fail, so a new computer could not finish its setup.
 - **ConvRot's config and index.** The registry now records, verifies and repairs the `config.json` and the index the import writes. Without its config, ConvRot used to stay available and pass Verify, and the engine could not start with the performance pack alone. Repair writes those two files again without downloading 6.2 GB.
 
+## Fixed after the external re-review: the model manager
+
+The re-review of the candidate (85d144a) found four more problems in the model manager. Each fix has a test that fails on 85d144a ([models.md](models.md#disk)):
+
+- **The disk's reserve during a repair.** A shard in place and recorded as done cost nothing in the disk check; Resume then found its hash wrong and downloaded it with only the reserve free. Every kept file is now hashed first, and the disk is checked again for the files actually to make (a bf16 shard: its float32 download and its cast, 14.96 GB for the first) before anything is written.
+- **Verify after a ConvRot repair.** When the local repair of the config or index fell back on the import, the record kept a damaged shard's digest, and the next Verify moved the newly imported shard aside. The import's files are now recorded as it made them.
+- **A small ConvRot repair.** Rewriting the config or the index is priced at their own bytes, not at the import's 12.5 GB and the reserve: it used to need 13.57 GB free for a 473-byte file. The disk is checked again before any fallback on the import.
+- **An incomplete ConvRot in the planner.** With its index and one shard removed, ConvRot was still offered. Without the index, completeness now comes from the import's marker and the manager's record. A config without the layer counts the engine reads leaves ConvRot unavailable, and Repair writes it again.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
