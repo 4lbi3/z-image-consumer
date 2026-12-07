@@ -153,5 +153,75 @@ class ConvRotProbeFails(unittest.TestCase):
         self.assertIn("injected", str(raised.exception))
 
 
+# ---- finding 6: calibrate.py by hand with DF11 only ------------------------------------------
+
+
+def write_component(directory, shards):
+    directory.mkdir(parents=True, exist_ok=True)
+    weight_map = {}
+    for i, tensors in enumerate(shards, 1):
+        name = f"diffusion_pytorch_model-{i:05d}-of-{len(shards):05d}.safetensors"
+        save_file(tensors, str(directory / name))
+        weight_map.update({tensor: name for tensor in tensors})
+    (directory / "diffusion_pytorch_model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
+    (directory / "config.json").write_text("{}", encoding="utf-8")
+
+
+class DiskOfDf11(unittest.TestCase):
+    """``calibrate.py SNAPSHOT PROFILE`` with DF11 and the bf16 text encoder only: the disk is
+    read from the installed transformer (docs/models.md), not from the missing bf16 shards."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.snapshot = self.tmp / "models" / models.SNAPSHOT
+        torch.manual_seed(0)
+        blocks = [{f"layers.{i}.attention.to_q.weight": (torch.randn(512, 256) * 0.02).to(torch.bfloat16),
+                   f"layers.{i}.attention_norm1.weight": torch.ones(256, dtype=torch.bfloat16)} for i in range(3)]
+        blocks[-1]["x_embedder.weight"] = (torch.randn(256, 64) * 0.02).to(torch.bfloat16)
+        write_component(self.snapshot / "transformer", blocks)
+        write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(8, 8, dtype=torch.bfloat16)}])
+        convert = load_tool("convert_lossless")
+        with mock.patch("sys.argv", ["convert_lossless.py", str(self.snapshot), "--component", "transformer",
+                                     "--keep-free-gib", "0"]), mock.patch("builtins.print"):
+            convert.main()
+        self.df11 = Path(str(self.snapshot) + "-lossless") / "transformer"
+        # The bf16 transformer goes; its config.json stays (the base files have it).
+        for path in (self.snapshot / "transformer").iterdir():
+            if path.name != "config.json":
+                path.unlink()
+        self.assertIsNotNone(budget.lossless_component(self.snapshot, self.df11.parent, "transformer"))
+        self.assertIsNone(models.bf16_component(self.snapshot, "transformer"))
+        self.profile = self.tmp / "profile.json"
+        self.calibrate = load_tool("calibrate")
+
+    def test_the_disk_is_read_from_df11(self):
+        real, read = self.calibrate.measure_disk, []
+
+        def measure_disk(directory, **kwargs):
+            read.append(Path(directory))
+            return real(directory, **kwargs)
+
+        with mock.patch.object(self.calibrate, "PinnedBuffer", HostBuffer), \
+                calibrating(self.calibrate, [self.snapshot, self.profile], measure_disk=measure_disk,
+                            measure_into=lambda *args, **kwargs: False) as printed:
+            self.calibrate.main()
+        self.assertEqual(read, [self.df11])
+        machine = budget.Machine.load(self.profile)
+        self.assertGreater(machine.disk_Bps, 0)
+        saved = json.loads(self.profile.read_text(encoding="utf-8"))
+        self.assertEqual(saved["measured"]["disk_weights"], "lossless")
+        self.assertTrue(any("quick" in line for line in printed), printed)
+
+    def test_no_transformer_at_all_is_said(self):
+        shutil.rmtree(self.df11.parent)
+        with calibrating(self.calibrate, [self.snapshot, self.profile],
+                         measure_into=lambda *args, **kwargs: False), self.assertRaises(SystemExit) as raised:
+            self.calibrate.main()
+        self.assertIn("--disk-dir", str(raised.exception))
+        self.assertFalse(self.profile.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

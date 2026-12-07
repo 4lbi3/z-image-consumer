@@ -2,6 +2,8 @@
 
 usage: calibrate.py SNAPSHOT PROFILE.json [--name NAME] [--quick] [--disk-dir DIR]
 
+Without --disk-dir the disk is read on the installed transformer: bf16, else FP8, ConvRot or DF11.
+
 What it measures, in about two minutes:
 
 - the CUDA context (VRAM outside PyTorch's allocator) of this process alone: on Linux,
@@ -145,6 +147,9 @@ def measure_disk(directory, limit=4 * GiB):
     for name, ref in refs.items():
         if name.startswith("layers."):
             groups.setdefault(".".join(name.split(".")[:2]), []).append(ref)
+    if not groups:
+        raise SystemExit(f"no transformer blocks to read for the disk's speed in {directory}: give an installed "
+                         "transformer with --disk-dir (docs/models.md#calibration)")
     reader = Reader("direct")
     stats = Stats()
     # Blocks from the end of the model: the least likely to be in any OS cache.
@@ -437,6 +442,20 @@ class ConvRotProbeFailed(Exception):
     """ConvRot's compiled block failed to compile or run here (Triton imports)."""
 
 
+DISK_KINDS = ("bf16", "fp8", "convrot", "lossless")  # the model manager's order (downloads._calibration_weights)
+
+
+def disk_directory(snapshot, convrot_dir=None):
+    """The installed transformer whose files are read for the disk's speed when
+    ``--disk-dir`` is not given: the snapshot's bf16 one, or else the FP8, ConvRot or
+    compressed (DF11) copy beside it, as the model manager picks it. ``(kind, directory)``,
+    or None when no transformer is complete (0.2.0's external re-review, finding 6: with
+    DF11 alone the bf16 directory was read, and had no blocks)."""
+    from zimage_consumer.models import planner_weights
+    found = planner_weights(snapshot, convrot_dir=convrot_dir).dit
+    return next(((kind, found[kind]) for kind in DISK_KINDS if kind in found), None)
+
+
 def measure_into(machine, snapshot, convrot_dir, measured=None):
     """ConvRot's block and compiles into ``machine`` when Triton and its weights are there.
 
@@ -524,8 +543,14 @@ def main():
         print(f"the real image needs the bf16 {' and '.join(missing)}, not installed: measuring without it "
               "(--quick; the process RAM and the per-step overheads keep their defaults)", flush=True)
         args.quick = True
+    disk = None
+    if args.disk_dir is None:  # said before any measure, as the docs promise (docs/models.md#calibration)
+        disk = disk_directory(args.snapshot, convrot_dir)
+        if disk is None:
+            raise SystemExit(f"no transformer is installed beside {args.snapshot} (bf16, FP8, ConvRot or DF11) to "
+                             "read for the disk's speed: install one, or give its directory with --disk-dir")
 
-    before = device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
+    before =device_count_before_cuda() if sys.platform != "win32" else (None, None)  # before CUDA starts
     machine = budget.Machine(name=args.name)
     total, context, method = measure_context(before)
     measured = {"device": torch.cuda.get_device_name(0), "platform": platform.platform(), "torch": torch.__version__,
@@ -543,8 +568,13 @@ def main():
         print(f"compressed weights: GPU decode {lossless / 1e9:.0f} GB/s of bf16", flush=True)
     print(f"host to device {machine.h2d_Bps / 1e9:.1f} GB/s, pinning {pin:.2f} s/GiB", flush=True)
 
-    machine.disk_Bps = measure_disk(args.disk_dir or args.snapshot / "transformer")
-    print(f"disk (unbuffered) {machine.disk_Bps / 1e9:.2f} GB/s", flush=True)
+    if args.disk_dir is not None:
+        disk_kind, disk_dir = "given", args.disk_dir
+    else:
+        disk_kind, disk_dir = disk
+    measured["disk_weights"] = disk_kind
+    machine.disk_Bps = measure_disk(disk_dir)
+    print(f"disk (unbuffered, the {disk_kind} transformer's files) {machine.disk_Bps / 1e9:.2f} GB/s", flush=True)
 
     tokens = [1056, 2080, 4128, 6176, 9344, 12416, 16512]
     blocks = measure_blocks(args.snapshot, tokens)
