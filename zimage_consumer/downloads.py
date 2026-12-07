@@ -86,14 +86,21 @@ class Task:
         self.error = None
         self.log = deque(maxlen=40)
         self.cancel = threading.Event()
-        self._rate = deque(maxlen=20)  # (time, done_bytes)
+        self._rate = deque(maxlen=20)  # (time, bytes received)
+        self._received = 0
 
-    def add(self, count):
+    def add(self, count, received=True):
+        """``count`` bytes done. ``received=False``: bytes already on the disk (a partial
+        file hashed before its download resumes): they count toward the progress, not
+        toward the speed, so the time left is not taken from the speed of a hash."""
         self.done_bytes += count
         self.file_done += count
+        if not received:
+            return
+        self._received += count
         now = time.monotonic()
         if not self._rate or now - self._rate[-1][0] >= 0.25:
-            self._rate.append((now, self.done_bytes))
+            self._rate.append((now, self._received))
 
     def speed(self):
         if len(self._rate) < 2:
@@ -106,7 +113,10 @@ class Task:
             raise Cancelled()
 
     def state(self):
-        speed = self.speed()
+        # A speed only while bytes come in (or a verify task hashes them): during a cast or
+        # an import the last download's speed would give a time left that means nothing.
+        counting = self.phase == "download" or (self.kind == "verify" and self.phase == "verify")
+        speed = self.speed() if counting else None
         left = self.total_bytes - self.done_bytes
         return {"id": self.id, "kind": self.kind, "target": self.target, "components": self.components,
                 "status": self.status, "component": self.component, "phase": self.phase, "file": self.file,
@@ -506,11 +516,15 @@ class Manager:
 
         hasher = fresh()
         if held:  # the bytes already there count, and are hashed first
+            task.phase = "resume"
+            self.changed()
             with open(part, "rb") as handle:
                 while block := handle.read(8 << 20):
                     hasher.update(block)
-                    task.add(len(block))
+                    task.add(len(block), received=False)
                     task.check()
+            task.phase = "download"
+            self.changed()
         failures = 0
         while size is None or held < size:
             task.check()

@@ -43,6 +43,7 @@ import itertools
 import json
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 import traceback
@@ -257,9 +258,18 @@ class App:
             raise NotReady("no model manager in this server")
         state = self.manager.state()
         engine = self.engine
+        modes = self.modes()
+        restart = bool(getattr(engine, "triton_restart", False))
         state["engine"] = {"ready": engine is not None, "building": self.building, "error": self.engine_error,
-                           "modes": self.modes(), "triton_restart": bool(getattr(engine, "triton_restart", False)),
+                           "modes": modes, "triton_restart": restart,
                            "convrot_error": getattr(engine, "convrot_error", None)}
+        if engine is not None:
+            # A pack whose files are all there is ready only if this engine can run its mode:
+            # Triton installed after the server started needs a restart (docs/models.md).
+            for name, pack in state["packs"].items():
+                if pack["ready"] and not modes.get(name, True):
+                    pack["ready"] = False
+                    pack["restart"] = restart
         return state
 
     def modes(self):
@@ -598,6 +608,15 @@ class Server(ThreadingHTTPServer):
     port in use fails. Elsewhere it only lets a restart reuse a port in TIME_WAIT."""
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request, client_address):
+        """A page that closes its connection while an answer is written (a reload, a
+        closed tab, a poll cut short) is not an error of the server: without this, each
+        one printed a 30-line traceback in the start.bat window (0.2.0's laptop
+        acceptance). Anything else is printed as before."""
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False, manager=None,

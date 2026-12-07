@@ -122,3 +122,7 @@ released, which the budget matrix and the laptop checks exercise.
 ## Before 0.2.0: regression check of `experimental` (r3)
 
 Exact mode on `experimental` (`07b8350` plus one fix, `8b4cd91`) was checked on the VAST. The check covered the budget matrix, the lossless transformer, groups, slots and the model manager's paths, and every image compared kept the reference bits. One bug was found and fixed: a race in the model manager. See [r3/README.md](r3/README.md).
+
+## 0.2.0 on the laptop from a fresh clone (r4)
+
+`experimental` at `20c653b`, cloned from GitHub, installed with `install.bat`, both packs downloaded from the page, Triton installed from the page. The exact mode kept the reference bits (`1f2f553f…`) through the CLI and the page; the performance images stayed within 5.5 / 8 GiB; cancel and resume, the restart after Triton, the FP8 fallback without Triton and the compile cache in a second process worked. Four defects in the page and the server were found and fixed. See [r4-laptop/README.md](r4-laptop/README.md).

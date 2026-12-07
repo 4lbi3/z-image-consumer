@@ -205,6 +205,40 @@ class Downloads(unittest.TestCase):
         self.assertEqual(self.hub.ranges[-1], ("weights/big.bin", "bytes=2000000-"))
         self.assertEqual((self.root / "Snap/weights/big.bin").read_bytes(), BIG)
 
+    def test_the_bytes_hashed_before_a_resume_are_not_a_download_speed(self):
+        # Laptop acceptance of 0.2.0: resuming 2.45 GB of a 6.2 GB file showed
+        # "Downloading · 851 MB/s · 15 s left" while it hashed the bytes on the disk.
+        self.run_task(self.manager.install("base"))
+        self.part().parent.mkdir(parents=True, exist_ok=True)
+        (self.root / models.STAGING / downloads.MARKER).touch()
+        self.part().write_bytes(BIG[:2_000_000])
+        seen = []
+        self.manager.on_change = lambda: seen.append(self.manager.current.state() if self.manager.current else None)
+        task = self.run_task(self.manager.install("weights"))
+        self.assertEqual(task.status, "done", task.error)
+        phases = [s["phase"] for s in seen if s and s["component"] == "weights"]
+        self.assertIn("resume", phases)
+        self.assertLess(phases.index("resume"), len(phases) - 1 - phases[::-1].index("download"))
+        resuming = [s for s in seen if s and s["phase"] == "resume"]
+        self.assertTrue(all(s["speed_Bps"] is None and s["eta_s"] is None for s in resuming))
+
+    def test_the_speed_counts_only_received_bytes(self):
+        task = downloads.Task("install", "x")
+        task.total_bytes, task.phase = 10_000_000_000, "download"
+        clock = iter(range(100))
+        with mock.patch.object(downloads.time, "monotonic", side_effect=lambda: next(clock)):
+            task.add(5_000_000_000, received=False)  # a partial file hashed in a second
+            self.assertIsNone(task.speed())
+            for _ in range(4):
+                task.add(50_000_000)  # 50 MB/s from the network
+            state = task.state()
+        self.assertEqual(state["speed_Bps"], 50_000_000)
+        self.assertEqual(state["done_bytes"], 5_200_000_000)
+        self.assertEqual(state["eta_s"], (10_000_000_000 - 5_200_000_000) // 50_000_000)
+        task.phase = "convert"  # the bf16 cast of the shard: no bytes come in
+        self.assertIsNone(task.state()["speed_Bps"])
+        self.assertIsNone(task.state()["eta_s"])
+
     def test_a_wrong_digest_is_refused_and_only_its_partial_file_removed(self):
         self.run_task(self.manager.install("base"))
         # A partial file of another component, and the base already installed: untouched.
@@ -711,6 +745,33 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(status, 409)  # nothing to do
         status, answer = self.call("POST", "/api/models/install", {"target": 7})
         self.assertEqual(status, 400)
+
+    def test_a_pack_this_engine_cannot_run_until_a_restart_is_not_ready(self):
+        # Laptop acceptance of 0.2.0: after Triton was installed and checked from the page,
+        # the performance card said "Ready" and its button was enabled, while every plan
+        # was refused with "restart the server to use Triton".
+        class Engine:
+            triton_restart = True
+            convrot_error = None
+
+            def mode_ready(self, mode):
+                return mode == "exact"
+
+        packs = {"exact": {"ready": True, "plan": []}, "performance": {"ready": True, "plan": []}}
+        self.app.engine = Engine()
+        with mock.patch.object(Manager, "state", lambda manager: {"packs": json.loads(json.dumps(packs))}):
+            status, state = self.call("GET", "/api/models")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["engine"]["modes"], {"exact": True, "performance": False})
+        self.assertTrue(state["packs"]["exact"]["ready"])
+        self.assertNotIn("restart", state["packs"]["exact"])
+        self.assertFalse(state["packs"]["performance"]["ready"])
+        self.assertTrue(state["packs"]["performance"]["restart"])
+        Engine.triton_restart = False  # after the restart
+        Engine.mode_ready = lambda self, mode: True
+        with mock.patch.object(Manager, "state", lambda manager: {"packs": json.loads(json.dumps(packs))}):
+            status, state = self.call("GET", "/api/models")
+        self.assertTrue(state["packs"]["performance"]["ready"])
 
 
 

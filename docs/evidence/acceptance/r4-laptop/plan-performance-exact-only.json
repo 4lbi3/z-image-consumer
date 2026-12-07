@@ -1,0 +1,68 @@
+{
+ "ok": true,
+ "total": 38.52,
+ "range": [
+  38.5,
+  38.5
+ ],
+ "seconds": {
+  "load": 3.0,
+  "compile": 0.0,
+  "encode": 4.43,
+  "transformer_load": 1.33,
+  "denoise": 26.7,
+  "decode": 0.84,
+  "step": 3.122
+ },
+ "profile": {
+  "dit": "bf16",
+  "text": "bf16",
+  "decode": "exact",
+  "step_cache": [
+   7
+  ]
+ },
+ "exact": false,
+ "bound": "compute",
+ "gives_up": [
+  "step 7 reused"
+ ],
+ "compile": 0.0,
+ "memory": {
+  "vram_peak_gib": 5.12,
+  "ram_peak_gib": 7.57,
+  "ram_cache_gib": 5.17,
+  "decode_host_gib": 0.0
+ },
+ "layout": {
+  "resident_blocks": 6,
+  "slots": 3,
+  "tokens": 4224,
+  "cached_dit_blocks": 15,
+  "cached_text_layers": 0
+ },
+ "alternatives": [
+  {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ],
+   "total": 35.52,
+   "compile": 0.0
+  },
+  {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact",
+   "total": 37.86,
+   "compile": 0.0
+  }
+ ],
+ "text": "1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode performance\n  profile: transformer bf16, text encoder bf16, decode exact, step cache [7] (not exact)\n  transformer: 6 resident blocks, 3 slots, 4224 tokens\n  RAM cache: 5.2 GiB (15 transformer blocks, 0 text layers)\n  peaks: VRAM 5.1 GiB, RAM 7.6 GiB\n  time: 39 s = encode 4.4 + denoise 26.7 (step 3.12, compute) + decode 0.8",
+ "minimum": {
+  "vram": 2.24,
+  "ram": 2.65
+ }
+}

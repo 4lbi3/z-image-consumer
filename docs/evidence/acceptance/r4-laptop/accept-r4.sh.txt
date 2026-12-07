@@ -1,0 +1,68 @@
+# 0.2.0 acceptance on the laptop (r4): the commands, in the order they ran (2026-12-07).
+# The page steps were clicks in a browser on http://127.0.0.1:7860/; each is written here
+# as the click and the request the page sent. Shell: Git Bash and PowerShell on Windows 11.
+C=/c/dev/tools/zic-accept          # the fresh clone (deleted at the end)
+A=/c/dev/tools/zic-accept-ev       # raw logs (scrubbed into this folder)
+
+# 1. Fresh clone from GitHub, fresh environment, no models.
+git clone -q --branch experimental https://github.com/4lbi3/z-image-consumer.git $C   # 20c653b
+cmd /c "cd /d C:\dev\tools\zic-accept && echo.| install.bat"        # install.txt: exit 0, 20 s (uv's cache was warm)
+# A sampler ran beside everything: GPU memory used (nvidia-smi), the RSS of every
+# z-image-consumer process and the free disk, every 0.5 s (samples-10s.jsonl keeps 1 in 20);
+# another read GET /api/models every second (models-poll.jsonl).
+set BROWSER=cmd /c rem %s & start.bat                                 # server 1 (setup mode); BROWSER: the built-in browser was used instead
+
+# 2. Performance pack from the page.
+#    Models panel: states and sizes read (README, "Models panel").
+#    Click "Download 14.4 GB" (POST /api/models/install {"target": "pack:performance"})
+#    at 2.45 GB of the ConvRot file: click "Cancel" (POST /api/models/cancel {"task": 1})
+#    click "Download 14.2 GB" again (resume: Range from the partial file)
+#    click "Measure now"      (POST /api/models/calibrate): --quick, no exact models
+POST /api/plan exact, performance  -> plan-exact-perfpack-notriton.json, plan-performance-perfpack-notriton.json
+#    click Triton "Install"   (POST /api/models/triton): install, check, --convrot-only measure
+POST /api/plan performance         -> plan-performance-before-restart.json  ("restart the server")
+GET /api/models                    -> models-after-triton.json
+#    close the start.bat window (taskkill /T), start.bat again           # server 2
+#    page: hanfu prompt, seed 42 then 7, 1024x1024 then 1344x768, performance, VRAM 5.5, RAM 8 -> 4 images
+#    close start.bat
+
+# 3. A second process with the inductor's cache on disk.
+uv run python -m zimage_consumer generate --prompt-file $A/hanfu-prompt.txt --size 1024x1024 --seed 42 \
+    --vram 5.5 --ram 8 --mode performance --out $A/cli-perf             # cli-perf-second-process.txt
+
+# 4. Exact pack from the page.
+start.bat                                                               # server 3
+#    click exact "Download 24.6 GB" (POST /api/models/install {"target": "pack:exact"})
+GET /api/models                    -> models-after-exact.json
+#    page: hanfu, 1024x1024, seed 42, exact, VRAM 5.5, RAM 8 -> pixels 1f2f553f…
+#    close start.bat
+uv run python -m zimage_consumer generate --prompt-file $A/hanfu-prompt.txt --size 1024x1024 --seed 42 \
+    --vram 5.5 --ram 8 --mode exact --out $A/cli-exact                  # cli-exact.txt
+
+# 5. Exact only: the ConvRot directory moved aside.
+mv $C/models/Z-Image-Turbo-convrot $C/models/hold-convrot
+start.bat                                                               # server 4
+GET /api/models                    -> models-exact-only.json
+POST /api/plan exact, performance  -> plan-exact-exact-only.json, plan-performance-exact-only.json
+#    click "Download" on "Transformer, FP8" (local conversion, tools/convert_fp8.py): done, 85.8 s
+#    close start.bat
+mv $C/models/hold-convrot $C/models/Z-Image-Turbo-convrot
+
+# 6. Without Triton: an exact uv sync removes it (docs/models.md, Triton 6).
+(cd $C && uv sync)                                                      # uv-sync-exact.txt: - triton-windows
+start.bat                                                               # server 5
+GET /api/models                    -> models-no-triton.json
+POST /api/plan performance at 5.5/8, 4.0/6, 3.5/4, 5.5/4 GiB             # README, "FP8 fallback"
+POST /api/generate performance 1024x1024 seed 42 at 4.0/6 GiB          # FP8 image
+#    click Triton "Install" again: done, 80.7 s; triton_restart true
+#    close start.bat; start.bat                                          # server 6
+POST /api/generate performance 1024x1024 seed 42 at 5.5/8 GiB          # ConvRot again
+#    close start.bat
+
+# 7. The fixes (this branch): unit tests, then the page of the branch against the clone's models.
+.venv/Scripts/python.exe -m unittest discover -s tests                  # unittest.txt
+python -m zimage_consumer serve --port 7861 --snapshot $C/models/Z-Image-Turbo --machine $C/profile.json
+#    the Models panel rendered with a restart state and a resume phase put into its data
+
+# 8. Cleanup.
+rm -rf $C $A                                                            # README, "Disk"

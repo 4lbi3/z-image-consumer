@@ -1,0 +1,179 @@
+{"t": 1796659044.86, "free_disk_GB": 97.83, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659057.1, "free_disk_GB": 97.79, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659069.78, "free_disk_GB": 96.99, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659082.69, "free_disk_GB": 96.0, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659095.97, "free_disk_GB": 95.2, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659107.11, "free_disk_GB": 95.2, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659120.6, "free_disk_GB": 94.75, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659134.86, "free_disk_GB": 93.56, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659148.92, "free_disk_GB": 92.55, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659162.56, "free_disk_GB": 91.53, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659175.38, "free_disk_GB": 88.88, "gpu_used_MiB": 0, "rss_MiB": {"ransformer-convrot\\snapshot C:": 7, "serve --open": 7}}
+{"t": 1796659188.02, "free_disk_GB": 85.14, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659200.34, "free_disk_GB": 90.88, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659212.97, "free_disk_GB": 89.78, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659224.88, "free_disk_GB": 88.75, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659236.59, "free_disk_GB": 87.91, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659248.03, "free_disk_GB": 87.08, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659259.07, "free_disk_GB": 86.21, "gpu_used_MiB": 0, "rss_MiB": {"({k:(v.dtype,tuple(v.shape)) f": 5, "serve --open": 7}}
+{"t": 1796659271.77, "free_disk_GB": 85.28, "gpu_used_MiB": 0, "rss_MiB": {"({k:(v.dtype,tuple(v.shape)) f": 5, "serve --open": 7}}
+{"t": 1796659284.24, "free_disk_GB": 84.4, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659297.54, "free_disk_GB": 83.56, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659309.0, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659320.35, "free_disk_GB": 83.29, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659333.74, "free_disk_GB": 83.29, "gpu_used_MiB": 0, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659346.17, "free_disk_GB": 83.29, "gpu_used_MiB": 115, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659357.14, "free_disk_GB": 83.29, "gpu_used_MiB": 0, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659368.84, "free_disk_GB": 83.29, "gpu_used_MiB": 2483, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659379.8, "free_disk_GB": 83.29, "gpu_used_MiB": 1669, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659391.74, "free_disk_GB": 83.29, "gpu_used_MiB": 2833, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659403.02, "free_disk_GB": 83.29, "gpu_used_MiB": 239, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659414.35, "free_disk_GB": 83.29, "gpu_used_MiB": 239, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659425.61, "free_disk_GB": 83.28, "gpu_used_MiB": 239, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659436.28, "free_disk_GB": 83.28, "gpu_used_MiB": 1521, "rss_MiB": {"isk-dir C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796659448.05, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659460.36, "free_disk_GB": 83.28, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659472.66, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659484.35, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7, "se(compiled(x), f(x)), \"compil": 7}}
+{"t": 1796659496.18, "free_disk_GB": 83.28, "gpu_used_MiB": 101, "rss_MiB": {"serve --open": 7, "se(compiled(x), f(x)), \"compil": 7}}
+{"t": 1796659508.91, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659520.38, "free_disk_GB": 83.28, "gpu_used_MiB": 0, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659530.88, "free_disk_GB": 83.28, "gpu_used_MiB": 921, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659541.8, "free_disk_GB": 83.27, "gpu_used_MiB": 939, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659552.89, "free_disk_GB": 83.26, "gpu_used_MiB": 703, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659563.86, "free_disk_GB": 83.27, "gpu_used_MiB": 1069, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 7, "serve --open": 7}}
+{"t": 1796659574.53, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659586.07, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659598.58, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796659610.81, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 526}}
+{"t": 1796659622.27, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 655}}
+{"t": 1796659633.77, "free_disk_GB": 83.27, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 883}}
+{"t": 1796659645.37, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 980}}
+{"t": 1796659657.81, "free_disk_GB": 83.27, "gpu_used_MiB": 871, "rss_MiB": {"serve --open": 3496}}
+{"t": 1796659668.32, "free_disk_GB": 83.27, "gpu_used_MiB": 3129, "rss_MiB": {"serve --open": 4637}}
+{"t": 1796659678.96, "free_disk_GB": 83.27, "gpu_used_MiB": 3569, "rss_MiB": {"serve --open": 5153}}
+{"t": 1796659690.43, "free_disk_GB": 83.26, "gpu_used_MiB": 3821, "rss_MiB": {"serve --open": 7496}}
+{"t": 1796659701.12, "free_disk_GB": 83.27, "gpu_used_MiB": 195, "rss_MiB": {"serve --open": 7678}}
+{"t": 1796659712.93, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7862}}
+{"t": 1796659724.73, "free_disk_GB": 83.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7862}}
+{"t": 1796659736.04, "free_disk_GB": 83.27, "gpu_used_MiB": 3861, "rss_MiB": {"serve --open": 7836}}
+{"t": 1796659747.7, "free_disk_GB": 83.26, "gpu_used_MiB": 3311, "rss_MiB": {"serve --open": 7743}}
+{"t": 1796659759.51, "free_disk_GB": 83.25, "gpu_used_MiB": 3781, "rss_MiB": {"serve --open": 7783}}
+{"t": 1796659772.03, "free_disk_GB": 83.25, "gpu_used_MiB": 4101, "rss_MiB": {"serve --open": 7784}}
+{"t": 1796659783.63, "free_disk_GB": 83.25, "gpu_used_MiB": 175, "rss_MiB": {"serve --open": 7785}}
+{"t": 1796659794.82, "free_disk_GB": 83.25, "gpu_used_MiB": 4101, "rss_MiB": {"serve --open": 7785}}
+{"t": 1796659806.2, "free_disk_GB": 83.25, "gpu_used_MiB": 175, "rss_MiB": {"serve --open": 7785}}
+{"t": 1796659818.21, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7895}}
+{"t": 1796659831.56, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"--vram 5.5 --ram 8 --mode perf": 5}}
+{"t": 1796659843.73, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"--vram 5.5 --ram 8 --mode perf": 5}}
+{"t": 1796659855.17, "free_disk_GB": 83.25, "gpu_used_MiB": 841, "rss_MiB": {"--vram 5.5 --ram 8 --mode perf": 5}}
+{"t": 1796659866.93, "free_disk_GB": 83.25, "gpu_used_MiB": 3599, "rss_MiB": {"--vram 5.5 --ram 8 --mode perf": 5}}
+{"t": 1796659878.67, "free_disk_GB": 83.25, "gpu_used_MiB": 1797, "rss_MiB": {"--vram 5.5 --ram 8 --mode perf": 5}}
+{"t": 1796659890.31, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {}}
+{"t": 1796659902.93, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 487}}
+{"t": 1796659915.06, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 636}}
+{"t": 1796659926.61, "free_disk_GB": 83.25, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 885}}
+{"t": 1796659937.86, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 981}}
+{"t": 1796659949.26, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 981}}
+{"t": 1796659961.15, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 981}}
+{"t": 1796659972.01, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 981}}
+{"t": 1796659983.61, "free_disk_GB": 83.25, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 981}}
+{"t": 1796659995.36, "free_disk_GB": 82.82, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660006.1, "free_disk_GB": 81.98, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660017.62, "free_disk_GB": 81.01, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660029.78, "free_disk_GB": 80.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660041.33, "free_disk_GB": 79.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660055.31, "free_disk_GB": 78.0, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660067.53, "free_disk_GB": 76.97, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660079.42, "free_disk_GB": 76.07, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660091.12, "free_disk_GB": 75.14, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660103.95, "free_disk_GB": 74.2, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 988}}
+{"t": 1796660116.22, "free_disk_GB": 63.32, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1137}}
+{"t": 1796660130.48, "free_disk_GB": 72.63, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 10213}}
+{"t": 1796660144.79, "free_disk_GB": 68.28, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5030}}
+{"t": 1796660157.14, "free_disk_GB": 77.66, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660169.64, "free_disk_GB": 76.7, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660182.27, "free_disk_GB": 75.72, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660194.55, "free_disk_GB": 74.73, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660206.98, "free_disk_GB": 73.8, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660219.07, "free_disk_GB": 72.93, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 5026}}
+{"t": 1796660231.73, "free_disk_GB": 71.96, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1814}}
+{"t": 1796660244.49, "free_disk_GB": 70.98, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1814}}
+{"t": 1796660256.69, "free_disk_GB": 70.06, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1814}}
+{"t": 1796660267.97, "free_disk_GB": 69.21, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1814}}
+{"t": 1796660280.17, "free_disk_GB": 68.27, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 1814}}
+{"t": 1796660293.28, "free_disk_GB": 67.46, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 9453}}
+{"t": 1796660309.03, "free_disk_GB": 63.3, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 2836}}
+{"t": 1796660322.71, "free_disk_GB": 76.37, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4876}}
+{"t": 1796660334.03, "free_disk_GB": 75.51, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4878}}
+{"t": 1796660346.47, "free_disk_GB": 74.56, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4878}}
+{"t": 1796660358.22, "free_disk_GB": 73.7, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4878}}
+{"t": 1796660370.75, "free_disk_GB": 72.76, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4878}}
+{"t": 1796660383.26, "free_disk_GB": 71.83, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4878}}
+{"t": 1796660395.99, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 4945}}
+{"t": 1796660407.38, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 52}}
+{"t": 1796660419.85, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 52}}
+{"t": 1796660431.36, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 52}}
+{"t": 1796660443.8, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 60}}
+{"t": 1796660455.74, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 61}}
+{"t": 1796660467.45, "free_disk_GB": 74.03, "gpu_used_MiB": 527, "rss_MiB": {"serve --open": 2055}}
+{"t": 1796660479.28, "free_disk_GB": 74.03, "gpu_used_MiB": 4217, "rss_MiB": {"serve --open": 6881}}
+{"t": 1796660490.71, "free_disk_GB": 74.03, "gpu_used_MiB": 4219, "rss_MiB": {"serve --open": 6876}}
+{"t": 1796660502.39, "free_disk_GB": 74.03, "gpu_used_MiB": 4219, "rss_MiB": {"serve --open": 6877}}
+{"t": 1796660513.69, "free_disk_GB": 74.03, "gpu_used_MiB": 195, "rss_MiB": {"serve --open": 7075}}
+{"t": 1796660526.77, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660538.85, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660550.82, "free_disk_GB": 74.03, "gpu_used_MiB": 799, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660562.34, "free_disk_GB": 74.03, "gpu_used_MiB": 4217, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660573.7, "free_disk_GB": 74.03, "gpu_used_MiB": 4219, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660585.58, "free_disk_GB": 74.03, "gpu_used_MiB": 195, "rss_MiB": {"ed 42 --vram 5.5 --ram 8 --mod": 5}}
+{"t": 1796660597.72, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660610.9, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660622.49, "free_disk_GB": 74.03, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660633.71, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660646.75, "free_disk_GB": 74.03, "gpu_used_MiB": 0, "rss_MiB": {"e-Turbo C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796660664.06, "free_disk_GB": 74.02, "gpu_used_MiB": 0, "rss_MiB": {"e-Turbo C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796660678.9, "free_disk_GB": 71.52, "gpu_used_MiB": 0, "rss_MiB": {"e-Turbo C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796660694.61, "free_disk_GB": 71.52, "gpu_used_MiB": 0, "rss_MiB": {"e-Turbo C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796660709.3, "free_disk_GB": 68.79, "gpu_used_MiB": 0, "rss_MiB": {"e-Turbo C:\\dev\\tools\\zic-accep": 7, "serve --open": 7}}
+{"t": 1796660723.17, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660734.65, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660746.76, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660758.39, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660770.66, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660782.7, "free_disk_GB": 67.62, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660794.67, "free_disk_GB": 67.62, "gpu_used_MiB": 845, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660806.34, "free_disk_GB": 67.62, "gpu_used_MiB": 2557, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660817.73, "free_disk_GB": 67.62, "gpu_used_MiB": 2579, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660829.12, "free_disk_GB": 67.62, "gpu_used_MiB": 195, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660841.61, "free_disk_GB": 67.62, "gpu_used_MiB": 145, "rss_MiB": {"se(compiled(x), f(x)), \"compil": 7, "serve --open": 7}}
+{"t": 1796660853.6, "free_disk_GB": 67.62, "gpu_used_MiB": 246, "rss_MiB": {"se(compiled(x), f(x)), \"compil": 7, "serve --open": 7}}
+{"t": 1796660865.22, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 539, "serve --open": 7}}
+{"t": 1796660876.76, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 676, "serve --open": 7}}
+{"t": 1796660888.4, "free_disk_GB": 67.62, "gpu_used_MiB": 921, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 921, "serve --open": 7}}
+{"t": 1796660899.82, "free_disk_GB": 67.61, "gpu_used_MiB": 381, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 1191, "serve --open": 7}}
+{"t": 1796660912.11, "free_disk_GB": 67.6, "gpu_used_MiB": 445, "rss_MiB": {"-accept\\models\\Z-Image-Turbo C": 1220, "serve --open": 7}}
+{"t": 1796660923.93, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660935.4, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {}}
+{"t": 1796660947.04, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660959.19, "free_disk_GB": 67.62, "gpu_used_MiB": 97, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660970.8, "free_disk_GB": 67.62, "gpu_used_MiB": 3129, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660982.35, "free_disk_GB": 67.62, "gpu_used_MiB": 3941, "rss_MiB": {"serve --open": 7}}
+{"t": 1796660993.71, "free_disk_GB": 67.62, "gpu_used_MiB": 195, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661005.41, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661017.86, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661031.24, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7, "__version__,'transformers',tra": 5}}
+{"t": 1796661044.11, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661057.12, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661070.23, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661084.94, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661097.5, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661109.06, "free_disk_GB": 67.61, "gpu_used_MiB": 149, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661120.7, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661133.01, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661144.55, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661157.15, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661169.44, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"serve --open": 7}}
+{"t": 1796661182.93, "free_disk_GB": 67.61, "gpu_used_MiB": 0, "rss_MiB": {"--out C:\\Users\\user\\AppData\\": 7}}
+{"t": 1796661195.02, "free_disk_GB": 67.62, "gpu_used_MiB": 97, "rss_MiB": {"--out C:\\Users\\user\\AppData\\": 7}}
+{"t": 1796661206.8, "free_disk_GB": 67.62, "gpu_used_MiB": 0, "rss_MiB": {"--out C:\\Users\\user\\AppData\\": 7}}

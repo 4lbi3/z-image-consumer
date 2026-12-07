@@ -121,5 +121,33 @@ class BusyPort(unittest.TestCase):
             ours.server_close()
 
 
+class ClosedByThePage(unittest.TestCase):
+    """0.2.0's laptop acceptance: each reload of the page while it polled printed a
+    30-line ConnectionAbortedError traceback in the start.bat window."""
+
+    def errors(self, error):
+        import contextlib
+        import io
+        from http.server import BaseHTTPRequestHandler
+        ours = server.Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(printed):
+                try:
+                    raise error
+                except Exception:
+                    ours.handle_error(None, ("127.0.0.1", 1))
+        finally:
+            ours.server_close()
+        return printed.getvalue()
+
+    def test_a_connection_the_page_closed_is_not_printed(self):
+        for error in (ConnectionAbortedError(10053, "aborted"), ConnectionResetError(), BrokenPipeError()):
+            self.assertEqual(self.errors(error), "", type(error).__name__)
+
+    def test_other_errors_still_are(self):
+        self.assertIn("ValueError: a bug", self.errors(ValueError("a bug")))
+
+
 if __name__ == "__main__":
     unittest.main()

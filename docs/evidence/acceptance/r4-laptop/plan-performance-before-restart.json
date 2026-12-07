@@ -1,0 +1,10 @@
+{
+ "ok": false,
+ "reason": "the performance mode needs its models: restart the server to use Triton (installed after it started)",
+ "needs": {
+  "models": "performance",
+  "download_GB": 0.0,
+  "disk_GB": 0.0
+ },
+ "minimum": {}
+}
