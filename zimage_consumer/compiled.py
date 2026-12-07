@@ -116,7 +116,7 @@ def _linear(x, weight, scale, index=None, outlier=None):
     if scale is None:
         return F.linear(x, weight)
     if weight.dtype == torch.float32:
-        return _linear_fake(x, weight, scale.shape[0])
+        return _linear_fake(x, weight, scale.shape[0], scale.shape[1] if scale.dim() == 2 else 0)
     if index is None:
         return _linear_w8a8(x, weight, scale)
     return _linear_w8a8_split(x, weight, scale, index, outlier)
@@ -142,12 +142,62 @@ def _linear_w8a8_split(x, weight, scale, index, outlier):
     return y.reshape(*shape[:-1], weight.shape[0])
 
 
-def _linear_fake(x, weight, group):
-    """A diagnosis (``fake=`` of ``parse_policy``, simulate only): the input rounded to
-    int8 with one scale per token and per ``group`` consecutive channels (``group`` =
-    the width: per token; 0: not rounded), times the float32 ``weight`` (bf16 or
-    dequantized int8 values), in float32."""
+_HADAMARD_4 = ((1, 1, 1, -1), (1, 1, -1, 1), (1, -1, 1, 1), (-1, 1, 1, 1))
+
+
+def hadamard_regular(n, device=None, dtype=torch.float32):
+    """The orthonormal "regular" Hadamard matrix of order ``n`` = 4^k (ConvRot,
+    docs/convrot.md): the k-fold Kronecker power of the 4x4 regular Hadamard matrix,
+    divided by 2^k. Symmetric, so it is its own inverse. Unlike Sylvester's, its rows all
+    have the same sum, so a token's common offset does not pile up in one channel."""
+    h4 = torch.tensor(_HADAMARD_4, dtype=torch.float64)
+    h = torch.ones(1, 1, dtype=torch.float64)
+    k = 0
+    while h.shape[0] < n:
+        h = torch.kron(h, h4)
+        k += 1
+    if h.shape[0] != n:
+        raise ValueError(f"rotation size {n} is not a power of 4")
+    return (h / 2 ** k).to(device=device, dtype=dtype)
+
+
+def _hadamard_traced(n, device, dtype):
+    """``hadamard_regular(n)`` from ``arange``, so that a compiled graph builds it on
+    the input's device (no captured tensor): entry (i, k) is the product over the
+    base-4 digits of -1 where the two digits sum to 3, times 1 / sqrt(n)."""
+    i = torch.arange(n, device=device)
+    flips = torch.zeros(n, n, dtype=torch.int64, device=device)
+    d = 1
+    while d < n:
+        a = (i // d) % 4
+        flips = flips + ((a[:, None] + a[None, :]) == 3).to(torch.int64)
+        d *= 4
+    return ((1 - 2 * (flips % 2)).to(torch.float32) / n ** 0.5).to(dtype)
+
+
+def rotate_input(x, n):
+    """The run-time rotation of a Linear's input (bf16 in, bf16 out, the products
+    accumulated in float32 by the matmul): ``rotate_groups`` with the traced matrix."""
+    return (x.unflatten(-1, (-1, n)) @ _hadamard_traced(n, x.device, x.dtype)).flatten(-2)
+
+
+def rotate_groups(t, n, h=None):
+    """``t`` (..., K) times the block-diagonal rotation: each run of ``n`` channels times
+    ``hadamard_regular(n)``. For a weight (N, K) this is W·H per group of columns, and
+    (x·H)(W·H)ᵀ = x·Wᵀ."""
+    h = hadamard_regular(n, t.device, t.dtype) if h is None else h
+    return (t.unflatten(-1, (-1, n)) @ h).flatten(-2)
+
+
+def _linear_fake(x, weight, group, rotate=0):
+    """A diagnosis (``fake=`` of ``parse_policy``, simulate only): the input, rotated by
+    ``rotate_groups`` when ``rotate``, rounded to int8 with one scale per token and per
+    ``group`` consecutive channels (``group`` = the width: per token; 0: not rounded),
+    times the float32 ``weight`` (bf16 or dequantized int8 values; rotated the same way),
+    in float32."""
     x2 = x.float()
+    if rotate:
+        x2 = rotate_groups(x2, rotate)
     if group:
         g = x2.unflatten(-1, (-1, group))
         g_scale = (g.abs().amax(dim=-1, keepdim=True) / 127).clamp(min=2.0 ** -30)
@@ -158,16 +208,39 @@ def _linear_fake(x, weight, group):
 FAKES = ("weight", "act", "w8a8", "wgroup")
 
 
+def parse_fake(fake):
+    """``kind[-gN][-rN]`` -> (kind, group or None, rotation or 0)."""
+    kind, *options = fake.split("-")
+    group, rotate = None, 0
+    for option in options:
+        if option[:1] == "g" and option[1:].isdigit() and group is None:
+            group = int(option[1:])
+        elif option[:1] == "r" and option[1:].isdigit() and not rotate and kind == "w8a8":
+            rotate = int(option[1:])
+        else:
+            raise ValueError(f"fake {fake!r}")
+    if kind not in FAKES or (kind == "weight" and group):
+        raise ValueError(f"fake {fake!r}")
+    if rotate:
+        hadamard_regular(rotate)  # a power of 4
+    return kind, group, rotate
+
+
 def fake_tensors(weight, fake):
     """The ``(weight, scale)`` arguments of the diagnosis ``fake`` for a bf16 weight:
     ``weight``: int8 weights (per row), bf16 activations; ``act``: int8 activations
     (per token), bf16 weights; ``act-gN``: per token and N channels, bf16 weights;
     ``w8a8-gN``: per token and N channels, int8 weights per row; ``wgroup-gN``: int8
-    weights per row and N columns, activations per token. The scale only carries the
-    activation group width, as its length (a shape, so the graph is specialized on it)."""
-    kind, _, n = fake.partition("-g")
+    weights per row and N columns, activations per token. ``-rN`` (``w8a8`` only): both
+    sides rotated per N channels first (ConvRot, docs/convrot.md). The scale only carries
+    the activation group width and the rotation, as its shape (so the graph is
+    specialized on them)."""
+    kind, group, rotate = parse_fake(fake)
     width = weight.shape[1]
-    group = int(n) if n else width
+    group = group or width
+    if rotate:
+        q, scale = quantize_rows(rotate_groups(weight.float(), rotate), chunk=2048)
+        return (q.float() * scale.view(-1, 1)).contiguous(), torch.empty(group, rotate, device=weight.device)
     if kind == "weight":
         q, scale = quantize_rows(weight, chunk=2048)
         return (q.float() * scale.view(-1, 1)).contiguous(), torch.empty(0, device=weight.device)
@@ -236,12 +309,15 @@ def parse_policy(text):
         elif key == "outliers":
             spec["outliers"] = int(value)
         elif key == "fake":
-            kind, _, n = value.partition("-g")
-            if kind not in FAKES or (n and not n.isdigit()) or (kind == "weight" and n):
-                raise ValueError(f"fake {value!r}")
+            parse_fake(value)
             spec["fake"] = value
         elif key == "act_group":  # a run-time choice (docs/group-scales.md), not the file's
             spec["act_group"] = int(value)
+        elif key == "kitchen":  # a run-time choice: comfy-kitchen's fused Linear (docs/convrot.md)
+            spec["kitchen"] = value not in ("0", "no", "false")
+        elif key == "rotate":  # the file's (convert_int8.py --rotate, docs/convrot.md)
+            spec["rotate"] = int(value)
+            hadamard_regular(spec["rotate"])
         elif key == "fake_on":
             spec["fake_on"] = [SHORT.get(v, v) for v in value.split(",") if v]
         else:
@@ -329,7 +405,8 @@ def _linear_w8a8(x, weight, scale):
     return y.reshape(*shape[:-1], weight.shape[0])
 
 
-def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False, observe=None, act_group=0):
+def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False, observe=None, act_group=0,
+                        rotate=0, kitchen=False):
     """The computation of one modulated ``ZImageTransformerBlock`` (diffusers 0.43, no
     per-token modulation) as a function of its inputs and weights. Each Linear is W8A8
     when its scale is given, bf16 when it is None (``mode`` is kept for the callers).
@@ -340,7 +417,11 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
     ``real_rope``: ``freqs_cis`` is given as ``view_as_real(freqs_cis)`` and the rotation
     is computed with real numbers (``_rope_real``).
     ``act_group``: the int8 Linears take one activation scale per token and per that many
-    input channels (``group_gemm``, docs/group-scales.md) instead of one per token."""
+    input channels (``group_gemm``, docs/group-scales.md) instead of one per token.
+    ``rotate``: the int8 Linears' weights were rotated per that many input channels
+    (``convert_int8.py --rotate``, ConvRot, docs/convrot.md): their input is rotated the
+    same way first (``rotate_input``). ``kitchen``: with ``rotate``, comfy-kitchen's fused
+    rotate, quantize and int8 GEMM instead (``zimage_consumer.kitchen``, optional)."""
     rope = _rope_real if real_rope else _rope
     linear = _linear
     if act_group:
@@ -352,6 +433,30 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
             if scale is not None and index is None and weight.dtype == torch.int8:
                 return group_gemm.linear_w8a8_group(x, weight, scale)
             return _linear(x, weight, scale, index, outlier)
+    if rotate:
+        hadamard_regular(rotate)  # a power of 4
+    if kitchen:
+        if not rotate or act_group:
+            raise ValueError("kitchen: with rotate, without act_group")
+        from zimage_consumer import kitchen as _kitchen
+        _kitchen.register()
+        plain = linear
+
+        def linear(x, weight, scale, index=None, outlier=None):
+            if scale is not None and index is None and weight.dtype == torch.int8:
+                return _kitchen.linear(x, weight, scale, rotate)
+            return plain(x, weight, scale, index, outlier)
+    base = linear
+
+    def rotated(w, s, i=None):  # the input rotated here (comfy-kitchen rotates its own)
+        return rotate and not kitchen and s is not None and i is None and w.dtype == torch.int8
+
+    def prepare(x, *linears):
+        """The input rotated once for the Linears that read it (None: none rotated)."""
+        return rotate_input(x, rotate) if any(rotated(*args) for args in linears) else None
+
+    def linear(x, xr, weight, scale, index=None, outlier=None):
+        return base(xr if rotated(weight, scale, index) else x, weight, scale, index, outlier)
     see = observe or (lambda group, x: None)
     attend = attention or (lambda q, k, v, mask: F.scaled_dot_product_attention(q, k, v, attn_mask=mask))
 
@@ -369,9 +474,10 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
         if modulated:
             h = h * scale_msa
         see("qkv", h)
-        q = linear(h, wq, sq).unflatten(-1, (heads, -1))
-        k = linear(h, wk, sk).unflatten(-1, (heads, -1))
-        v = linear(h, wv, sv).unflatten(-1, (heads, -1))
+        hr = prepare(h, (wq, sq), (wk, sk), (wv, sv))
+        q = linear(h, hr, wq, sq).unflatten(-1, (heads, -1))
+        k = linear(h, hr, wk, sk).unflatten(-1, (heads, -1))
+        v = linear(h, hr, wv, sv).unflatten(-1, (heads, -1))
         q, k = _rms(q, n_q, qk_eps), _rms(k, n_k, qk_eps)
         if freqs_cis is not None:
             q, k = rope(q, freqs_cis), rope(k, freqs_cis)
@@ -380,16 +486,17 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
         out = attend(q.permute(0, 2, 1, 3), k.permute(0, 2, 1, 3), v.permute(0, 2, 1, 3), mask)
         out = out.permute(0, 2, 1, 3).flatten(2, 3).to(dtype)
         see("out", out)
-        attn_out = _rms(linear(out, wo, so), n_attn2, eps)
+        attn_out = _rms(linear(out, prepare(out, (wo, so)), wo, so), n_attn2, eps)
         x = x + gate_msa * attn_out if modulated else x + attn_out
 
         h = _rms(x, n_ffn1, eps)
         if modulated:
             h = h * scale_mlp
         see("ffn", h)
-        gated = F.silu(linear(h, w1, s1)) * linear(h, w3, s3)
+        hr = prepare(h, (w1, s1), (w3, s3))
+        gated = F.silu(linear(h, hr, w1, s1)) * linear(h, hr, w3, s3)
         see("w2", gated)
-        ff = _rms(linear(gated, w2, s2, i2, o2), n_ffn2, eps)
+        ff = _rms(linear(gated, prepare(gated, (w2, s2, i2)), w2, s2, i2, o2), n_ffn2, eps)
         return x + gate_mlp * ff if modulated else x + ff
 
     return block
@@ -436,13 +543,15 @@ class CompiledBlocks:
 
     def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
                  simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0,
-                 act_group=0):
+                 act_group=0, rotate=0, kitchen=False):
         if mode not in MODES:
             raise ValueError(mode)
         if (simulate or probe) and mode != "w8a8":
             raise ValueError("simulate and probe are W8A8 measurements")
         self.mode, self.sage, self.real_rope = mode, sage, real_rope
         self.act_group = act_group  # docs/group-scales.md
+        self.rotate = rotate  # the file's rotation (docs/convrot.md)
+        self.kitchen = kitchen  # comfy-kitchen's fused ConvRot Linear (optional)
         self.recompile_limit = recompile_limit
         self.policy = policy or (lambda name, linear: mode == "w8a8")
         self.simulate, self.smoothing, self.probe, self.calibrate = simulate, smoothing or {}, probe, calibrate
@@ -494,7 +603,7 @@ class CompiledBlocks:
         attention = block.attention
         function = make_block_function(attention.heads, block.attention_norm1.eps, attention.norm_q.eps, self.mode,
                                        sage_attention() if self.sage else None, self.real_rope,
-                                       act_group=self.act_group)
+                                       act_group=self.act_group, rotate=self.rotate, kitchen=self.kitchen)
 
         def backend(graph, example_inputs):
             self.compiles += 1
@@ -609,7 +718,8 @@ class CompiledBlocks:
             self.eager_function = make_block_function(attention.heads, block.attention_norm1.eps,
                                                       attention.norm_q.eps, self.mode,
                                                       observe=self._observe if self.calibrate else None,
-                                                      act_group=self.act_group)
+                                                      act_group=self.act_group, rotate=self.rotate,
+                                                      kitchen=self.kitchen)
         self.eager_calls += 1
         self._current = block_name(block)
         return self.eager_function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block))
@@ -619,4 +729,5 @@ class CompiledBlocks:
                 "compile_seconds": round(self.seconds, 2), "calls": self.calls, "eager_calls": self.eager_calls,
                 "tokens": {str(k): v for k, v in sorted(self.shapes.items())},
                 "patterns": len(self.patterns), "simulate": self.simulate, "smoothed_blocks": len(self.smoothing),
-                "outlier_blocks": len(self.outliers), "outlier_k": self.outlier_k, "act_group": self.act_group}
+                "outlier_blocks": len(self.outliers), "outlier_k": self.outlier_k, "act_group": self.act_group, "rotate": self.rotate,
+                "kitchen": self.kitchen}

@@ -237,16 +237,18 @@ def plan_for(config, args, width, height, caption_tokens):
     text = Path(args.fp8_dir) / "text_encoder" if profile["text"] == "fp8" else None
     blocks = None
     if config.startswith("compiled"):
-        policy, outlier_k = None, 0
+        policy, outlier_k, rotate = None, 0, 0
         if "w8a8" in config:  # a variant may keep some Linears in bf16 (docs/w8a8-quality.md)
             marker = json.loads((Path(args.int8_dir) / "transformer" / "CONVERSION_INT8.json").read_text(
                 encoding="utf-8"))
             policy = policy_from(marker.get("policy"))
             outlier_k = (marker.get("policy") or {}).get("outliers", 0)
+            rotate = (marker.get("policy") or {}).get("rotate", 0)
         blocks = CompiledBlocks("w8a8" if "w8a8" in config else "bf16", sage="sage" in config,
                                 real_rope=not args.complex_rope, policy=policy,
                                 outlier_k=outlier_k if "w8a8" in config else 0,
-                                act_group=getattr(args, "act_group", 0) if "w8a8" in config else 0)
+                                act_group=getattr(args, "act_group", 0) if "w8a8" in config else 0,
+                                rotate=rotate, kitchen=bool(getattr(args, "kitchen", False)) and rotate > 0)
     return plan, transformer, text, blocks
 
 
@@ -339,6 +341,8 @@ def main():
     parser.add_argument("--int8-dir", default="models/Z-Image-Turbo-int8")
     parser.add_argument("--fp8-dir", default="models/Z-Image-Turbo-fp8")
     parser.add_argument("--complex-rope", action="store_true", help="diffusers' complex rotation (eager in inductor)")
+    parser.add_argument("--kitchen", action="store_true",
+                        help="a rotated file: comfy-kitchen's fused Linear (optional, docs/convrot.md)")
     parser.add_argument("--act-group", type=int, default=0,
                         help="W8A8 activation scales per token and per this many channels (docs/group-scales.md)")
     sub = parser.add_subparsers(dest="command", required=True)
