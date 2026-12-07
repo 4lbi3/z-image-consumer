@@ -46,6 +46,7 @@ from dataclasses import asdict, dataclass, field
 import functools
 import json
 import math
+import os
 from pathlib import Path
 
 import torch
@@ -464,7 +465,12 @@ class Machine:
         return item.decode_bytes / self.decode_Bps
 
     def save(self, path):
-        Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        """Written whole under another name, then renamed: a measure stopped while it writes
+        (Cancel kills its process) leaves the old profile, never a truncated one."""
+        path = Path(path)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        os.replace(temporary, path)
 
     @classmethod
     def load(cls, path):

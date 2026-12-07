@@ -128,15 +128,47 @@ def check(args):
     sys.exit(0 if found.ok else 1)
 
 
+def custom_layout(args):
+    """The options that point the engine outside the model manager's layout: the manager
+    installs into SNAPSHOT's directory as ``models.SNAPSHOT`` and its -fp8, -lossless and
+    -convrot siblings (docs/models.md), and nowhere else."""
+    from . import models
+
+    def same(a, b):
+        return Path(a).resolve() == Path(b).resolve()
+
+    found = []
+    if args.snapshot.name != models.SNAPSHOT:
+        found.append(f"--snapshot {args.snapshot}")
+    for option, suffix in (("fp8_dir", "-fp8"), ("lossless_dir", "-lossless"), ("convrot_dir", "-convrot")):
+        value = getattr(args, option, None)
+        if value is not None and not same(value, str(args.snapshot) + suffix):
+            found.append(f"--{option.replace('_', '-')} {value}")
+    return found
+
+
 def serve(args):
     from .downloads import Manager
     from .models import base_ready
     from .server import serve as run
-    manager = Manager(args.snapshot.parent, profile=args.machine)
 
     def can_build():
         return base_ready(args.snapshot) and args.machine.exists()
 
+    custom = custom_layout(args)
+    if custom:
+        # The downloads would go where the engine does not look, and the page would wait
+        # in setup mode for ever: without the manager, the weights must be where told.
+        print(f"z-image-consumer: the Models panel is off: {', '.join(custom)} point outside the layout the "
+              f"model manager installs into ({args.snapshot.parent / 'Z-Image-Turbo'} and its -fp8, -lossless "
+              "and -convrot siblings, docs/models.md)", flush=True)
+        if not can_build():
+            sys.exit(f"the base files ({args.snapshot}) or the machine profile ({args.machine}) are missing, and "
+                     "the page cannot install them with these options: start without them, or install the models "
+                     "where they point (docs/models.md)")
+        manager = None
+    else:
+        manager = Manager(args.snapshot.parent, profile=args.machine)
     run(lambda: _engine(args), args.host, args.port, args.out, open_browser=args.open, manager=manager,
         can_build=can_build)
 

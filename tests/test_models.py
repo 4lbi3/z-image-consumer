@@ -1460,3 +1460,104 @@ class TritonWithoutUv(unittest.TestCase):
         with mock.patch.object(triton_setup, "find_uv", return_value=None), \
                 mock.patch.object(triton_setup, "has_pip", return_value=True):
             self.assertEqual(triton_setup.install_command("t==1", python="PY"), ["PY", "-m", "pip", "install", "t==1"])
+
+
+class ServerRobustness(Endpoints):
+    """Review M5, M12, M13: refreshes, GET errors and a profile that cannot be read."""
+
+    def test_a_refresh_error_is_cleared_by_the_next_success_and_the_profile_is_read_anyway(self):
+        engine = FakeEngine()
+        failures = [OSError("profile.json: being written")]
+
+        def refresh():
+            engine.weights += 1
+            if failures:
+                raise failures.pop()
+
+        engine.refresh_weights = refresh
+        self.app.engine = engine
+        self.app.refresh_engine()
+        self.assertIn("being written", self.app.engine_error)
+        self.assertEqual(engine.machines, 1)  # the new profile is read all the same
+        self.app.refresh_engine()
+        self.assertIsNone(self.app.engine_error)
+
+    def test_a_get_that_fails_is_answered(self):
+        with mock.patch.object(self.manager, "state", side_effect=FileNotFoundError("gone while read")):
+            status, answer = self.call("GET", "/api/models")
+        self.assertEqual(status, 500)
+        self.assertIn("gone while read", answer["error"])
+        status, _ = self.call("GET", "/api/models")  # the server is still there
+        self.assertEqual(status, 200)
+
+    def test_an_engine_that_fails_to_start_leaves_the_page_in_setup_mode(self):
+        from zimage_consumer import server
+
+        def broken():
+            raise ValueError("profile.json: Expecting value: line 1 column 1 (char 0)")
+
+        app = server.start_app(broken, self.tmp / "out2", manager=self.manager, can_build=lambda: True)
+        self.assertIsNone(app.engine)
+        self.assertIn("Expecting value", app.engine_error)
+        with self.assertRaises(ValueError):  # without the manager nothing could fix it from the page
+            server.start_app(broken, self.tmp / "out3", manager=None, can_build=lambda: True)
+
+
+class ProfileWrites(unittest.TestCase):
+    """Review M13: a measure stopped while it writes leaves the old profile whole."""
+
+    def test_the_profile_is_replaced_whole(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        path = root / "profile.json"
+        machine = budget.Machine.load(Path(__file__).parent / "data" / "laptop-machine.json")
+        machine.save(path)
+        before = path.read_bytes()
+        machine.name = "changed"
+        with mock.patch.object(budget.os, "replace", side_effect=OSError("stopped")):
+            with self.assertRaises(OSError):
+                machine.save(path)
+        self.assertEqual(path.read_bytes(), before)
+
+
+class ServeLayout(unittest.TestCase):
+    """Review M4: options that point the engine outside the manager's layout turn the
+    Models panel off, rather than install where the engine does not look."""
+
+    def args(self, *argv):
+        import argparse
+        from zimage_consumer import __main__ as cli
+        parser = argparse.ArgumentParser()
+        cli._common(parser)
+        return parser.parse_args(list(argv))
+
+    def test_the_default_layout_keeps_the_manager(self):
+        from zimage_consumer.__main__ import custom_layout
+        self.assertEqual(custom_layout(self.args()), [])
+        self.assertEqual(custom_layout(self.args("--snapshot", "D:/w/Z-Image-Turbo")), [])
+        self.assertEqual(custom_layout(self.args("--snapshot", "D:/w/Z-Image-Turbo",
+                                                 "--fp8-dir", "D:/w/Z-Image-Turbo-fp8")), [])
+
+    def test_another_name_or_directory_is_found(self):
+        from zimage_consumer.__main__ import custom_layout
+        self.assertEqual(len(custom_layout(self.args("--snapshot", "D:/w/zit"))), 1)
+        self.assertEqual(len(custom_layout(self.args("--convrot-dir", "E:/convrot"))), 1)
+
+    def test_serve_without_the_manager_when_the_layout_is_custom(self):
+        from zimage_consumer import __main__ as cli
+        seen = {}
+
+        def run(make_engine, host, port, out, open_browser=False, manager=None, can_build=None):
+            seen["manager"] = manager
+
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        args = self.args("--snapshot", str(root / "zit"), "--machine", str(root / "profile.json"))
+        args.host, args.port, args.open = "127.0.0.1", 0, False
+        with mock.patch("zimage_consumer.server.serve", run), self.assertRaises(SystemExit):
+            cli.serve(args)  # nothing there, and the page could not install it
+        with mock.patch("zimage_consumer.server.serve", run), \
+                mock.patch("zimage_consumer.models.base_ready", return_value=True):
+            (root / "profile.json").write_text("{}", encoding="utf-8")
+            cli.serve(args)
+        self.assertIsNone(seen["manager"])
