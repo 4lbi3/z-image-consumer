@@ -1,0 +1,242 @@
+{
+ "exact": {
+  "installed": [
+   "base",
+   "text-encoder-bf16",
+   "transformer-bf16"
+  ],
+  "packs_ready": {
+   "exact": true,
+   "performance": true
+  },
+  "engine_allowed": {
+   "dit": [
+    "bf16"
+   ],
+   "text": [
+    "bf16"
+   ]
+  },
+  "plans": [
+   {
+    "mode": "exact",
+    "size": "512x512",
+    "vram": 5.5,
+    "ram": 8.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [],
+    "exact": true,
+    "seconds": 19.31
+   },
+   {
+    "mode": "performance",
+    "size": "512x512",
+    "vram": 5.5,
+    "ram": 8.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ]
+    ],
+    "exact": true,
+    "seconds": 19.31
+   },
+   {
+    "mode": "exact",
+    "size": "1024x1024",
+    "vram": 3.0,
+    "ram": 12.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [],
+    "exact": true,
+    "seconds": 36.04
+   },
+   {
+    "mode": "performance",
+    "size": "1024x1024",
+    "vram": 3.0,
+    "ram": 12.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ]
+    ],
+    "exact": true,
+    "seconds": 36.04
+   },
+   {
+    "mode": "exact",
+    "size": "1024x1024",
+    "vram": 5.5,
+    "ram": 4.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [],
+    "exact": true,
+    "seconds": 30.3
+   },
+   {
+    "mode": "performance",
+    "size": "1024x1024",
+    "vram": 5.5,
+    "ram": 4.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ]
+    ],
+    "exact": true,
+    "seconds": 30.3
+   }
+  ]
+ },
+ "exact-df11": {
+  "installed": [
+   "base",
+   "text-encoder-bf16",
+   "transformer-bf16",
+   "transformer-df11"
+  ],
+  "packs_ready": {
+   "exact": true,
+   "performance": true
+  },
+  "engine_allowed": {
+   "dit": [
+    "bf16",
+    "lossless"
+   ],
+   "text": [
+    "bf16"
+   ]
+  },
+  "plans": [
+   {
+    "mode": "exact",
+    "size": "512x512",
+    "vram": 5.5,
+    "ram": 8.0,
+    "chosen": [
+     "lossless",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ],
+     [
+      "lossless",
+      "bf16"
+     ]
+    ],
+    "exact": true
+   },
+   {
+    "mode": "exact",
+    "size": "1024x1024",
+    "vram": 3.0,
+    "ram": 12.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ],
+     [
+      "lossless",
+      "bf16"
+     ]
+    ],
+    "exact": true
+   },
+   {
+    "mode": "exact",
+    "size": "1024x1024",
+    "vram": 5.5,
+    "ram": 4.0,
+    "chosen": [
+     "bf16",
+     "bf16"
+    ],
+    "weighed": [
+     [
+      "bf16",
+      "bf16"
+     ],
+     [
+      "lossless",
+      "bf16"
+     ]
+    ],
+    "exact": true
+   }
+  ]
+ },
+ "fp8": {
+  "installed": [
+   "base",
+   "text-encoder-fp8",
+   "transformer-fp8"
+  ],
+  "packs_ready": {
+   "exact": false,
+   "performance": true
+  },
+  "engine_allowed": {
+   "dit": [
+    "fp8"
+   ],
+   "text": [
+    "fp8"
+   ]
+  },
+  "exact_refusal": {
+   "reason": "the exact mode needs its models: download 32.7 GB in Models",
+   "needs": {
+    "models": "exact",
+    "download_GB": 32.7,
+    "disk_GB": 20.4
+   }
+  },
+  "performance_plan": {
+   "chosen": [
+    "fp8",
+    "fp8"
+   ],
+   "weighed": [
+    [
+     "fp8",
+     "fp8"
+    ]
+   ],
+   "exact": false
+  }
+ }
+}

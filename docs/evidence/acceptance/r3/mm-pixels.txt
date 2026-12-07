@@ -1,0 +1,12 @@
+ok   cat-512-s42: 20261207-153244-42.png pixels equal the reference: 31a4c8349324b0b4 vs 31a4c8349324b0b4
+ok   hanfu-1024-s42: 20261207-153329-42.png pixels equal the reference: 57d672feb188e82e vs 57d672feb188e82e
+ok   cat-1024-s42: 20261207-153433-42.png pixels equal the reference: 0007e1b0fa17e25a vs 0007e1b0fa17e25a
+ok   cat-1024-s7: 20261207-153433-7.png pixels equal the reference: 5097b7d32859face vs 5097b7d32859face
+ok   hanfu-1024-s42: 20261207-153518-42.png pixels equal the reference: 57d672feb188e82e vs 57d672feb188e82e
+ok   neon_sign-wide-s42: 20261207-153558-42.png pixels equal the reference: 9d17499739a72712 vs 9d17499739a72712
+ok   hanfu-1024-s42: 20261207-154048-42.png pixels equal the reference: 57d672feb188e82e vs 57d672feb188e82e
+ok   cat-512-s42: 20261207-154113-42.png pixels equal the reference: 31a4c8349324b0b4 vs 31a4c8349324b0b4
+ok   hanfu-1024-s42: 20261207-154152-42.png pixels equal the reference: 57d672feb188e82e vs 57d672feb188e82e
+ok   cat-512-s42: 20261207-154217-42.png pixels equal the reference: 31a4c8349324b0b4 vs 31a4c8349324b0b4
+ok   hanfu-1024-s42: 20261207-154301-42.png pixels equal the reference: 57d672feb188e82e vs 57d672feb188e82e
+ok   cat-512-s42: 20261207-154332-42.png pixels equal the reference: 31a4c8349324b0b4 vs 31a4c8349324b0b4

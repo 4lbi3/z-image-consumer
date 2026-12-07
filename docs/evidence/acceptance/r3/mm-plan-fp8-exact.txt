@@ -1,0 +1,2 @@
+does not fit: the exact mode needs its models: download 32.7 GB in Models
+exit 1

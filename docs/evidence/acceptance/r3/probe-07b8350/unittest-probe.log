@@ -1,0 +1,60 @@
+............................................s............s.........................................................................../workspace/zic-regress/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+.......................................E..............................E.......................s............Traceback (most recent call last):
+  File "/workspace/zic-regress/zimage_consumer/server.py", line 429, in _run
+    path = result.save(self.out)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1198, in _execute_mock_call
+    raise effect
+OSError: [Errno 28] No space left on device
+..Traceback (most recent call last):
+  File "/workspace/zic-regress/zimage_consumer/server.py", line 408, in _work
+    self._run(job)
+  File "/workspace/zic-regress/zimage_consumer/server.py", line 428, in _run
+    result = self.engine.generate(job.request, progress, cancel=lambda: job.cancel)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/zic-regress/tests/test_recovery.py", line 205, in generate
+    raise Abort("stopped from below")
+test_recovery.Abort: stopped from below
+.......Traceback (most recent call last):
+  File "/workspace/zic-regress/zimage_consumer/server.py", line 429, in _run
+    path = result.save(self.out)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/.uv/python_install/cpython-3.12.12-linux-x86_64-gnu/lib/python3.12/unittest/mock.py", line 1198, in _execute_mock_call
+    raise effect
+OSError: [Errno 28] No space left on device
+............................................
+======================================================================
+ERROR: test_install_through_the_page (test_models.Endpoints.test_install_through_the_page)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/zic-regress/tests/test_models.py", line 660, in test_install_through_the_page
+    self.assertEqual(state["recent"][0]["status"], "done")
+                     ~~~~~~~~~~~~~~~^^^
+IndexError: list index out of range
+
+======================================================================
+ERROR: test_install_through_the_page (test_models.ReviewServer.test_install_through_the_page)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/zic-regress/tests/test_models.py", line 660, in test_install_through_the_page
+    self.assertEqual(state["recent"][0]["status"], "done")
+                     ~~~~~~~~~~~~~~~^^^
+IndexError: list index out of range
+
+----------------------------------------------------------------------
+Ran 293 tests in 80.791s
+
+FAILED (errors=2, skipped=3)

@@ -1,0 +1,7 @@
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode performance
+  profile: transformer fp8, text encoder fp8, decode exact (not exact)
+  transformer: 19 resident blocks, 3 slots, 4128 tokens
+  RAM cache: 5.2 GiB (13 transformer blocks, 27 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.7 GiB
+  time: 34 s = encode 1.1 + denoise 23.7 (step 2.86, compute) + decode 0.8
+exit 0

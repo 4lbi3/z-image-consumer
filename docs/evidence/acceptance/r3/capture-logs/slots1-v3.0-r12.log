@@ -1,0 +1,8 @@
+1024x1024  VRAM 3.0 GiB  RAM 12.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 4 resident blocks, 1 slots, 4224 tokens
+  RAM cache: 9.0 GiB (5 transformer blocks, 35 text layers)
+  peaks: VRAM 2.6 GiB, RAM 11.5 GiB
+  time: 39 s = encode 2.0 + denoise 28.4 (step 3.42, disk) + decode 0.8
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:08<00:59,  8.44s/it] 25%|██▌       | 2/8 [00:11<00:32,  5.44s/it] 38%|███▊      | 3/8 [00:15<00:22,  4.48s/it] 50%|█████     | 4/8 [00:18<00:16,  4.03s/it] 62%|██████▎   | 5/8 [00:21<00:11,  3.78s/it] 75%|███████▌  | 6/8 [00:25<00:07,  3.63s/it] 88%|████████▊ | 7/8 [00:28<00:03,  3.54s/it]100%|██████████| 8/8 [00:31<00:00,  3.48s/it]100%|██████████| 8/8 [00:31<00:00,  3.98s/it]
+hanfu-1024-s42: {'encode': 7.118, 'denoise': 31.338, 'decode': 1.068, 'total': 40.086} png 9b09990fbb1d3dc4

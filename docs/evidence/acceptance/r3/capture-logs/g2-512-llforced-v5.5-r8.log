@@ -1,0 +1,40 @@
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1152 tokens
+  RAM cache: 5.1 GiB (2 transformer blocks, 22 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  group of 2 images, run block by block: 10.7 s per image
+  time: 21 s = encode 2.1 + denoise 13.5 (step 1.55, compute) + decode 0.6
+  0%|          | 0/8 [00:00<?, ?it/s]
+  0%|          | 0/8 [00:00<?, ?it/s][A 12%|█▎        | 1/8 [00:03<00:25,  3.57s/it]
+ 12%|█▎        | 1/8 [00:02<00:18,  2.67s/it][A 25%|██▌       | 2/8 [00:05<00:13,  2.32s/it]
+ 25%|██▌       | 2/8 [00:04<00:11,  1.95s/it][A 38%|███▊      | 3/8 [00:06<00:09,  1.91s/it]
+ 38%|███▊      | 3/8 [00:05<00:08,  1.70s/it][A 50%|█████     | 4/8 [00:07<00:06,  1.71s/it]
+ 50%|█████     | 4/8 [00:06<00:06,  1.59s/it][A 62%|██████▎   | 5/8 [00:09<00:04,  1.60s/it]
+ 62%|██████▎   | 5/8 [00:08<00:04,  1.52s/it][A 75%|███████▌  | 6/8 [00:10<00:03,  1.54s/it]
+ 75%|███████▌  | 6/8 [00:09<00:02,  1.48s/it][A 88%|████████▊ | 7/8 [00:12<00:01,  1.49s/it]
+ 88%|████████▊ | 7/8 [00:11<00:01,  1.46s/it][A100%|██████████| 8/8 [00:13<00:00,  1.47s/it]100%|██████████| 8/8 [00:13<00:00,  1.68s/it]
+
+100%|██████████| 8/8 [00:12<00:00,  1.44s/it][A100%|██████████| 8/8 [00:12<00:00,  1.57s/it]
+cat-512-s42: {'encode': 5.344, 'denoise': 12.584, 'decode': 0.617, 'total': 19.778} png 85b28de81ca5ca4c
+hanfu-512-s42: {'encode': 5.454, 'denoise': 12.569, 'decode': 0.77, 'total': 19.778} png 0db739c36af8771f
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1088 tokens
+  RAM cache: 5.1 GiB (2 transformer blocks, 22 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  group of 2 images, run block by block: 7.8 s per image
+  time: 16 s = encode 1.0 + denoise 12.8 (step 1.48, disk) + decode 0.6
+  0%|          | 0/8 [00:00<?, ?it/s]
+  0%|          | 0/8 [00:00<?, ?it/s][A 12%|█▎        | 1/8 [00:02<00:18,  2.71s/it]
+ 12%|█▎        | 1/8 [00:01<00:13,  1.86s/it][A 25%|██▌       | 2/8 [00:04<00:11,  1.94s/it]
+ 25%|██▌       | 2/8 [00:03<00:09,  1.59s/it][A 38%|███▊      | 3/8 [00:05<00:08,  1.70s/it]
+ 38%|███▊      | 3/8 [00:04<00:07,  1.51s/it][A 50%|█████     | 4/8 [00:06<00:06,  1.58s/it]
+ 50%|█████     | 4/8 [00:06<00:05,  1.47s/it][A 62%|██████▎   | 5/8 [00:08<00:04,  1.52s/it]
+ 62%|██████▎   | 5/8 [00:07<00:04,  1.45s/it][A 75%|███████▌  | 6/8 [00:09<00:02,  1.49s/it]
+ 75%|███████▌  | 6/8 [00:08<00:02,  1.44s/it][A 88%|████████▊ | 7/8 [00:11<00:01,  1.46s/it]
+ 88%|████████▊ | 7/8 [00:10<00:01,  1.43s/it][A100%|██████████| 8/8 [00:12<00:00,  1.45s/it]100%|██████████| 8/8 [00:12<00:00,  1.57s/it]
+
+100%|██████████| 8/8 [00:11<00:00,  1.42s/it][A100%|██████████| 8/8 [00:11<00:00,  1.47s/it]
+neon_sign-512-s42: {'encode': 0.953, 'denoise': 11.737, 'decode': 0.389, 'total': 14.24} png 63882bd5a9239a05
+chinese_poster-512-s42: {'encode': 1.058, 'denoise': 11.733, 'decode': 0.543, 'total': 14.24} png 4e75cae0780d4325

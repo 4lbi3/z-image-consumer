@@ -1,0 +1,11 @@
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.1 GiB (0 transformer blocks, 23 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 34 s = encode 2.0 + denoise 23.0 (step 2.76, compute) + decode 0.8
+  building the runtime
+  encoding the prompt
+  step 0/8     8.1 s  step 1/8    11.5 s  step 2/8    13.8 s  step 3/8    16.5 s  step 4/8    19.1 s  step 5/8    21.8 s  step 6/8    24.5 s  step 7/8    27.2 s  step 8/8    29.9 s
+  decoding
+r3/mm-out/df11-hanfu1024/20261207-153518-42.png  31.3 s (predicted 34 s)  exact  pixels 57d672feb188e82e
