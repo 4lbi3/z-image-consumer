@@ -159,6 +159,9 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - only that partial file is removed: another component's partial file, the installed base and a file outside the models directory stay;
   - the next try works.
 - **A full disk:** the task is refused before anything is written. What partial files hold counts toward the space needed.
+- **The bf16 cast:**
+  - a float32 shard is cast with `tools/fetch_weights.py`'s own conversion, checked against its pinned bf16 digest, and recorded in `CONVERSION.json` in that tool's format;
+  - a cast that does not give the pinned bytes is removed, its temporary too.
 - **Never removing outside the staging area:** `_remove_own` refuses paths outside it, `..` paths, and an unmarked staging area.
 - **Registry:**
   - an empty directory has nothing, and the plans of the two packs are as in the table above;
