@@ -667,6 +667,7 @@ class Triton(unittest.TestCase):
 
         with mock.patch.object(manager, "_run", side_effect=run), \
                 mock.patch.object(triton_setup, "pin", return_value="triton-windows==3.9.0.post30"), \
+                mock.patch.object(triton_setup, "find_uv", return_value="uv"), \
                 mock.patch.object(triton_setup, "triton_version", return_value=None):
             task = manager.install_triton()
             self.assertTrue(manager.wait(task, timeout=10))
@@ -861,7 +862,8 @@ class ReviewDownloads(unittest.TestCase):
         self.assertTrue(registry.available("made"))
         record = registry.records()["made"]
         self.assertIn("installed", record)
-        self.assertNotIn("verified", record)  # its digest was not taken
+        self.assertIsNone(record.get("verified"))  # its digest was not taken
+        self.assertNotIn("verified", record["files"]["Snap/made/out.bin"])
         self.assertIsNone(record["files"]["Snap/made/out.bin"]["sha256"])
         self.assertFalse((self.root / models.STAGING / "made").exists())
 
@@ -926,17 +928,11 @@ class ReviewCast(Cast):
     """The bf16 cast leaves no output behind when it fails or is stopped, and waits for images."""
 
     def test_a_failing_cast_leaves_no_output_behind(self):
-        real = downloads._fetch_weights()
+        def broken(task, command, timeout=None):  # tools/cast_bf16.py, stopped half way
+            Path(command[3]).write_bytes(b"half a shard")
+            raise Refused("cast_bf16.py stopped (exit 1): MemoryError: not enough RAM")
 
-        class Broken:
-            write_json_atomic = staticmethod(real.write_json_atomic)
-
-            @staticmethod
-            def convert_shard(source, target, manifest):
-                Path(target).write_bytes(b"half a shard")
-                raise MemoryError("not enough RAM")
-
-        with mock.patch.object(downloads, "_fetch_weights", return_value=Broken):
+        with mock.patch.object(self.manager, "_run", side_effect=broken):
             task = self.manager.install(self.comp.id)
             self.assertTrue(self.manager.wait(task, timeout=60))
         self.assertEqual(task.status, "failed")
@@ -967,7 +963,8 @@ class ReviewCast(Cast):
         task = self.manager.install(self.comp.id)
         self.assertTrue(self.manager.wait(task, timeout=60))
         self.assertEqual(task.status, "done", task.error)
-        self.assertEqual(alone, [("convert", False)] * 2)  # the shard, then the index
+        # The shard's cast, with the runtime dropped (its pinned RAM cache); the index is small.
+        self.assertEqual(alone, [("convert", True)])
 
 
 def load_tool(name):
@@ -1117,7 +1114,7 @@ class ReviewServer(Endpoints):
         leave = threading.Event()
 
         def hold():
-            with self.app.exclusive(task, gpu=True):
+            with self.app.exclusive(task, drop=True):
                 entered.set()
                 leave.wait(10)
 
@@ -1190,3 +1187,276 @@ class ReloadMachine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- 0.2.0 review: repair, RAM, locks, robustness --------------------------------------------
+
+
+class Repair(ReviewDownloads):
+    """Review I1: a failed Verify makes the component unavailable, unused and repairable."""
+
+    def corrupt(self, path):
+        data = bytearray(path.read_bytes())
+        data[10] ^= 1
+        path.write_bytes(bytes(data))
+
+    def test_a_damaged_file_is_moved_aside_and_install_downloads_only_it(self):
+        self.finish(self.manager.install("weights"))
+        self.finish(self.manager.install("more"))
+        path = self.root / "Snap/weights/big.bin"
+        self.corrupt(path)
+        task = self.finish(self.manager.verify("weights"))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("Install repairs it", task.error)
+        self.assertFalse(path.exists())  # nothing reads it any more
+        self.assertTrue((self.root / models.STAGING / "weights" / "damaged" / "Snap__weights__big.bin").is_file())
+        registry = Registry(self.root)
+        self.assertFalse(registry.available("weights"))
+        self.assertIn("Snap/weights/big.bin", registry.damaged()["weights"])
+        state = registry.state("weights")
+        self.assertEqual((state["state"], state["damaged"]), ("partial", ["Snap/weights/big.bin"]))
+        self.assertTrue(registry.available("more"))  # the others are untouched
+        self.hub.ranges.clear()
+        task = self.finish(self.manager.install("weights"))  # no longer "already installed"
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual([path for path, _ in self.hub.ranges], ["weights/big.bin"])  # only that file
+        self.assertEqual(path.read_bytes(), BIG)
+        self.assertTrue(registry.available("weights"))
+        self.assertEqual(registry.damaged(), {})
+        self.assertFalse((self.root / models.STAGING / "weights").exists())  # the damaged copy is gone too
+
+    def test_a_file_that_cannot_be_moved_still_marks_the_component_damaged(self):
+        self.finish(self.manager.install("weights"))
+        path = self.root / "Snap/weights/big.bin"
+        self.corrupt(path)
+        real = os.replace
+
+        def held(source, destination):  # another program holds it open (Windows)
+            if Path(source) == path:
+                raise PermissionError("in use")
+            return real(source, destination)
+
+        with mock.patch.object(downloads.os, "replace", side_effect=held):
+            task = self.finish(self.manager.verify("weights"))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("not moved", task.error)
+        self.assertTrue(path.exists())
+        registry = Registry(self.root)
+        self.assertTrue(registry.complete("weights"))  # its files look complete...
+        self.assertFalse(registry.available("weights"))  # ...but it is not used
+        task = self.finish(self.manager.install("weights"))  # the repair moves it first
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(path.read_bytes(), BIG)
+        self.assertTrue(registry.available("weights"))
+
+    def test_verify_drops_the_runtime_before_moving_a_file(self):
+        self.finish(self.manager.install("weights"))
+        self.corrupt(self.root / "Snap/weights/big.bin")
+        alone = []
+
+        @contextlib.contextmanager
+        def exclusive(task, drop=False):
+            alone.append((task.phase, drop))
+            yield
+
+        self.manager.exclusive = exclusive
+        self.finish(self.manager.verify("weights"))
+        self.assertEqual(alone, [("quarantine", True)])
+
+
+class DamagedNotPlanned(unittest.TestCase):
+    """Review I1: the engine's weights leave out a component recorded as damaged."""
+
+    def test_planner_weights_leave_out_a_damaged_component(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        snapshot = root / models.SNAPSHOT
+        write_bf16(snapshot / "transformer")
+        write_bf16(snapshot / "text_encoder")
+        self.assertEqual(models.planner_weights(snapshot).allowed(), {"dit": {"bf16"}, "text": {"bf16"}})
+        Registry(root).record("transformer-bf16", damaged={"x": "digest differs"})
+        self.assertEqual(models.planner_weights(snapshot).allowed(), {"dit": set(), "text": {"bf16"}})
+        Registry(root).record("base", damaged={"y": "missing"})
+        self.assertEqual(models.planner_weights(snapshot).allowed(), {"dit": set(), "text": set()})
+        Registry(root).record("transformer-bf16", damaged=None)
+        Registry(root).record("base", damaged=None)
+        self.assertEqual(models.planner_weights(snapshot).allowed(), {"dit": {"bf16"}, "text": {"bf16"}})
+
+
+class StreamedCast(unittest.TestCase):
+    """Review I2 and the 0.2.0 acceptance's open item 2: the bf16 cast holds one tensor,
+    not the shard, and writes the bytes save_file wrote."""
+
+    def test_the_streamed_cast_writes_what_save_file_wrote(self):
+        fetch = downloads._fetch_weights()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        generator = torch.Generator().manual_seed(0)
+        tensors = {"zeta.w": torch.randn(7, 5, generator=generator), "alpha": torch.randn(3, generator=generator) * 1e30,
+                   "mid.b": torch.randn(2, 3, 4, generator=generator), "scalar": torch.tensor(3.14159),
+                   "empty": torch.empty(0, 4), "layers.10.x": torch.randn(9, generator=generator),
+                   "layers.2.x": torch.randn(9, generator=generator)}
+        save_file(tensors, str(tmp / "f32.safetensors"), metadata={"format": "pt"})
+        manifest = {"transformer_tensors": {}}
+        fetch.convert_shard(tmp / "f32.safetensors", tmp / "bf16.safetensors", manifest)
+        save_file({k: v.to(torch.bfloat16) for k, v in tensors.items()}, str(tmp / "expected.safetensors"),
+                  metadata={"format": "pt"})
+        self.assertEqual((tmp / "bf16.safetensors").read_bytes(), (tmp / "expected.safetensors").read_bytes())
+        for key, tensor in tensors.items():
+            entry = manifest["transformer_tensors"][key]
+            self.assertEqual(entry["shape"], list(tensor.shape))
+            self.assertEqual(entry["float32_sha256"], fetch.tensor_sha256(tensor))
+            self.assertEqual(entry["bfloat16_sha256"], fetch.tensor_sha256(tensor.to(torch.bfloat16)))
+        self.assertEqual(list(tmp.glob("*.tmp")), [])
+
+    def test_the_cast_does_not_hold_the_shard(self):
+        fetch = downloads._fetch_weights()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        save_file({f"t{i}": torch.full((1 << 18,), float(i)) for i in range(8)}, str(tmp / "f32.safetensors"))
+        sizes = []
+        real = torch.Tensor.to
+
+        def to(self, *args, **kwargs):  # every cast sees one tensor of the shard, never a dict of them
+            sizes.append(self.numel())
+            return real(self, *args, **kwargs)
+
+        with mock.patch.object(torch.Tensor, "to", to), mock.patch.object(fetch, "save_file", create=True,
+                                                                           side_effect=AssertionError):
+            fetch.convert_shard(tmp / "f32.safetensors", tmp / "bf16.safetensors", {"transformer_tensors": {}})
+        self.assertEqual(sizes, [1 << 18] * 8)
+
+    def test_the_manager_casts_in_a_process_of_its_own(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        manager = Manager(root / "models")
+        source = root / "f32.safetensors"
+        save_file({"w": torch.arange(6, dtype=torch.float32)}, str(source))
+        target, record = root / "bf16.safetensors", root / "tensors.json"
+        task = downloads.Task("install", "x")
+        manager._run(task, [sys.executable, str(downloads.TOOLS / "cast_bf16.py"), str(source), str(target),
+                            str(record)])
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["w"]["shape"], [6])
+        self.assertTrue(target.is_file())
+
+
+class RamHeavySteps(Cast):
+    """Review I2: the conversions and the ConvRot import drop the engine's runtime first."""
+
+    def test_a_conversion_drops_the_runtime(self):
+        from dataclasses import replace
+        converted = replace(self.comp, id="converted", sources=(Source("convert", tool="convert_x.py", args=()),))
+        alone = []
+
+        @contextlib.contextmanager
+        def exclusive(task, drop=False):
+            alone.append(drop)
+            yield
+
+        self.manager.exclusive = exclusive
+        with mock.patch.multiple(models, COMPONENTS=(converted,), BY_ID={converted.id: converted}), \
+                mock.patch.object(self.manager, "_run", side_effect=Refused("convert_x.py stopped (exit 1)")):
+            task = self.manager.install(converted.id)
+            self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(alone, [True])
+
+
+class Robustness(ReviewDownloads):
+    """Review M7, M8, M9, M11, M14."""
+
+    def test_a_partial_file_longer_than_its_download_is_not_placed(self):
+        # M7: another process appended to the same partial file; this stream hashed right.
+        part = self.root / models.STAGING / "weights" / "x.part"
+        part.parent.mkdir(parents=True)
+        (self.root / models.STAGING / downloads.MARKER).touch()
+        part.write_bytes(BIG + b"extra")
+        with self.assertRaises(downloads.VerifyError):
+            self.manager._place(part, self.root / "Snap/weights/big.bin", len(BIG))
+        self.assertFalse((self.root / "Snap/weights/big.bin").exists())
+        self.assertFalse(part.exists())
+
+    def test_one_process_at_a_time_installs_a_component(self):
+        # M7: a second manager (another server, the command line) on the same directory.
+        other = Manager(self.root, endpoint=self.hub.endpoint, keep_free=0, timeout=10)
+        with other._lock("weights"):
+            task = self.finish(self.manager.install("weights"))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("another z-image-consumer", task.error)
+        self.assertFalse(Registry(self.root).available("weights"))
+        task = self.finish(self.manager.install("weights"))  # once it is released
+        self.assertEqual(task.status, "done", task.error)
+
+    def test_the_retries_count_again_after_progress(self):
+        # M8: four drops in one file, each after some progress, with three retries.
+        self.manager.retries = 3
+        self.manager._retry = Downloads._fast_retry(self, self.manager._retry)
+        self.hub.cut = {}
+        cuts = iter([len(BIG) // 5] * 4)
+        real = self.hub.server.RequestHandlerClass.do_GET
+
+        def do_get(handler):
+            if handler.path.endswith("weights/big.bin"):
+                self.hub.cut["weights/big.bin"] = next(cuts, None)
+                if self.hub.cut["weights/big.bin"] is None:
+                    del self.hub.cut["weights/big.bin"]
+            return real(handler)
+
+        with mock.patch.object(self.hub.server.RequestHandlerClass, "do_GET", do_get):
+            task = self.finish(self.manager.install("weights"))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual((self.root / "Snap/weights/big.bin").read_bytes(), BIG)
+
+    def test_a_stopped_tool_takes_its_children_and_the_pipe_does_not_hang(self):
+        # M9: a tool whose child keeps the output pipe open.
+        task = downloads.Task("triton", "triton")
+        script = ("import subprocess, sys, time; "
+                  "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                  "print('started', flush=True); time.sleep(60)")
+        started = time.monotonic()
+        with self.assertRaises(Refused):
+            self.manager._run(task, [sys.executable, "-c", script], timeout=2)
+        self.assertLess(time.monotonic() - started, 15)
+
+    def test_staging_of_an_available_component_is_removed(self):
+        # M11: a server closed after the import, before its clean-up.
+        self.finish(self.manager.install("weights"))
+        left = self.root / models.STAGING / "weights" / "leftover.safetensors"
+        left.parent.mkdir(parents=True)
+        left.write_bytes(b"6.2 GB, in short")
+        partial = self.root / models.STAGING / "more" / "more__big2.bin.part"
+        partial.parent.mkdir(parents=True)
+        partial.write_bytes(BIG2[:1000])
+        Manager(self.root, endpoint=self.hub.endpoint, keep_free=0)  # the next start
+        self.assertFalse(left.parent.exists())
+        self.assertTrue(partial.exists())  # "more" is not installed: its partial file is kept to resume
+
+    def test_only_the_files_checked_now_are_called_verified(self):
+        # M14: a file kept from before (recorded as done) is not hashed by this install.
+        self.finish(self.manager.install("weights"))
+        record = Registry(self.root).records()["weights"]
+        self.assertIsNotNone(record["verified"])
+        self.assertIn("verified", record["files"]["Snap/weights/big.bin"])
+        # As if the component were incomplete for another reason, with its file kept.
+        with mock.patch.object(self.manager, "_recorded_snapshot_files", return_value={"Snap/weights/big.bin"}), \
+                mock.patch.object(Registry, "available", lambda registry, id_: id_ == "base"):
+            task = self.finish(self.manager.install("weights"))
+        self.assertEqual(task.status, "done", task.error)
+        record = Registry(self.root).records()["weights"]
+        self.assertIsNone(record["verified"])
+        self.assertNotIn("verified", record["files"]["Snap/weights/big.bin"])
+
+
+class TritonWithoutUv(unittest.TestCase):
+    """Review M10: a uv environment has no pip; without uv the install says how to fix it."""
+
+    def test_no_uv_and_no_pip_is_said(self):
+        with mock.patch.object(triton_setup, "find_uv", return_value=None), \
+                mock.patch.object(triton_setup, "has_pip", return_value=False):
+            with self.assertRaises(ValueError) as refused:
+                triton_setup.install_command("triton-windows==3.9.0.post30", python="PY")
+        self.assertIn("uv not found", str(refused.exception))
+
+    def test_pip_is_used_when_there_is_pip(self):
+        with mock.patch.object(triton_setup, "find_uv", return_value=None), \
+                mock.patch.object(triton_setup, "has_pip", return_value=True):
+            self.assertEqual(triton_setup.install_command("t==1", python="PY"), ["PY", "-m", "pip", "install", "t==1"])

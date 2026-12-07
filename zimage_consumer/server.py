@@ -199,10 +199,12 @@ class App:
         self._models_idle = idle
 
     @contextlib.contextmanager
-    def exclusive(self, task, gpu=False):
+    def exclusive(self, task, drop=False):
         """For a task of the manager: waits until no image is being made or queued, then
-        keeps new images waiting until it is done. ``gpu``: the engine's weights leave the
-        GPU first (the Triton test, the measure). Cancelling the task stops the wait."""
+        keeps new images waiting until it is done. ``drop``: the engine's runtime is dropped
+        first, its weights on the GPU and its pinned RAM cache (the Triton test, the measure,
+        and the RAM-heavy steps: conversions, the bf16 cast, the ConvRot import). Cancelling
+        the task stops the wait."""
         from .downloads import Cancelled as TaskCancelled
         said = False
         while True:
@@ -222,7 +224,7 @@ class App:
                 self.manager.changed()
         try:
             engine = self.engine
-            if gpu and engine is not None:
+            if drop and engine is not None:
                 with engine.lock:
                     engine.drop_runtime()
             yield

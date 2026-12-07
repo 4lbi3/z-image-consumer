@@ -36,8 +36,6 @@ import time
 
 import torch
 from huggingface_hub import HfApi, hf_hub_download
-from safetensors import safe_open
-from safetensors.torch import save_file
 
 REPO = "Tongyi-MAI/Z-Image-Turbo"
 REVISION = "f332072aa78be7aecdf3ee76d5c247082da564a6"
@@ -150,26 +148,78 @@ def complete_offline(output, manifest):
             and all(still_done(output, name, record) for name, record in files.items()))
 
 
+def read_safetensors_header(path):
+    """(header as a dict in file order, offset of the data) of a safetensors file."""
+    with open(path, "rb") as handle:
+        size = int.from_bytes(handle.read(8), "little")
+        if not 2 <= size <= 100 << 20:
+            raise SystemExit(f"{path}: not a safetensors file (header of {size} bytes)")
+        header = json.loads(handle.read(size))
+    return header, 8 + size
+
+
+def safetensors_header(tensors, metadata=None):
+    """The header bytes ``safetensors.torch.save_file`` writes for ``tensors``, a list of
+    (name, dtype, shape, nbytes) of one dtype: the tensors in name order, their data in
+    the same order, compact JSON, padded with spaces to a multiple of 8, after its length
+    (little-endian u64). Checked against save_file (tests/test_models.py) and against the
+    bf16 shards of the snapshot."""
+    entries = {"__metadata__": metadata} if metadata is not None else {}
+    offset = 0
+    for name, dtype, shape, nbytes in sorted(tensors):
+        entries[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [offset, offset + nbytes]}
+        offset += nbytes
+    text = json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    text += b" " * ((8 - len(text) % 8) % 8)
+    return len(text).to_bytes(8, "little") + text
+
+
 def convert_shard(local, target, manifest):
-    converted = {}
-    with safe_open(local, framework="pt") as shard:
-        metadata = shard.metadata()
-        for key in shard.keys():
-            original = shard.get_tensor(key)
-            if original.dtype != torch.float32:
-                raise SystemExit(f"{key}: unexpected dtype {original.dtype}")
-            cast = original.to(torch.bfloat16)
-            manifest["transformer_tensors"][key] = {
-                "shape": list(original.shape),
-                "float32_sha256": tensor_sha256(original),
-                "bfloat16_sha256": tensor_sha256(cast),
-            }
-            converted[key] = cast
-            del original
+    """A float32 shard cast to bf16 (``Tensor.to(torch.bfloat16)``), one tensor at a time:
+    the bytes ``save_file`` would write for the whole dict of cast tensors, with about one
+    tensor in memory instead of the shard and its copy (a 10 GB float32 shard held 5 GB of
+    bf16 tensors and save_file's bytes of them: 11.9 GiB at the 0.2.0 laptop acceptance).
+    The tensors are read with plain file reads, not a memory map: the shard's pages do not
+    stay in the process's working set."""
+    header, data_start = read_safetensors_header(local)
+    metadata = header.pop("__metadata__", None)
+    for key, info in header.items():
+        if info["dtype"] != "F32":
+            raise SystemExit(f"{key}: unexpected dtype {info['dtype']}")
+    names = sorted(header)
+    shapes = {key: header[key]["shape"] for key in names}
+    out = safetensors_header([(key, "BF16", shapes[key], 2 * _numel(shapes[key])) for key in names], metadata)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
-    save_file(converted, str(temporary), metadata=metadata)
-    os.replace(temporary, target)
+    try:
+        with open(local, "rb") as source, open(temporary, "wb") as handle:
+            handle.write(out)
+            for key in names:
+                start, end = header[key]["data_offsets"]
+                source.seek(data_start + start)
+                raw = bytearray(end - start)
+                if source.readinto(raw) != len(raw):
+                    raise SystemExit(f"{key}: the shard is truncated")
+                original = torch.frombuffer(raw, dtype=torch.float32).reshape(shapes[key]) if raw else \
+                    torch.empty(shapes[key], dtype=torch.float32)
+                cast = original.to(torch.bfloat16)
+                manifest["transformer_tensors"][key] = {
+                    "shape": list(shapes[key]),
+                    "float32_sha256": hashlib.sha256(raw).hexdigest(),
+                    "bfloat16_sha256": tensor_sha256(cast),
+                }
+                handle.write(cast.contiguous().reshape(-1).view(torch.uint8).numpy().tobytes())
+                del raw, original, cast
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _numel(shape):
+    count = 1
+    for dimension in shape:
+        count *= dimension
+    return count
 
 
 def main():

@@ -11,7 +11,9 @@ download manager (``zimage_consumer/downloads.py``) puts a file there only after
 size and SHA-256 were checked, and writes the file that completes a component (an
 index, or a conversion tool's marker) last, so a component is never seen half
 installed. The checks here read sizes and headers, never whole files: they run at
-every start and after every download. ``verify`` hashes the files, on request.
+every start and after every download. ``verify`` hashes the files, on request; a
+component whose files Verify found wrong is recorded as **damaged** and is not available
+until Install repairs it (docs/models.md).
 
 Nothing here imports torch: the registry is read before anything touches the GPU.
 """
@@ -290,12 +292,25 @@ class Registry:
     def path(self, file):
         return self.root / (file.path if isinstance(file, File) else file)
 
-    def available(self, id_):
+    def complete(self, id_):
+        """Its files complete in their final place (sizes and headers)."""
         comp = component(id_)
         try:
             return bool(_CHECKS[comp.kind](self, comp))
         except (OSError, ValueError, KeyError, TypeError):
             return False
+
+    def damaged(self, records=None):
+        """{component id: {path: problem}} of the components a Verify found wrong, until
+        an Install repairs them."""
+        records = self.records() if records is None else records
+        return {id_: record["damaged"] for id_, record in records.items()
+                if id_ in BY_ID and isinstance(record, dict) and record.get("damaged")}
+
+    def available(self, id_):
+        """Complete, and not found damaged by a Verify."""
+        component(id_)
+        return id_ not in self.damaged() and self.complete(id_)
 
     def installed(self):
         """The ids of the available components."""
@@ -311,21 +326,23 @@ class Registry:
     def state(self, id_, installed=None):
         comp = component(id_)
         installed = self.installed() if installed is None else installed
+        record = self.records().get(comp.id, {})
+        damaged = sorted(record.get("damaged") or ())
         if comp.id in installed:
             status = "available"
-        elif self.partial_bytes(comp) or any(self.path(f).exists() for f in comp.files
-                                             if not f.path.startswith(STAGING)):
+        elif damaged or self.partial_bytes(comp) or any(self.path(f).exists() for f in comp.files
+                                                        if not f.path.startswith(STAGING)):
             status = "partial"
         else:
             status = "missing"
         source = source_of(comp)
-        record = self.records().get(comp.id, {})
         return {"id": comp.id, "title": comp.title, "pack": comp.pack, "role": comp.role, "kind": comp.kind,
                 "state": status, "disk_bytes": comp.disk_bytes, "download_bytes": download_bytes(comp),
                 "partial_bytes": self.partial_bytes(comp), "source": source.describe(),
                 "requires": list(source.requires), "needs": list(comp.needs), "note": comp.note,
                 "planner": comp.kind in PLANNER_KINDS or comp.kind is None, "usable": self.usable(comp),
-                "verified": record.get("verified"), "installed_at": record.get("installed")}
+                "verified": record.get("verified"), "installed_at": record.get("installed"),
+                "damaged": damaged}
 
     # ---- packs ----
 
@@ -664,24 +681,51 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
     """The complete weights the planner may choose from, wherever they are (the engine's
     own directories, which the command line may point elsewhere than the registry).
     ConvRot is listed when complete; whether Triton lets the planner use it is the
-    caller's to check."""
+    caller's to check.
+
+    A component the model manager recorded as damaged (a Verify found a file wrong,
+    ``Registry.damaged``) is left out even when its files look complete: none when the
+    base files are damaged."""
     from . import budget
     snapshot = Path(snapshot)
     fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(snapshot) + "-fp8")
     lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(snapshot) + "-lossless")
     convrot_dir = Path(convrot_dir) if convrot_dir else Path(str(snapshot) + "-convrot")
     found = Weights()
-    if int8_component(convrot_dir / "transformer", rotate=256) is not None:
+    damaged = damaged_directories(snapshot.parent)
+    if _resolved(snapshot) in damaged:
+        return found
+
+    def usable(directory):
+        return directory is not None and _resolved(directory) not in damaged
+
+    if usable(int8_component(convrot_dir / "transformer", rotate=256)):
         found.dit["convrot"] = convrot_dir / "transformer"
     for role, name in ROLES.items():
         kinds = getattr(found, role)
-        if bf16_component(snapshot, name):
+        if bf16_component(snapshot, name) and usable(snapshot / name):
             kinds["bf16"] = snapshot / name
-        if lossless and (directory := budget.lossless_component(snapshot, lossless_dir, name)) is not None:
+        if lossless and usable(directory := budget.lossless_component(snapshot, lossless_dir, name)):
             kinds["lossless"] = directory
-        if (directory := budget.fp8_component(snapshot, fp8_dir, name)) is not None:
+        if usable(directory := budget.fp8_component(snapshot, fp8_dir, name)):
             kinds["fp8"] = directory
     return found
+
+
+def _resolved(path):
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return Path(path).absolute()
+
+
+def damaged_directories(models_dir):
+    """The directories of the components recorded as damaged in ``models_dir``."""
+    try:
+        registry = Registry(models_dir)
+        return {_resolved(registry.path(BY_ID[id_].directory)) for id_ in registry.damaged()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
 
 def bf16_component(snapshot, name):
