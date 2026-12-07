@@ -286,6 +286,14 @@ class ConvRotRepair(unittest.TestCase):
                 self.assertTrue(self.offered())
         self.assertEqual(self.fx.finish(self.manager.verify(self.component.id)).status, "done")
 
+    def test_without_records_a_missing_config_is_not_offered(self):
+        """The manager's record no longer guards it: the runtime's own check does."""
+        self.manager.registry.update(lambda data: data.pop(self.component.id))
+        self.fx.config.unlink()
+        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256))
+        self.assertFalse(self.offered())
+        self.assertIsNone(self.fx.engine().convrot)
+
     def test_without_records_a_wrong_config_is_found_against_the_snapshots(self):
         self.manager.registry.update(lambda data: data.pop(self.component.id))
         self.fx.config.write_text("{}", encoding="utf-8")
