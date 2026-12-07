@@ -156,6 +156,29 @@ class ConvRotRepair(unittest.TestCase):
         verified = self.fx.finish(self.manager.verify(self.component.id))
         self.assertEqual(verified.status, "done", verified.error)
 
+    def recorded(self):
+        return self.manager.registry.records()[self.component.id]["files"]
+
+    def test_the_record_holds_the_digests_of_the_files_the_import_made(self):
+        """A local repair that gives up leaves no digest behind: every file is recorded
+        with the digest of its bytes on the disk after the import, for any shard."""
+        for shard in self.shards:
+            with self.subTest(shard.name):
+                data = bytearray(shard.read_bytes())
+                data[-1] ^= 1
+                shard.write_bytes(data)
+                self.fx.config.unlink()
+                task = self.install()
+                self.assertEqual(task.status, "done", task.error)
+                self.assertTrue(any("does not match its record" in line for line in task.log))
+                recorded = self.recorded()
+                for file in self.component.files:
+                    if file.path.startswith(models.STAGING):
+                        continue
+                    path = self.manager.registry.path(file)
+                    self.assertEqual(recorded[file.path]["sha256"], models.file_sha256(path), file.path)
+                self.assertTrue(self.manager.registry.verify(self.component.id)["ok"])
+
     def test_metadata_repair_fits_without_room_for_a_full_import(self):
         content = self.fx.config.read_bytes()
         self.fx.config.unlink()

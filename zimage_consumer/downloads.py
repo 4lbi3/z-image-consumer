@@ -606,7 +606,13 @@ class Manager:
         the marker must be there and match their records (the digests recorded at the
         install, or the marker's per-tensor digests), and a file written must match its
         own record when there is one. Otherwise False: the whole import runs again (6.2 GB
-        downloaded and 7 GB of RAM, for a 473-byte file)."""
+        downloaded and 7 GB of RAM, for a 473-byte file).
+
+        The digests it reads and the files it checks stay its own until it succeeds: a
+        repair that gives up leaves the task's records as they were, and the files the
+        import then writes are hashed and recorded as made (re-review of 0.2.0, finding 2:
+        the digest of a damaged shard, read here, was recorded for the shard the import
+        had just made again, and the next Verify moved that sound shard aside)."""
         own = ("config.json", Path(models.TRANSFORMER_INDEX).name)
         made = [f for f in comp.files if not f.path.startswith(STAGING)]
         missing = [f for f in made if not self.registry.path(f).is_file()]
@@ -616,6 +622,7 @@ class Manager:
         recorded = self.registry.records().get(comp.id, {}).get("files", {})
         tensors = models._marker_tensors(directory / models.MARKERS[comp.kind])
         shards = [f for f in made if f.path.endswith(".safetensors")]
+        digests, checked = {}, set()  # the task's only once the repair succeeds
 
         def seen(count):
             task.file_done += count
@@ -631,7 +638,7 @@ class Manager:
             if expected:
                 actual = models.file_sha256(path, progress=seen, cancelled=task.cancel.is_set)
                 ok = actual == expected
-                task.digests[file.path] = actual
+                digests[file.path] = actual
             elif file in shards:
                 problem, unknown = models.tensor_digests(path, tensors, progress=seen, cancelled=task.cancel.is_set)
                 ok = problem is None and not unknown
@@ -640,7 +647,7 @@ class Manager:
             if not ok:
                 task.log.append(f"{file.path} does not match its record: the import runs again")
                 return False
-            task.checked.add(file.path)
+            checked.add(file.path)
         task.phase = "install"
         for file in missing:
             path = self.registry.path(file)
@@ -659,10 +666,12 @@ class Manager:
                 os.replace(written, path)
             finally:
                 _unlink(written)
-            task.digests[file.path] = digest
+            digests[file.path] = digest
             if expected:
-                task.checked.add(file.path)
+                checked.add(file.path)
             task.log.append(f"{file.path}: written again")
+        task.digests.update(digests)
+        task.checked |= checked
         return True
 
     def _install_import(self, task, comp, source):
