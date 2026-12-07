@@ -250,6 +250,53 @@ class ConvRotRepair(unittest.TestCase):
         weights = models.planner_weights(self.manager.registry.snapshot)
         self.assertNotIn("convrot", weights.dit)
 
+    def offered(self):
+        return "convrot" in models.planner_weights(self.manager.registry.snapshot).dit
+
+    def test_completeness_without_the_index_comes_from_the_marker_or_the_record(self):
+        self.assertTrue(self.offered())
+        self.fx.index.unlink()  # every shard there: the record still lists the index
+        self.assertFalse(self.manager.registry.available(self.component.id))
+        self.assertFalse(self.offered())
+        # No record (an import made before the manager kept them): the marker's tensors.
+        self.manager.registry.update(lambda data: data.pop(self.component.id))
+        self.assertTrue(self.offered())  # complete as the runtime sees it
+        self.shards[-1].unlink()
+        self.assertFalse(self.offered())
+        self.assertIsNone(models.int8_component(self.fx.directory, rotate=256))
+
+    def test_a_config_without_the_inventorys_keys_is_unavailable_and_repaired(self):
+        content = self.fx.config.read_bytes()
+        registry = self.manager.registry
+        for broken in ({}, {"dim": 256, "n_heads": 2, "n_layers": 1}, {"n_layers": 1, "n_refiner_layers": "0"}):
+            with self.subTest(broken):
+                self.fx.config.write_text(json.dumps(broken), encoding="utf-8")
+                self.assertFalse(registry.available(self.component.id))
+                self.assertEqual(registry.state(self.component.id)["state"], "partial")  # Repair, from the page
+                self.assertFalse(self.offered())
+                stub = self.fx.engine()  # the engine builds without it, rather than failing on the key
+                self.assertIsNone(stub.convrot)
+                self.fx.hub.ranges.clear()
+                with mock.patch.object(self.manager, "free_bytes", return_value=10_000):
+                    task = self.install()  # written again here, at its own cost
+                self.assertEqual(task.status, "done", task.error)
+                self.assertEqual(self.fx.hub.ranges, [])
+                self.assertEqual(self.fx.config.read_bytes(), content)
+                self.assertTrue(registry.available(self.component.id))
+                self.assertTrue(self.offered())
+        self.assertEqual(self.fx.finish(self.manager.verify(self.component.id)).status, "done")
+
+    def test_without_records_a_wrong_config_is_found_against_the_snapshots(self):
+        self.manager.registry.update(lambda data: data.pop(self.component.id))
+        self.fx.config.write_text("{}", encoding="utf-8")
+        self.assertFalse(self.manager.registry.available(self.component.id))
+        self.assertFalse(self.offered())
+        self.fx.hub.ranges.clear()
+        task = self.install()
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.fx.hub.ranges, [])
+        self.assertTrue(self.offered())
+
 
 if __name__ == "__main__":
     unittest.main()

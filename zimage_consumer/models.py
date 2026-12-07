@@ -174,6 +174,9 @@ COMFY_FILE = "split_files/diffusion_models/z_image_turbo_int8_convrot.safetensor
 # snapshot's transformer config, copied, and the index made from the shards' headers.
 CONVROT_OWN = ("config.json", Path(TRANSFORMER_INDEX).name)
 INDEX_ESTIMATE = 10**6  # bytes an index written again may take, when none was recorded
+# What the engine's inventory reads in a transformer's config.json (budget.Inventory):
+# a config without them is not a usable component (re-review of 0.2.0, finding 4).
+TRANSFORMER_CONFIG_KEYS = ("n_layers", "n_refiner_layers")
 COMFY_SHA256 = "be517ebd47c912a5626a588e1aeea43e6be4a43c0cdcd2b48a2a780d9f358635"
 
 
@@ -860,16 +863,25 @@ def _check_convrot(registry, comp):
 def int8_component(directory, rotate=None):
     """A complete W8A8 directory (tools/convert_int8.py or tools/import_comfy_int8.py):
     ``CONVERSION_INT8.json`` (written last) with the rotation asked for, its
-    ``config.json`` (the inventory reads it), and every shard of the index there with a
-    readable header. None otherwise."""
+    ``config.json`` with what the inventory reads (``TRANSFORMER_CONFIG_KEYS``), every
+    tensor the marker records in the shards there, and every shard of the index there
+    with a readable header. None otherwise.
+
+    Without the index, the shards that remain are not the measure of completeness: the
+    marker lists every tensor the tool wrote (re-review of 0.2.0, finding 4: with the
+    index and one shard removed the planner still offered ConvRot)."""
     from .weights import index_directory
     directory = Path(directory)
     try:
         record = json.loads((directory / "CONVERSION_INT8.json").read_text(encoding="utf-8"))
         if rotate is not None and (record.get("policy") or {}).get("rotate") != rotate:
             return None
-        json.loads((directory / "config.json").read_text(encoding="utf-8"))
+        if not transformer_config_ok(json.loads((directory / "config.json").read_text(encoding="utf-8"))):
+            return None
         refs = index_directory(directory, packed=False)
+        tensors = record.get("tensors")
+        if isinstance(tensors, dict) and any(name not in refs for name in tensors):
+            return None
         for index in directory.glob("*.index.json"):
             weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
             if any(name not in refs or Path(refs[name].path).name != shard for name, shard in weight_map.items()):
@@ -877,6 +889,14 @@ def int8_component(directory, rotate=None):
     except (OSError, ValueError, KeyError, AttributeError):
         return None
     return directory if refs else None
+
+
+def transformer_config_ok(config):
+    """A transformer config the engine's inventory can read: the layer counts it needs,
+    as non-negative integers."""
+    return isinstance(config, dict) and all(
+        isinstance(config.get(key), int) and not isinstance(config.get(key), bool) and config[key] >= 0
+        for key in TRANSFORMER_CONFIG_KEYS)
 
 
 def int8_index_bytes(directory, shards):
@@ -915,6 +935,8 @@ def _convrot_own_file(registry, comp, path):
         if path.name == "config.json":
             if data != json.loads((registry.snapshot / "transformer" / "config.json").read_text(encoding="utf-8")):
                 return "differs from the snapshot's transformer config"
+            if not transformer_config_ok(data):
+                return f"lacks {', '.join(TRANSFORMER_CONFIG_KEYS)}"
             return None
         shards = [Path(f.path).name for f in comp.files
                   if f.path.endswith(".safetensors") and not f.path.startswith(STAGING)]
@@ -949,7 +971,8 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
     """The complete weights the planner may choose from, wherever they are (the engine's
     own directories, which the command line may point elsewhere than the registry).
     ConvRot is listed when complete; whether Triton lets the planner use it is the
-    caller's to check.
+    caller's to check. ConvRot imported by the model manager must also hold every file
+    the manager recorded for it (``managed_complete``).
 
     A component the model manager recorded as damaged (a Verify found a file wrong,
     ``Registry.damaged``) is left out even when its files look complete: none when the
@@ -967,7 +990,7 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
     def usable(directory):
         return directory is not None and _resolved(directory) not in damaged
 
-    if usable(int8_component(convrot_dir / "transformer", rotate=256)):
+    if usable(int8_component(convrot_dir / "transformer", rotate=256)) and             managed_complete(snapshot.parent, convrot_dir / "transformer"):
         found.dit["convrot"] = convrot_dir / "transformer"
     for role, name in ROLES.items():
         kinds = getattr(found, role)
@@ -985,6 +1008,25 @@ def _resolved(path):
         return Path(path).resolve()
     except OSError:
         return Path(path).absolute()
+
+
+def managed_complete(models_dir, directory):
+    """Whether ``directory``, when it is the directory of a component the model manager
+    installed in ``models_dir``, holds every file its record lists. True for a directory
+    the manager did not install (the command line's own), or with no record."""
+    try:
+        registry = Registry(models_dir)
+        target = _resolved(directory)
+        records = registry.records()
+        for comp in COMPONENTS:
+            files = (records.get(comp.id) or {}).get("files") if isinstance(records.get(comp.id), dict) else None
+            if not isinstance(files, dict) or _resolved(registry.path(comp.directory)) != target:
+                continue
+            if any(not registry.path(name).is_file() for name in files if not name.startswith(STAGING)):
+                return False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return True
 
 
 def damaged_directories(models_dir):
