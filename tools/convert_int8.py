@@ -95,8 +95,8 @@ def main():
     parser.add_argument("--outliers", type=int, default=0, help="decompose w2 with this many channels")
     args = parser.parse_args()
     spec = parse_policy(args.policy)
-    if spec.get("fake") or spec.get("outliers"):
-        raise SystemExit("fake= is a simulated diagnosis; give outliers with --outliers")
+    if spec.get("fake") or spec.get("outliers") or spec.get("act_group"):
+        raise SystemExit("fake= and act_group= are not conversions; give outliers with --outliers")
     policy = policy_from(spec)
     groups = args.groups.split(",") if args.groups else None
     scales = {}

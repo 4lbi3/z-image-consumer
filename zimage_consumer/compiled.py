@@ -240,6 +240,8 @@ def parse_policy(text):
             if kind not in FAKES or (n and not n.isdigit()) or (kind == "weight" and n):
                 raise ValueError(f"fake {value!r}")
             spec["fake"] = value
+        elif key == "act_group":  # a run-time choice (docs/group-scales.md), not the file's
+            spec["act_group"] = int(value)
         elif key == "fake_on":
             spec["fake_on"] = [SHORT.get(v, v) for v in value.split(",") if v]
         else:
@@ -327,7 +329,7 @@ def _linear_w8a8(x, weight, scale):
     return y.reshape(*shape[:-1], weight.shape[0])
 
 
-def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False, observe=None):
+def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=False, observe=None, act_group=0):
     """The computation of one modulated ``ZImageTransformerBlock`` (diffusers 0.43, no
     per-token modulation) as a function of its inputs and weights. Each Linear is W8A8
     when its scale is given, bf16 when it is None (``mode`` is kept for the callers).
@@ -336,9 +338,20 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
     ``attention(q, k, v, mask)``: q, k, v of shape (batch, heads, tokens, head_dim);
     default ``F.scaled_dot_product_attention``, as diffusers' native backend calls it.
     ``real_rope``: ``freqs_cis`` is given as ``view_as_real(freqs_cis)`` and the rotation
-    is computed with real numbers (``_rope_real``)."""
+    is computed with real numbers (``_rope_real``).
+    ``act_group``: the int8 Linears take one activation scale per token and per that many
+    input channels (``group_gemm``, docs/group-scales.md) instead of one per token."""
     rope = _rope_real if real_rope else _rope
     linear = _linear
+    if act_group:
+        from zimage_consumer import group_gemm
+        if act_group != group_gemm.GROUP:
+            raise ValueError(f"act_group {act_group}: only {group_gemm.GROUP}")
+
+        def linear(x, weight, scale, index=None, outlier=None):
+            if scale is not None and index is None and weight.dtype == torch.int8:
+                return group_gemm.linear_w8a8_group(x, weight, scale)
+            return _linear(x, weight, scale, index, outlier)
     see = observe or (lambda group, x: None)
     attend = attention or (lambda q, k, v, mask: F.scaled_dot_product_attention(q, k, v, attn_mask=mask))
 
@@ -422,12 +435,14 @@ class CompiledBlocks:
     calls that compiled (dynamo and inductor, the first run included)."""
 
     def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
-                 simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0):
+                 simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0,
+                 act_group=0):
         if mode not in MODES:
             raise ValueError(mode)
         if (simulate or probe) and mode != "w8a8":
             raise ValueError("simulate and probe are W8A8 measurements")
         self.mode, self.sage, self.real_rope = mode, sage, real_rope
+        self.act_group = act_group  # docs/group-scales.md
         self.recompile_limit = recompile_limit
         self.policy = policy or (lambda name, linear: mode == "w8a8")
         self.simulate, self.smoothing, self.probe, self.calibrate = simulate, smoothing or {}, probe, calibrate
@@ -478,7 +493,8 @@ class CompiledBlocks:
             torch._dynamo.config.accumulated_recompile_limit, 8 * self.recompile_limit)
         attention = block.attention
         function = make_block_function(attention.heads, block.attention_norm1.eps, attention.norm_q.eps, self.mode,
-                                       sage_attention() if self.sage else None, self.real_rope)
+                                       sage_attention() if self.sage else None, self.real_rope,
+                                       act_group=self.act_group)
 
         def backend(graph, example_inputs):
             self.compiles += 1
@@ -592,7 +608,8 @@ class CompiledBlocks:
             attention = block.attention
             self.eager_function = make_block_function(attention.heads, block.attention_norm1.eps,
                                                       attention.norm_q.eps, self.mode,
-                                                      observe=self._observe if self.calibrate else None)
+                                                      observe=self._observe if self.calibrate else None,
+                                                      act_group=self.act_group)
         self.eager_calls += 1
         self._current = block_name(block)
         return self.eager_function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block))
@@ -602,4 +619,4 @@ class CompiledBlocks:
                 "compile_seconds": round(self.seconds, 2), "calls": self.calls, "eager_calls": self.eager_calls,
                 "tokens": {str(k): v for k, v in sorted(self.shapes.items())},
                 "patterns": len(self.patterns), "simulate": self.simulate, "smoothed_blocks": len(self.smoothing),
-                "outlier_blocks": len(self.outliers), "outlier_k": self.outlier_k}
+                "outlier_blocks": len(self.outliers), "outlier_k": self.outlier_k, "act_group": self.act_group}
