@@ -121,10 +121,10 @@ under the budget).
 
 ## Disk
 
-97.86 GB free before the clone; 67.61 GB with both packs, the FP8 transformer, the clone's
-`.venv` and the raw logs. Deleting the clone (36.7 GB of files, its `.venv` mostly hard
-links into uv's cache) and the raw logs freed the amount given in the report of this run
-(`zic-notes/accept-020.md`).
+97.86 GB free before the clone; 67.60 GB with both packs, the FP8 transformer, the clone's
+`.venv` and the raw logs. Deleting the clone (its models, `.venv` and outputs) freed
+33.14 GB: 100.74 GB free afterwards (more than at the start: the page file shrank
+meanwhile). The `.venv` is mostly hard links into uv's cache, so it freed little.
 
 ## Files
 
