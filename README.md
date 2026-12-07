@@ -327,6 +327,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/int8.md](docs/int8.md) | INT8 compute (W8A8) on one block of the laptop: eager PyTorch, sd.cpp, and torch.compile (compiled, it halves the block) |
 | [docs/compiled.md](docs/compiled.md) | Compiled transformer blocks streamed through the runtime: compiled W8A8 halves the 1024² image on the laptop but drifts further from exact than FP8 (prototype, not wired) |
 | [docs/w8a8-quality.md](docs/w8a8-quality.md) | W8A8 quality: per-Linear sensitivity and SmoothQuant; with w2, k, v in bf16 the compiled image is as close to exact as FP8 at 19.2 s against 29.3 s (prototype, not wired) |
+| [docs/w2-outliers.md](docs/w2-outliers.md) | `w2` back to int8: the static outlier decomposition is a no-go (the error is in the per-token activation scales); per-128-channel activation scales on every Linear simulate at 0.038 against the finalist's 0.054, kernel not written (prototype, not wired) |
 
 ## Roadmap
 

@@ -31,6 +31,11 @@ Each Linear chooses its arithmetic by its weight: with a scale, W8A8; without, b
 converted file may keep some Linears in bf16 (``policy``, docs/w8a8-quality.md); every
 distinct pattern of int8 and bf16 Linears is one more graph per token count.
 
+``w2`` may be decomposed (LLM.int8's split, with a fixed set of channels per block,
+``outlier_channels``): its ``k`` largest input channels, chosen offline from the
+calibration, go through a small bf16 product, and the rest through W8A8 with the
+token scales and the weight's row scales computed without them (docs/w2-outliers.md).
+
 SmoothQuant (``smoothing_scales``, ``smooth``) moves per-channel scales from the
 activations to the weights, folded into the preceding RMSNorm weight (q, k, v and w1,
 w3), the rows of v (out) and the rows of w3 (w2): free at run time.
@@ -105,9 +110,89 @@ def _linear_bf16(x, weight, scale=None):
     return F.linear(x, weight)
 
 
-def _linear(x, weight, scale):
-    """W8A8 when the weight has a scale (int8), bf16 otherwise."""
-    return F.linear(x, weight) if scale is None else _linear_w8a8(x, weight, scale)
+def _linear(x, weight, scale, index=None, outlier=None):
+    """W8A8 when the weight has a scale (int8), bf16 otherwise; decomposed when the
+    outlier channels ``index`` and their bf16 columns ``outlier`` are given."""
+    if scale is None:
+        return F.linear(x, weight)
+    if weight.dtype == torch.float32:
+        return _linear_fake(x, weight, scale.shape[0])
+    if index is None:
+        return _linear_w8a8(x, weight, scale)
+    return _linear_w8a8_split(x, weight, scale, index, outlier)
+
+
+def _linear_w8a8_split(x, weight, scale, index, outlier):
+    """W8A8 over the channels not in ``index`` plus bf16 over those in it, summed in
+    float32. ``weight`` (n, k) int8 has zeros in the ``index`` columns and its row
+    scales were computed without them; ``outlier`` (n, len(index)) bf16 holds those
+    columns. The token scales are taken over the other channels only."""
+    shape = x.shape
+    x2 = x.reshape(-1, shape[-1])
+    m = x2.shape[0]
+    if m < MIN_ROWS:
+        x2 = F.pad(x2, (0, 0, 0, MIN_ROWS - m))
+    rest = x2.index_fill(1, index, 0)
+    x_scale = (rest.abs().amax(dim=1, keepdim=True).float() / 127).clamp(min=2.0 ** -30)
+    xq = (rest.float() / x_scale).round().clamp(-127, 127).to(torch.int8)
+    y = torch._int_mm(xq, weight.t()).float() * x_scale * scale.view(1, -1)
+    y = (y + F.linear(x2.index_select(1, index), outlier).float()).to(torch.bfloat16)
+    if m < MIN_ROWS:
+        y = y[:m]
+    return y.reshape(*shape[:-1], weight.shape[0])
+
+
+def _linear_fake(x, weight, group):
+    """A diagnosis (``fake=`` of ``parse_policy``, simulate only): the input rounded to
+    int8 with one scale per token and per ``group`` consecutive channels (``group`` =
+    the width: per token; 0: not rounded), times the float32 ``weight`` (bf16 or
+    dequantized int8 values), in float32."""
+    x2 = x.float()
+    if group:
+        g = x2.unflatten(-1, (-1, group))
+        g_scale = (g.abs().amax(dim=-1, keepdim=True) / 127).clamp(min=2.0 ** -30)
+        x2 = ((g / g_scale).round().clamp(-127, 127) * g_scale).flatten(-2)
+    return F.linear(x2, weight).to(torch.bfloat16)
+
+
+FAKES = ("weight", "act", "w8a8", "wgroup")
+
+
+def fake_tensors(weight, fake):
+    """The ``(weight, scale)`` arguments of the diagnosis ``fake`` for a bf16 weight:
+    ``weight``: int8 weights (per row), bf16 activations; ``act``: int8 activations
+    (per token), bf16 weights; ``act-gN``: per token and N channels, bf16 weights;
+    ``w8a8-gN``: per token and N channels, int8 weights per row; ``wgroup-gN``: int8
+    weights per row and N columns, activations per token. The scale only carries the
+    activation group width, as its length (a shape, so the graph is specialized on it)."""
+    kind, _, n = fake.partition("-g")
+    width = weight.shape[1]
+    group = int(n) if n else width
+    if kind == "weight":
+        q, scale = quantize_rows(weight, chunk=2048)
+        return (q.float() * scale.view(-1, 1)).contiguous(), torch.empty(0, device=weight.device)
+    if kind == "act":
+        return weight.float(), torch.empty(group, device=weight.device)
+    if kind == "w8a8":
+        q, scale = quantize_rows(weight, chunk=2048)
+        return (q.float() * scale.view(-1, 1)).contiguous(), torch.empty(group, device=weight.device)
+    if kind == "wgroup":
+        q, scale = quantize_rows(weight.reshape(-1, group), chunk=2048 * (width // group))
+        return (q.float() * scale.view(-1, 1)).reshape(weight.shape), torch.empty(width, device=weight.device)
+    raise ValueError(fake)
+
+
+def outlier_channels(amax, k):
+    """The ``k`` input channels with the largest calibration maxima, ascending, int64."""
+    return torch.topk(amax.float(), k).indices.sort().values.to(torch.int64)
+
+
+def split_columns(weight, index):
+    """(int8 weight with zeros in the ``index`` columns, its row scales over the other
+    columns, the ``index`` columns in bf16)."""
+    w = weight.float().index_fill(1, index.to(weight.device), 0)
+    q, scale = quantize_rows(w, chunk=2048)
+    return q, scale, weight.index_select(1, index.to(weight.device)).to(torch.bfloat16).contiguous()
 
 
 def block_name(block):
@@ -132,8 +217,9 @@ LAYERS = 30
 
 
 def parse_policy(text):
-    """``linears=q,k;layers=0-4,29;refiners=0`` -> spec dict (every key optional: all
-    seven Linears, all 30 layers, the refiners quantized)."""
+    """``linears=q,k;layers=0-4,29;refiners=0;outliers=32`` -> spec dict (every key
+    optional: all seven Linears, all 30 layers, the refiners quantized, ``w2`` not
+    decomposed)."""
     spec = {}
     for part in filter(None, (text or "").split(";")):
         key, _, value = part.partition("=")
@@ -147,6 +233,15 @@ def parse_policy(text):
             spec["layers"] = layers
         elif key == "refiners":
             spec["refiners"] = value not in ("0", "no", "false")
+        elif key == "outliers":
+            spec["outliers"] = int(value)
+        elif key == "fake":
+            kind, _, n = value.partition("-g")
+            if kind not in FAKES or (n and not n.isdigit()) or (kind == "weight" and n):
+                raise ValueError(f"fake {value!r}")
+            spec["fake"] = value
+        elif key == "fake_on":
+            spec["fake_on"] = [SHORT.get(v, v) for v in value.split(",") if v]
         else:
             raise ValueError(f"policy key {key!r}")
     return spec
@@ -249,7 +344,7 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
 
     def block(x, attn_mask, freqs_cis, adaln_input,
               n_attn1, n_q, n_k, n_attn2, n_ffn1, n_ffn2, ada_w, ada_b,
-              wq, sq, wk, sk, wv, sv, wo, so, w1, s1, w3, s3, w2, s2):
+              wq, sq, wk, sk, wv, sv, wo, so, w1, s1, w3, s3, w2, s2, i2=None, o2=None):
         modulated = adaln_input is not None  # the context refiner has no modulation
         if modulated:
             mod = F.linear(adaln_input, ada_w, ada_b)
@@ -281,7 +376,7 @@ def make_block_function(heads, eps, qk_eps, mode, attention=None, real_rope=Fals
         see("ffn", h)
         gated = F.silu(linear(h, w1, s1)) * linear(h, w3, s3)
         see("w2", gated)
-        ff = _rms(linear(gated, w2, s2), n_ffn2, eps)
+        ff = _rms(linear(gated, w2, s2, i2, o2), n_ffn2, eps)
         return x + gate_mlp * ff if modulated else x + ff
 
     return block
@@ -327,7 +422,7 @@ class CompiledBlocks:
     calls that compiled (dynamo and inductor, the first run included)."""
 
     def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
-                 simulate=False, smoothing=None, probe=False, calibrate=False):
+                 simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0):
         if mode not in MODES:
             raise ValueError(mode)
         if (simulate or probe) and mode != "w8a8":
@@ -336,6 +431,11 @@ class CompiledBlocks:
         self.recompile_limit = recompile_limit
         self.policy = policy or (lambda name, linear: mode == "w8a8")
         self.simulate, self.smoothing, self.probe, self.calibrate = simulate, smoothing or {}, probe, calibrate
+        # Decomposed w2: block name -> outlier channels (simulate), or their count in the file.
+        self.outliers, self.outlier_k = outliers or {}, outlier_k
+        self.fake = None  # simulate: the diagnosis of fake_tensors for the quantized Linears
+        self.fake_on = None  # ... of these Linears only (None: all)
+        self._device_outliers = {}
         self.function = None
         self.eager_function = None  # the context refiners' (w8a8)
         self.compiles = 0
@@ -363,6 +463,11 @@ class CompiledBlocks:
                     torch.empty(n, k, dtype=torch.int8, device="meta"), requires_grad=False)
                 linear._parameters["weight_scale"] = torch.nn.Parameter(
                     torch.empty(n, dtype=torch.float32, device="meta"), requires_grad=False)
+                if linear_name == "feed_forward.w2" and self.outlier_k:
+                    linear._parameters["outlier_index"] = torch.nn.Parameter(
+                        torch.empty(self.outlier_k, dtype=torch.int64, device="meta"), requires_grad=False)
+                    linear._parameters["weight_outlier"] = torch.nn.Parameter(
+                        torch.empty(n, self.outlier_k, dtype=torch.bfloat16, device="meta"), requires_grad=False)
 
     def _compile(self, block):
         import torch._dynamo
@@ -394,6 +499,9 @@ class CompiledBlocks:
         for name in INT8_LINEARS:
             linear, _ = _owner(block, name + ".weight")
             values += [linear.weight, getattr(linear, "weight_scale", None)]
+        if not bf16:
+            w2 = block.feed_forward.w2
+            values += [getattr(w2, "outlier_index", None), getattr(w2, "weight_outlier", None)]
         return values
 
     def _simulated(self, block):
@@ -410,14 +518,24 @@ class CompiledBlocks:
             values += [block.adaLN_modulation[0].weight, block.adaLN_modulation[0].bias]
         else:
             values += [None, None]
+        split = [None, None]
         for linear in INT8_LINEARS:
             weight = smooth_one(linear, raw[linear], scales) if scales else raw[linear]
-            if self.policy(name, linear):
+            if self.policy(name, linear) and linear == "feed_forward.w2" and name in self.outliers:
+                if name not in self._device_outliers:
+                    self._device_outliers[name] = self.outliers[name].to(weight.device)
+                index = self._device_outliers[name]
+                q, scale, outlier = split_columns(weight, index)
+                values += [q, scale]
+                split = [index, outlier]
+            elif self.policy(name, linear) and self.fake and (self.fake_on is None or linear in self.fake_on):
+                values += list(fake_tensors(weight, self.fake))
+            elif self.policy(name, linear):
                 values += list(quantize_rows(weight, chunk=2048))
             else:
                 values += [weight.to(torch.bfloat16), None]
             del weight
-        return values
+        return values + split
 
     def install(self, blocks):
         for block in blocks:
@@ -483,4 +601,5 @@ class CompiledBlocks:
         return {"mode": self.mode, "sage": self.sage, "real_rope": self.real_rope, "compiles": self.compiles,
                 "compile_seconds": round(self.seconds, 2), "calls": self.calls, "eager_calls": self.eager_calls,
                 "tokens": {str(k): v for k, v in sorted(self.shapes.items())},
-                "patterns": len(self.patterns), "simulate": self.simulate, "smoothed_blocks": len(self.smoothing)}
+                "patterns": len(self.patterns), "simulate": self.simulate, "smoothed_blocks": len(self.smoothing),
+                "outlier_blocks": len(self.outliers), "outlier_k": self.outlier_k}

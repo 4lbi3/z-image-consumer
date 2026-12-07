@@ -10,8 +10,8 @@ every step (``logs/w8a8q/ref/<item>.pt``).
 ``calibrate``: the per-channel maxima of every Linear group's input, over items that
 are not evaluated (eager bf16), and the column maxima of the weights.
 
-``sweep``: per configuration (a policy, ``compiled.parse_policy``, and a smoothing
-``alpha``), per item:
+``sweep``: per configuration (a policy, ``compiled.parse_policy``, with ``outliers=K``
+for the decomposed ``w2`` of docs/w2-outliers.md, and a smoothing ``alpha``), per item:
 - teacher-forced: every step's transformer gets the exact run's inputs; the error is
   the relative L2 of its output (the velocity) against the exact output, per step;
 - with ``--free``, the free-running image too, and its PSNR and SSIM against exact;
@@ -21,6 +21,11 @@ are not evaluated (eager bf16), and the column maxima of the weights.
     python tools/w8a8_quality.py reference --items hanfu-512-s42
     python tools/w8a8_quality.py calibrate --items portrait-512-s42 --out logs/w8a8q/calibration.pt
     python tools/w8a8_quality.py sweep --items hanfu-512-s42 --config all: --config q-only:linears=q
+
+``time``: one block at the real shapes (random weights), compiled, per configuration:
+the median of its calls, on the GPU alone (no streaming).
+
+    python tools/w8a8_quality.py time --config all: --config "w2-32:linears=w2;outliers=32"
 """
 
 import argparse
@@ -39,8 +44,9 @@ sys.path.insert(0, str(REPO / "tools"))
 from compiled_probe import GiB, STEPS, corpus_items, gpu_state, plan_for  # noqa: E402
 import quality  # noqa: E402
 from zimage_consumer import budget  # noqa: E402
-from zimage_consumer.compiled import (GROUPS, INT8_LINEARS, CompiledBlocks, parse_policy,  # noqa: E402
-                                      policy_from, smoothing_scales)
+from zimage_consumer.compiled import (GROUPS, INT8_LINEARS, CompiledBlocks, make_block_function,  # noqa: E402
+                                      outlier_channels, parse_policy, policy_from, quantize_rows,
+                                      smoothing_scales, split_columns)
 from zimage_consumer.weights import read_header  # noqa: E402
 
 BLOCK_PREFIXES = ("layers.", "noise_refiner.", "context_refiner.")
@@ -198,6 +204,13 @@ def sweep(args):
             blocks.policy = policy_from(config["policy"])
             blocks.smoothing = scales_for(calibration, config["alpha"], config["groups"]) if calibration else {}
             blocks._device_scales = {}
+            k = config["policy"].get("outliers")
+            if k and calibration is None:
+                raise SystemExit("--calibration needed for outliers")
+            blocks.outliers = ({name: outlier_channels(act["w2"], k) for name, act in calibration["act"].items()}
+                               if k else {})
+            blocks._device_outliers = {}
+            blocks.fake, blocks.fake_on = config["policy"].get("fake"), config["policy"].get("fake_on")
         for item_id in args.items:
             item = items[item_id]
             compiles = blocks.compiles if blocks else 0
@@ -236,6 +249,61 @@ def sweep(args):
     print(json.dumps({"compiled": blocks.report() if blocks else None, "plan_layout": plan["layout"]}))
 
 
+def time_blocks(args):
+    """One block's compiled time per configuration, at the real shapes."""
+    dim, hidden, heads, tokens, device = 3840, 10240, 30, args.tokens, "cuda"
+    torch.manual_seed(0)
+    x = torch.randn(1, tokens, dim, dtype=torch.bfloat16, device=device)
+    angles = torch.randn(1, tokens, 64, device=device)
+    freqs = torch.view_as_real(torch.polar(torch.ones_like(angles), angles))
+    adaln = torch.randn(1, 256, dtype=torch.bfloat16, device=device)
+    norms = [torch.ones(n, dtype=torch.bfloat16, device=device) for n in (dim, 128, 128, dim, dim, dim)]
+    ada = [torch.randn(4 * dim, 256, dtype=torch.bfloat16, device=device) * 0.02,
+           torch.zeros(4 * dim, dtype=torch.bfloat16, device=device)]
+    shapes = {"attention.to_q": (dim, dim), "attention.to_k": (dim, dim), "attention.to_v": (dim, dim),
+              "attention.to_out.0": (dim, dim), "feed_forward.w1": (hidden, dim), "feed_forward.w3": (hidden, dim),
+              "feed_forward.w2": (dim, hidden)}
+    weights = {n: torch.randn(*s, dtype=torch.bfloat16, device=device) * 0.02 for n, s in shapes.items()}
+    function = torch.compile(make_block_function(heads, 1e-5, 1e-5, "w8a8", real_rope=True), dynamic=False)
+    results = []
+    for text in args.config:
+        config = parse_config(text)
+        policy, k = policy_from(config["policy"]), config["policy"].get("outliers")
+        tensors, split = list(norms) + ada, [None, None]
+        for linear in INT8_LINEARS:
+            w = weights[linear]
+            if policy("layers.0", linear) and linear == "feed_forward.w2" and k:
+                index = torch.randperm(hidden, device=device)[:k].sort().values
+                q, scale, outlier = split_columns(w, index)
+                tensors += [q, scale]
+                split = [index, outlier]
+            elif policy("layers.0", linear):
+                tensors += list(quantize_rows(w, chunk=2048))
+            else:
+                tensors += [w, None]
+        tensors += split
+        with torch.inference_mode():
+            for _ in range(5):
+                function(x, None, freqs, adaln, *tensors)
+            torch.cuda.synchronize()
+            times = []
+            for _ in range(args.calls):
+                start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                start.record()
+                function(x, None, freqs, adaln, *tensors)
+                end.record()
+                end.synchronize()
+                times.append(start.elapsed_time(end))
+        record = {"config": config["name"], "policy": config["policy"], "tokens": tokens,
+                  "block_ms_median": round(statistics.median(times), 2), "block_ms_min": round(min(times), 2),
+                  "gpu": gpu_state()}
+        results.append(record)
+        print(json.dumps({k: record[k] for k in ("config", "block_ms_median", "block_ms_min")}), flush=True)
+    with open(Path(args.out_dir) / args.results, "a", encoding="utf-8", newline="\n") as handle:
+        for record in results:
+            handle.write(json.dumps(record) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--snapshot", default="models/Z-Image-Turbo")
@@ -264,9 +332,14 @@ def main():
     s.add_argument("--runtime", default="sim", choices=("sim", "fp8-dit", "compiled-w8a8"),
                    help="sim: bf16 weights quantized per call; fp8-dit: today's FP8 transformer; "
                         "compiled-w8a8: the converted file at --int8-dir")
+    t = sub.add_parser("time")
+    t.add_argument("--config", action="append", required=True)
+    t.add_argument("--tokens", type=int, default=4224)
+    t.add_argument("--calls", type=int, default=30)
+    t.add_argument("--results", default="time.jsonl")
     args = parser.parse_args()
     Path(args.out_dir).mkdir(parents=True, exist_ok=True)
-    {"reference": reference, "calibrate": calibrate, "sweep": sweep}[args.command](args)
+    {"reference": reference, "calibrate": calibrate, "sweep": sweep, "time": time_blocks}[args.command](args)
 
 
 if __name__ == "__main__":
