@@ -36,13 +36,25 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
 - **The bf16 cast.** It runs in a subprocess and streams one tensor at a time, so its RAM is one tensor rather than a 10 GB shard. The cast and the other RAM-heavy steps drop the runtime first.
 - **Groups.** ConvRot is planned for one image at a time only, like the step cache.
 - **The first ConvRot image.** The first ConvRot image of a process pays a start cost of 2.5 s in the plan.
-- **ConvRot failures.** A ConvRot failure in a Triton kernel turns ConvRot off for the process, and the image is made again without it.
+- **ConvRot failures.** A ConvRot failure in a Triton kernel turns ConvRot off for the process. The image is made again without ConvRot only when another transformer is installed (bf16, DF11 or FP8, for example with the exact pack). With the performance pack alone there is no other transformer: the image is refused with ConvRot's error, and the message says to install another transformer in Models or to restart the server to try ConvRot again.
 - **Other fixes:**
   - a lock per component between processes;
   - the staging an import leaves when the server closes before its clean-up is removed;
   - the server starts in setup mode when the engine cannot be built;
   - the machine profile is written atomically;
   - the page keeps its state when it loses the server.
+
+## Fixed after the external review
+
+The external review of the 0.2.0 candidate asked for changes before the merge. These are fixed, each with a test that fails on the candidate (e59ed15):
+
+- **A failed DF11 start.** A read error while the transformer phase loaded its base or resident blocks left its weight-loader thread and its GPU slots behind. The phase now closes itself on any error before it starts.
+- **The DF11 decoder's check.** The decoder is compiled and checked once per GPU, one caller at a time, and no caller gets it before its check passed.
+- **DF11 and a quarantined bf16 shard.** A bf16 shard set aside by Verify no longer hides a healthy DF11 copy: the copy is judged by its own conversion record, and compared with the bf16 original only when that is complete and not damaged.
+- **The budget command line** plans from the installed weights, as the engine does: with the performance pack alone it no longer fails.
+- **A ConvRot failure with the performance pack alone** says what helps instead of retrying (see the ConvRot line above).
+- **The Least preset** of the page probes with the same weights as the real plan, so it works with ConvRot alone, and its RAM fits with the VRAM it set.
+- **The memory window.** An image's GPU peak and RSS peak are measured from before its runtime is built. The GPU figure is the PyTorch allocator's reserved peak ([performance.md](performance.md#measured-on-the-laptop)).
 
 ## Known limits
 

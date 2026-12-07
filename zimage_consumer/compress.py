@@ -40,6 +40,7 @@ the only place that touches it, and says so clearly when it is missing or fails.
 
 from dataclasses import dataclass
 import heapq
+import threading
 
 import numpy as np
 import torch
@@ -309,7 +310,9 @@ zic_decode_bf16(const unsigned int* __restrict__ words,
 }
 """
 
-_kernels = {}
+_kernels = {}  # device -> decoder, published only after its check passed
+_device_locks = {}
+_locks_guard = threading.Lock()
 
 
 def _compile():
@@ -330,27 +333,34 @@ def kernel():
     """The GPU decoder of the current device, compiled once per process and checked once.
 
     The check decodes a small tensor of every exponent and compares it with the
-    source, so a decoder that would return other bits is never used."""
+    source, so a decoder that would return other bits is never used. One caller per
+    device compiles and checks; the others wait for it, and the decoder is published
+    only once its check passed (a failed check publishes nothing: the next caller
+    tries again)."""
     device = torch.cuda.current_device()
-    if device not in _kernels:
-        compiled = _compile()
-        _kernels[device] = compiled
-        try:
-            _self_test()
-        except BaseException:
-            del _kernels[device]
-            raise
-    return _kernels[device]
+    decoder = _kernels.get(device)
+    if decoder is not None:
+        return decoder
+    with _locks_guard:
+        lock = _device_locks.setdefault(device, threading.Lock())
+    with lock:
+        decoder = _kernels.get(device)
+        if decoder is None:
+            candidate = _compile()
+            _self_test(candidate)
+            _kernels[device] = decoder = candidate
+    return decoder
 
 
-def _self_test():
+def _self_test(decoder, device="cuda"):
+    """Check ``decoder`` (a candidate, not yet published) against the CPU's bits."""
     generator = torch.Generator().manual_seed(0)
     values = (torch.randn(3 * TILE + 4097, generator=generator) * 0.02).to(torch.bfloat16)
     values[:65536] = torch.arange(65536, dtype=torch.int32).to(torch.int16).view(torch.bfloat16)
     compressed = encode(values)
-    parts = to_device(compressed)
-    out = torch.empty(values.numel(), dtype=torch.bfloat16, device="cuda")
-    decode_into(out, parts)
+    parts = to_device(compressed, device)
+    out = torch.empty(values.numel(), dtype=torch.bfloat16, device=device)
+    _launch(decoder, out, parts, None if device == "cpu" else torch.cuda.current_stream())
     if not torch.equal(out.cpu().view(torch.int16), values.view(torch.int16)):
         raise CodecUnavailable("the decoder of the compressed weights failed its check on this GPU; "
                                "use the bf16 weights instead")
@@ -378,11 +388,14 @@ def decode_into(out, parts, stream=None):
 
     ``parts``: the five parts on the GPU, as tensors of their own dtype or as byte views
     of a buffer: only their addresses and sizes in bytes are used (``check_parts``)."""
+    _launch(kernel(), out, parts, stream if stream is not None else torch.cuda.current_stream())
+
+
+def _launch(decoder, out, parts, stream):
     numel, blocks = check_parts(out, parts)
-    stream = stream if stream is not None else torch.cuda.current_stream()
-    kernel()(grid=(blocks, 1, 1), block=(THREADS, 1, 1),
-             args=[parts["words"], parts["tiles"], parts["lengths"], parts["sm"], parts["lut"], out, numel],
-             stream=stream)
+    decoder(grid=(blocks, 1, 1), block=(THREADS, 1, 1),
+            args=[parts["words"], parts["tiles"], parts["lengths"], parts["sm"], parts["lut"], out, numel],
+            stream=stream)
 
 
 def to_device(compressed, device="cuda"):

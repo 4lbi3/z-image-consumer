@@ -351,13 +351,16 @@ function render() {
     const pack = models && models.packs[b.dataset.mode];
     const off = Boolean(pack && !pack.ready);
     b.disabled = off && b.dataset.mode !== settings.mode;
-    b.title = off ? (pack.restart ? "Restart the server to enable (Models)"
+    b.title = off ? (pack.convrot_failed ? "ConvRot failed here: install another transformer, or restart the server (Models)"
+                     : pack.restart ? "Restart the server to enable (Models)"
                      : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
                      : `Download ${gb(pack.download_bytes)} to enable (Models)`) : "";
   }
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
-  if (missing) note = missing.restart
+  if (missing) note = missing.convrot_failed
+    ? `ConvRot failed in this process (${missing.convrot_failed}), and no other transformer is installed: install one in Models (bf16, DF11 or FP8), or restart the server to try ConvRot again.`
+    : missing.restart
     ? "Installed and checked: restart the server to use Triton (it was installed after the server started)."
     : missing.needs_triton && !missing.plan.length
     ? "Installed: install and check Triton to run the ConvRot transformer (Models)."
@@ -717,7 +720,8 @@ function renderModels() {
   for (const [name, pack] of Object.entries(m.packs)) {
     const card = el("div", "pack");
     const head = el("div", "name"); head.append(el("span", "", `${pack.title} mode`),
-      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : pack.restart ? "Restart needed" : "Not installed"));
+      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : pack.convrot_failed ? "ConvRot failed"
+                                                                  : pack.restart ? "Restart needed" : "Not installed"));
     card.append(head);
     if (pack.plan.length) {
       card.append(el("div", "what", `${pack.ready ? "Adds" : "Downloads"} ${gb(pack.download_bytes)}: ${pack.plan.map(titleOf).join(", ")}. ` +
@@ -725,7 +729,8 @@ function renderModels() {
       const busy = running && running.kind === "install" && running.target === `pack:${name}`;
       if (!busy) card.append(button(pack.ready ? "Download the rest" : `Download ${gb(pack.download_bytes)}`,
                                     () => modelsAction("/api/models/install", { target: `pack:${name}` })));
-    } else card.append(el("div", "what", pack.restart ? "Downloaded, and Triton checked. Restart the server to use it: this one started before Triton was installed."
+    } else card.append(el("div", "what", pack.convrot_failed ? "Downloaded, but ConvRot failed in this process and no other transformer is installed. Install another transformer (below), or restart the server to try ConvRot again."
+                                         : pack.restart ? "Downloaded, and Triton checked. Restart the server to use it: this one started before Triton was installed."
                                          : pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
                                                          : "Everything this mode needs is here."));
     if (pack.extras && pack.extras.length)

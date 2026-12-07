@@ -308,29 +308,7 @@ class Engine:
         transformer or a text encoder is missing altogether."""
         found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted,
                                        convrot_dir=self.convrot_dir)
-
-        def first(kinds):
-            return kinds.get("bf16") or next(iter(kinds.values()), None)
-
-        dit, text = first(found.dit), first(found.text)
-
-        def inventory(kind):
-            if kind not in found.dit and kind not in found.text:
-                return None
-            try:
-                return budget.Inventory.from_snapshot(self.snapshot, found.dit.get(kind, dit),
-                                                      found.text.get(kind, text))
-            except (OSError, ValueError, KeyError):
-                return None
-
-        if dit is None or text is None:
-            inventories = (None, None, None, None)
-        else:
-            convrot = inventory("convrot")
-            if convrot is not None:
-                convrot.compiled = True
-            inventories = (budget.Inventory.from_snapshot(self.snapshot, dit, text), inventory("fp8"),
-                           inventory("lossless"), convrot)
+        inventories = budget.installed_inventories(self.snapshot, found)
         # Swapped together: plans may be asked for from other threads.
         self.inventory, self.fp8, self.lossless, self.convrot = inventories
         triton = self.triton_ready() and self.convrot_error is None
@@ -416,6 +394,12 @@ class Engine:
 
     def missing(self, mode):
         """``budget.Infeasible`` for a mode whose models are not installed: what to download."""
+        if mode == "performance" and self.convrot_error is not None and self.convrot is not None:
+            # ConvRot is installed but failed in this process, and no other transformer is.
+            return budget.Infeasible(
+                f"ConvRot failed in this process ({self.convrot_error}), and the performance mode has no other "
+                f"transformer: install another transformer in Models (bf16, DF11 or FP8), or restart the server "
+                f"to try ConvRot again", {"models": mode})
         try:
             need = models.missing_for(mode, models.Registry(self.snapshot.parent))
             what = (f"download {need['download_GB']:g} GB in Models" if need["download_GB"]
@@ -469,6 +453,13 @@ class Engine:
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
                                     f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
+        return self.plan_budgets(requests)
+
+    def plan_budgets(self, requests):
+        """``plan_group`` without the check of the VRAM free now: the planner's answer for
+        these budgets, with the same inventories and constraints (installed weights,
+        ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
+        request = requests[0]
         fresh = self._fresh(request)
         result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
@@ -613,6 +604,10 @@ class Engine:
                 except Exception as error:
                     if not getattr(error, "zic_convrot_failed", False):
                         raise
+                    if not self.mode_ready(request.mode):
+                        # No other transformer to make it with (the performance pack
+                        # alone): say so, with ConvRot's error and what helps.
+                        raise self.missing(request.mode) from error
                 # ConvRot failed to compile or run here: planned again without it, once.
                 progress({"phase": "retry", "reason": self.convrot_error})
                 result = self._generate(request, progress, cancel)
@@ -626,7 +621,12 @@ class Engine:
         plan = self.plan(request)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
-        load = self._runtime_for(plan, request)
+        rss = self._start_measure()
+        try:
+            load = self._runtime_for(plan, request)
+        except BaseException:
+            rss.stop()
+            raise
         runtime = self.runtime
         pipe = runtime.pipeline
         marks = {"start": started, "loaded": time.monotonic()}
@@ -651,8 +651,6 @@ class Engine:
 
         handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
-        torch.cuda.reset_peak_memory_stats()
-        rss = PeakRss()
         try:
             with torch.inference_mode():
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
@@ -692,10 +690,7 @@ class Engine:
                    "denoise": round(marks.get("decode", finished) - marks.get("denoise", finished), 2),
                    "decode": round(finished - marks.get("decode", finished), 2),
                    "total": round(finished - started, 2)}
-        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
-                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+        memory = _memory_report(report, rss)
         return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
                       exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
 
@@ -722,7 +717,12 @@ class Engine:
         plan = self.plan_group(requests)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
-        load = self._runtime_for(plan, requests[0])
+        rss = self._start_measure()
+        try:
+            load = self._runtime_for(plan, requests[0])
+        except BaseException:
+            rss.stop()
+            raise
         runtime = self.runtime
         count = len(requests)
         marks = {"start": started, "loaded": time.monotonic(), "done": [None] * count}
@@ -760,8 +760,6 @@ class Engine:
 
         handles = [runtime.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    runtime.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
-        torch.cuda.reset_peak_memory_stats()
-        rss = PeakRss()
         try:
             with torch.inference_mode():
                 images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
@@ -797,15 +795,20 @@ class Engine:
                    "decode": round(finished - marks.get("decode", finished), 2),
                    "total": round(finished - started, 2), "images": count,
                    "per_image": round((finished - started) / count, 2)}
-        memory = {"torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-                  "torch_max_reserved_GiB": round(torch.cuda.max_memory_reserved() / 2**30, 2),
-                  "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-                  "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+        memory = _memory_report(report, rss)
         created = datetime.now().isoformat(timespec="seconds")
         return [Result(request=request, image=image, plan=plan,
                        seconds={**seconds, "image": index, "ready": round(marks["done"][index] - started, 2)},
                        pixels_sha256=pixels_sha256(image), exact=plan["exact"], memory=memory, created=created)
                 for index, (request, image) in enumerate(zip(requests, images))]
+
+    @staticmethod
+    def _start_measure():
+        """Start an image's measurement window, before its runtime is built (a cold
+        request's loads count): the CUDA allocator's peaks are reset, and the RSS
+        sampler starts. Returns the sampler."""
+        torch.cuda.reset_peak_memory_stats()
+        return PeakRss()
 
     def drop_runtime(self):
         if self.runtime is not None:
@@ -824,6 +827,23 @@ def _triton_version():
     from . import triton_setup
     found = triton_setup.triton_version()
     return found[1] if found else None
+
+
+def _memory_report(report, rss):
+    """An image's memory, measured from before its runtime was built to its end.
+
+    ``gpu_peak_GiB`` is the PyTorch caching allocator's reserved peak
+    (``torch.cuda.max_memory_reserved``): what this process's tensors held at most,
+    rounded to the allocator's blocks; not the CUDA context, and not other processes
+    (``nvidia-smi`` counts both). ``process_rss_peak_GiB`` is the RSS sampled every 50 ms
+    (``PeakRss``); ``process_rss_GiB`` the RSS after the image."""
+    reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
+    return {"gpu_peak_GiB": reserved, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+            "measured_from": "before the runtime",
+            "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+            "torch_max_reserved_GiB": reserved,
+            "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
+            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
 
 
 def _rss_gib():

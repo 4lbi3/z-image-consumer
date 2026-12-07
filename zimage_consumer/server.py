@@ -279,6 +279,11 @@ class App:
                 if pack["ready"] and not modes.get(name, True):
                     pack["ready"] = False
                     pack["restart"] = restart
+                    convrot_error = getattr(engine, "convrot_error", None)
+                    if name == "performance" and convrot_error and not restart:
+                        # ConvRot failed here and no other transformer is installed: nothing
+                        # to download for the pack, so the page says what helps instead.
+                        pack["convrot_failed"] = convrot_error
         return state
 
     def modes(self):
@@ -368,7 +373,8 @@ class App:
 
     def minimum(self, request):
         """The least VRAM (with RAM to spare) and the least RAM (with the VRAM asked
-        for, or the whole device when that does not fit) for this request."""
+        for, or the whole device when that does not fit) for this request: the least
+        that any profile asks for, so that the RAM found fits with the VRAM asked for."""
         engine = self.engine
         if hasattr(engine, "mode_ready") and not engine.mode_ready(request.mode):
             return {}
@@ -379,14 +385,14 @@ class App:
             for probe in probes:
                 trial = Request(**{**vars(request), **probe})
                 try:
-                    budget.plan(engine.inventory, engine.machine, trial.width, trial.height, trial.vram_gib,
-                                trial.ram_gib, mode=trial.mode, caption_tokens=engine.caption_tokens(trial.prompt),
-                                fp8=engine.fp8 if trial.mode == "performance" else None,
-                                prompt_cache_entries=engine.prompt_cache[0], lossless=engine.lossless,
-                                allowed=engine.allowed)
+                    # The real plan's inventories and constraints (ConvRot among them),
+                    # only without the check of the VRAM free now.
+                    engine.plan_budgets([trial])
                 except budget.Infeasible as error:
-                    if f"{key}_GiB" in error.needs:
-                        least[key] = error.needs[f"{key}_GiB"]
+                    needs = [e.needs[f"{key}_GiB"] for e in getattr(error, "refusals", [error])
+                             if f"{key}_GiB" in e.needs]
+                    if needs:
+                        least[key] = min(needs)
                         break
 
         return least

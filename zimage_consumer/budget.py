@@ -892,10 +892,14 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                     result["seconds"]["per_image"] = round(result["seconds"]["total"] / images, 2)
                     candidates.append(result)
     if not candidates:
-        # The refusal of the profile that asks least beyond the budgets
+        # The refusal of the profile that asks least beyond the budgets; every profile's
+        # refusal stays on it (``refusals``), for a caller that looks for the least of one
+        # budget with the other one fixed (the page's minimum).
         budgets = {"vram_GiB": vram_gib, "ram_GiB": ram_gib}
-        raise min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
-                                              for key, need in e.needs.items()))
+        chosen = min(refusals, key=lambda e: sum(max(0.0, need - budgets.get(key, 0.0))
+                                                 for key, need in e.needs.items()))
+        chosen.refusals = list(refusals)
+        raise chosen
     # Equal scores: the least loss, then the bf16 weights (the reference's own path).
     best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"]),
                                           (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
@@ -1202,14 +1206,30 @@ def lossless_component(snapshot, lossless_dir, component):
             if any(name not in stored or Path(stored[name].path).name != shard for name, shard in weight_map.items()):
                 return None
         refs = gather_packed(stored)
-        # Against the bf16 component when it is installed; a copy downloaded alone
+        # Every tensor the conversion recorded, from its own record: the copy is judged
+        # without the original, which may be gone or in quarantine.
+        tensors = record.get("tensors")
+        if isinstance(tensors, dict) and set(tensors) != set(refs):
+            return None
+        # Against the bf16 component only when it is complete and not recorded as damaged
+        # (a shard in quarantine must not disable a healthy copy); a copy downloaded alone
         # (docs/models.md) was checked by its files' digests instead.
-        original = Path(snapshot) / component
-        if any(original.glob("*.safetensors")) and set(index_directory(original, packed=False)) != set(refs):
+        original = _usable_original(snapshot, component)
+        if original is not None and set(index_directory(original, packed=False)) != set(refs):
             return None
     except (OSError, ValueError, KeyError):
         return None
     return directory if refs else None
+
+
+def _usable_original(snapshot, component):
+    """The snapshot's bf16 ``component`` when it is complete and the model manager has not
+    recorded it as damaged; otherwise None."""
+    from . import models
+    original = models.bf16_component(snapshot, component)
+    if original is None or models._resolved(original) in models.damaged_directories(Path(snapshot).parent):
+        return None
+    return original
 
 
 def lossless_inventory(snapshot, lossless_dir=None):
@@ -1225,6 +1245,35 @@ def lossless_inventory(snapshot, lossless_dir=None):
         return Inventory.from_snapshot(snapshot, transformer, text_encoder)
     except (OSError, ValueError, KeyError):
         return None
+
+
+def installed_inventories(snapshot, found):
+    """The planner's inventories for the installed weights ``found``
+    (``models.planner_weights``): ``(inventory, fp8, lossless, convrot)``.
+
+    The bf16 weights are not assumed: without them, ``inventory`` is built from installed
+    weights of another kind, for the VAE and the model's shape. All are None when a
+    transformer or a text encoder is missing altogether; a kind is None when not
+    installed. ConvRot's inventory is marked as run by compiled blocks."""
+    def first(kinds):
+        return kinds.get("bf16") or next(iter(kinds.values()), None)
+
+    dit, text = first(found.dit), first(found.text)
+    if dit is None or text is None:
+        return None, None, None, None
+
+    def inventory(kind):
+        if kind not in found.dit and kind not in found.text:
+            return None
+        try:
+            return Inventory.from_snapshot(snapshot, found.dit.get(kind, dit), found.text.get(kind, text))
+        except (OSError, ValueError, KeyError):
+            return None
+
+    convrot = inventory("convrot")
+    if convrot is not None:
+        convrot.compiled = True
+    return Inventory.from_snapshot(snapshot, dit, text), inventory("fp8"), inventory("lossless"), convrot
 
 
 def profile_code(profile):
@@ -1278,17 +1327,22 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     width, height = (int(v) for v in args.size.lower().split("x"))
-    inventory = Inventory.from_snapshot(args.snapshot)
+    # The weights that are installed, and their inventories, as the engine reads them
+    # (Engine.refresh_weights): a bf16 transformer or text encoder is not assumed.
+    from . import models
+    found = models.planner_weights(args.snapshot, args.fp8_dir, args.lossless_dir, lossless=not args.no_lossless)
+    found.dit.pop("convrot", None)
+    if args.convrot_dir:  # as given: planned as if Triton were checked
+        found.dit["convrot"] = args.convrot_dir
+    inventory, fp8, lossless, convrot = installed_inventories(args.snapshot, found)
+    if inventory is None:
+        print(f"no transformer or no text encoder installed for {args.snapshot} (docs/models.md)")
+        raise SystemExit(1)
     machine = Machine.load(args.machine)
     options = {"prompt_cached": args.same_prompt, "first_image": args.first_image, "mode": args.mode,
-               "images": args.images}
+               "images": args.images, "allowed": found.allowed(), "lossless": lossless}
     if args.mode == "performance":
-        options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
-        if args.convrot_dir:
-            options["convrot"] = Inventory.from_snapshot(args.snapshot, args.convrot_dir)
-            options["convrot"].compiled = True
-    if not args.no_lossless:
-        options["lossless"] = lossless_inventory(args.snapshot, args.lossless_dir)
+        options["fp8"], options["convrot"] = fp8, convrot
     if args.table:
         vrams = [v / 2 for v in range(6, 13)]  # 3.0 .. 6.0
         rams = [4, 6, 8, 10, 12, 16]
