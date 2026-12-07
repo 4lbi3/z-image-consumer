@@ -899,29 +899,35 @@ class ConsumerRuntime:
             refiner.clear()
         streamed = [u for u in self.dit_step_units if u not in resident]
         stream = scratch = None
-        if any(u.decodes for u in units):
-            # Compressed weights: the residents are decoded from a streaming slot, not yet in use.
-            work = _work_buffer(units)
-            stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-            stream.work = work
-            scratch = stream.slots[0].buffer
-        buffers = [self.engine.load_resident(self.dit_base)]
-        # Quantized residents keep their FP8 bytes and are dequantized at each use.
-        resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized, scratch=scratch)
-                            for unit in self.dit_step_units if unit in resident}
-        if stream is None:
-            work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
-            stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-            stream.work = work
-        # First step: noise refiners, then the context refiners, then the layers.
-        order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
-        # One resident block is timed at step 1: pure compute, no weight transfer.
-        timing_unit = next((u for u in self.dit_step_units if u in resident), None)
-        self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
-                    "resident_buffers": resident_buffers,
-                    "order": order, "started": started, "step": 0, "tokens": tokens,
-                    "timing_unit": timing_unit, "calls": 0, "participants": images,
-                    "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
+        try:
+            if any(u.decodes for u in units):
+                # Compressed weights: the residents are decoded from a streaming slot, not yet in use.
+                work = _work_buffer(units)
+                stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
+                stream.work = work
+                scratch = stream.slots[0].buffer
+            buffers = [self.engine.load_resident(self.dit_base)]
+            # Quantized residents keep their FP8 bytes and are dequantized at each use.
+            resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized, scratch=scratch)
+                                for unit in self.dit_step_units if unit in resident}
+            if stream is None:
+                work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
+                stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
+                stream.work = work
+            # First step: noise refiners, then the context refiners, then the layers.
+            order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
+            # One resident block is timed at step 1: pure compute, no weight transfer.
+            timing_unit = next((u for u in self.dit_step_units if u in resident), None)
+            self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
+                        "resident_buffers": resident_buffers,
+                        "order": order, "started": started, "step": 0, "tokens": tokens,
+                        "timing_unit": timing_unit, "calls": 0, "participants": images,
+                        "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
+        except BaseException:
+            # The phase is not published in self.dit yet, so nothing else would stop its
+            # loader thread or free its slots (external review 0.2.0, item 2).
+            self._abandon_transformer_start(stream, resident)
+            raise
         if images > 1:
             self.dit["held"] = {}
         if self.step_cache is not None:
@@ -942,6 +948,22 @@ class ConsumerRuntime:
                            "cache_estimate": cache_estimate, "dit_cache_need": self.dit_cache_need,
                            **({"images": images} if images > 1 else {})})
         self.dit["record"] = self.plans[-1]
+
+    def _abandon_transformer_start(self, stream, resident):
+        """After an error while a transformer phase was being set up: stop its loader
+        thread, give its slots back and unbind what was bound, so the next image of the
+        process starts from a clean state."""
+        if stream is not None:
+            try:
+                stream.close()  # stops and joins the loader, then drops the slots
+            except BaseException:
+                stream.stop()  # a CUDA error in the synchronize: the thread still stops
+                stream.slots.clear()
+                stream.free.clear()
+        for unit in resident:
+            unit.unbind()
+        self.dit_base.unbind()
+        self._empty_cache()
 
     def _end_transformer(self):
         if self.dit is None:
