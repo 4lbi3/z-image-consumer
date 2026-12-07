@@ -79,5 +79,37 @@ class StagedSource(Interrupted):
         self.assertEqual(self.hub.ranges, [])
 
 
+class StagedSpace(Interrupted):
+    def test_resume_with_the_source_staged_is_accepted_with_room_for_the_import_alone(self):
+        produced = self.comp.disk_bytes  # the estimate of what the import writes
+        with mock.patch.object(self.manager, "free_bytes", return_value=1_600_000):
+            self.assertLess(produced, 1_600_000)
+            task = self.finish(self.manager.install(self.comp.id))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(self.hub.ranges, [])
+
+    def test_the_staged_files_count_as_held(self):
+        registry = self.manager.registry
+        staged = sum(f.size for f in self.comp.download_files)
+        self.assertEqual(registry.partial_bytes(self.comp), staged)
+        self.assertEqual(registry.install_bytes(self.comp)[1], self.comp.disk_bytes)
+        self.assertEqual(registry.state(self.comp.id)["state"], "partial")
+
+    def test_a_staged_file_found_wrong_is_priced_again_before_its_download(self):
+        with self.source.open("r+b") as handle:
+            handle.seek(-1, 2)
+            byte = handle.read(1)
+            handle.seek(-1, 2)
+            handle.write(bytes([byte[0] ^ 1]))
+        # Enough for the import alone: the task starts, finds the source wrong, and is
+        # refused before downloading it again.
+        with mock.patch.object(self.manager, "free_bytes", return_value=1_600_000):
+            task = self.manager.install(self.comp.id)
+            self.finish(task)
+        self.assertNotEqual(task.status, "done")
+        self.assertIn("GB free", task.error or "")
+        self.assertEqual(self.hub.ranges, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -339,11 +339,20 @@ class Registry:
         return {c.id for c in COMPONENTS if self.available(c.id)}
 
     def partial_bytes(self, comp):
-        """Bytes of an interrupted download of ``comp`` that a new one resumes from."""
+        """Bytes of an interrupted install of ``comp`` that a new one resumes from: its
+        partial downloads (``*.part``), and the downloads an import keeps in the staging
+        area at their size, which a Resume reuses once their digests are checked
+        (``downloads.Manager._install_import``). The third re-review of 0.2.0 found a
+        Resume of ConvRot refused for the 6.2 GB already staged, counted again."""
         directory = self.root / STAGING / comp.id
         if not directory.is_dir():
             return 0
-        return sum(p.stat().st_size for p in directory.rglob("*.part") if p.is_file())
+        held = sum(p.stat().st_size for p in directory.rglob("*.part") if p.is_file())
+        for file in comp.download_files:
+            path = self.path(file)
+            if file.path.startswith(STAGING) and file.size and path.is_file() and path.stat().st_size == file.size:
+                held += file.size
+        return held
 
     def state(self, id_, installed=None):
         comp = component(id_)
@@ -491,8 +500,10 @@ class Registry:
                 peak = max(peak, added + max(0, (file.remote_size or 0) - held) + (file.size or 0))
                 added += (file.size or 0) - held
             return max(0, added), max(0, peak)
-        new = max(0, comp.disk_bytes - partial)  # a conversion or an import: made whole again
-        return new, new + staging_peak_bytes(comp)
+        # A conversion or an import, made whole again: its output, and the downloads the
+        # staging area holds until the import is done, less what is there already.
+        new = max(0, comp.disk_bytes - partial)
+        return new, max(0, comp.disk_bytes + staging_peak_bytes(comp) - partial)
 
     def plan_bytes(self, ids, full=()):
         """(download bytes, disk bytes once installed, the most the disk needs at once
