@@ -49,6 +49,7 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
 The external review of the 0.2.0 candidate found more. These fixes in the model manager have tests that fail on the candidate (`e59ed15`):
 
 - **A file damaged in place.** Resume and Repair hash a file already in place before keeping it. A shard whose header changed, its length kept, is downloaded again alone; it used to block the repair from the page.
+- **Records shared by processes.** `.zic-models.json` and `CONVERSION.json` are read again and replaced under a lock at each update. The page and the command line installing different components used to lose one of the two records.
 
 ## Known limits
 

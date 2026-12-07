@@ -18,12 +18,15 @@ until Install repairs it (docs/models.md).
 Nothing here imports torch: the registry is read before anything touches the GPU.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
+import threading
+import time
 
 GB = 10**9
 GiB = 2**30
@@ -443,20 +446,31 @@ class Registry:
 
     def records(self):
         try:
-            data = json.loads((self.root / STATE_FILE).read_text(encoding="utf-8"))
+            data = read_json(self.root / STATE_FILE)
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
 
     def record(self, id_, **fields):
-        """Update the manager's record of one component (atomic)."""
-        data = self.records()
-        data.setdefault(id_, {}).update(fields)
+        """Update the manager's record of one component."""
+        self.update(lambda data: data.setdefault(id_, {}).update(fields))
+
+    def update(self, change):
+        """Read, change (``change(data)``, in place) and replace ``.zic-models.json`` under
+        a lock shared by every process on this models directory (the page's server, the
+        command line), reading it again once the lock is held: two processes recording
+        different components both keep their records. (Found in 0.2.0's external review:
+        each process wrote back what it had read before the other's write.)"""
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.root / STATE_FILE
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, path)
+        with file_lock(self.root / (STATE_FILE + ".lock")):
+            try:
+                data = read_json(path)
+            except ValueError:  # not JSON: replaced by what is recorded from now on
+                data = None
+            data = data if isinstance(data, dict) else {}
+            change(data)
+            write_json(path, data, indent=1, sort_keys=True)
 
     def verify(self, id_, progress=None, cancelled=None):
         """Hash the installed files of a component against, in this order: their pinned
@@ -509,6 +523,92 @@ class Registry:
 
 def _now():
     return datetime.now().isoformat(timespec="seconds")
+
+
+# ---- shared JSON documents: one writer at a time, atomic replacement -----------------------
+
+LOCK_TIMEOUT = 120  # seconds a process waits for another's update of a shared record
+
+
+def try_lock(handle):
+    """An exclusive lock on an open file, without waiting; False when another holds it
+    (another process, or another handle in this one)."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def unlock(handle):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextmanager
+def file_lock(path, timeout=LOCK_TIMEOUT):
+    """Hold the lock file ``path``, waiting for another holder (TimeoutError after
+    ``timeout`` seconds). Kept short: one read, change and write of a small document."""
+    handle = open(path, "a+b")
+    try:
+        deadline = time.monotonic() + timeout
+        while not try_lock(handle):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{path}: held by another process for {timeout} s")
+            time.sleep(0.01)
+        try:
+            yield
+        finally:
+            unlock(handle)
+    finally:
+        handle.close()
+
+
+def _retry_sharing(action, tries=100):
+    """``action()``, again while Windows refuses it because another process has the file
+    open for a moment (a reader of the document being replaced)."""
+    for attempt in range(tries):
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or attempt == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
+def read_json(path):
+    """A JSON document, or None when there is none. ValueError when it is not JSON."""
+    try:
+        text = _retry_sharing(lambda: Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return json.loads(text)
+
+
+def write_json(path, data, **dump):
+    """Replace ``path`` whole: written under a name of this process and thread, then
+    renamed over it (two writers never share a temporary file)."""
+    path = Path(path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        temporary.write_text(json.dumps(data, **dump), encoding="utf-8", newline="\n")
+        _retry_sharing(lambda: os.replace(temporary, path))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def file_sha256(path, chunk=8 << 20, progress=None, cancelled=None):

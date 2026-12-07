@@ -180,5 +180,90 @@ class HeaderDamage(Isolated):
         self.assertIsNotNone(registry.records()[comp.id]["verified"])  # the kept shards were hashed now
 
 
+# ---- item 4: shared records written by several processes -------------------------------------
+
+WRITER = """
+import sys
+from zimage_consumer.models import Registry
+root, id_, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
+for i in range(count):
+    Registry(root).record(id_, **{f"k{i}": "%064x" % i})
+"""
+
+
+class SharedRecords(Isolated):
+    """Item 4 (P2): two Registry instances (the page's server, the command line) updating
+    different components both keep their updates; so do a cast and another component's
+    install writing CONVERSION.json."""
+
+    def test_a_record_read_before_another_process_wrote_does_not_erase_it(self):
+        first, second = Registry(self.root), Registry(self.root)
+        first.record("triton", ok=True)  # a record already there
+        read, written = threading.Event(), threading.Event()
+        real = Path.read_text
+        thread = threading.Thread(target=lambda: first.record("transformer-bf16", files={"a": {"sha256": "1"}}))
+
+        def slow(path, *args, **kwargs):
+            text = real(path, *args, **kwargs)
+            if path.name == models.STATE_FILE and threading.current_thread() is thread and not read.is_set():
+                read.set()  # the first update has read the record: the other one writes meanwhile
+                written.wait(2)
+            return text
+
+        with mock.patch.object(Path, "read_text", slow):
+            thread.start()
+            self.assertTrue(read.wait(5))
+            other = threading.Thread(target=lambda: (second.record("text-encoder-bf16", files={"b": {"sha256": "2"}}),
+                                                     written.set()))
+            other.start()
+            thread.join(10)
+            other.join(10)
+        records = Registry(self.root).records()
+        self.assertEqual(records["transformer-bf16"]["files"], {"a": {"sha256": "1"}})
+        self.assertEqual(records["text-encoder-bf16"]["files"], {"b": {"sha256": "2"}})
+
+    def test_two_processes_writing_different_components_keep_every_record(self):
+        self.root.mkdir(parents=True)
+        count = 60
+        processes = [subprocess.Popen([sys.executable, "-c", WRITER, str(self.root), id_, str(count)], cwd=ROOT,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                     for id_ in ("transformer-bf16", "text-encoder-bf16")]
+        outputs = [p.communicate(timeout=120)[0] for p in processes]
+        for process, output in zip(processes, outputs):
+            self.assertEqual(process.returncode, 0, output)
+        records = Registry(self.root).records()
+        for id_ in ("transformer-bf16", "text-encoder-bf16"):
+            self.assertEqual(sorted(records[id_]), sorted(f"k{i}" for i in range(count)), id_)
+            self.assertEqual(records[id_]["k7"], "%064x" % 7)
+
+    def test_a_cast_keeps_what_another_install_recorded_in_conversion_json(self):
+        comp, hub = cast_fixture(self.tmp)
+        text, text_hub = text_fixture(self.tmp)
+        self.use(comp, text)
+        manager = self.serve({**hub, **text_hub})
+        other = Manager(self.root, endpoint=self.hub.endpoint, keep_free=0, timeout=10)  # the command line
+        real = manager._run
+        done = []
+
+        def run(task, command, timeout=None):
+            if not done:  # while the first shard is cast, the other process installs the text encoder
+                done.append(other.wait(other.install(text.id), timeout=60))
+            return real(task, command, timeout)
+
+        with mock.patch.object(manager, "_run", side_effect=run):
+            task = self.finish(manager.install(comp.id))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(done, [True])
+        record = json.loads((self.root / S / "CONVERSION.json").read_text(encoding="utf-8"))
+        for file in (*comp.files, *text.files):
+            self.assertTrue(record["files"][file.path.split("/", 1)[1]]["done"], file.path)
+        for file in text.files:
+            self.assertEqual(record["files"][file.path.split("/", 1)[1]]["hub_sha256"], file.sha256)
+        self.assertEqual(len(record["transformer_tensors"]), 4)
+        registry = Registry(self.root)
+        self.assertEqual(registry.installed(), {comp.id, text.id})
+        self.assertEqual(set(registry.records()), {comp.id, text.id})
+
+
 if __name__ == "__main__":
     unittest.main()

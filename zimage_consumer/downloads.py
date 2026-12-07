@@ -521,7 +521,6 @@ class Manager:
         its pinned digest; the index rewritten for the bf16 shards last (as fetch_weights.py
         does)."""
         fetch = _fetch_weights()
-        manifest = self._snapshot_manifest()
         for file in comp.download_files:
             final = self.registry.path(file)
             if self._kept(task, comp, file):
@@ -536,18 +535,21 @@ class Manager:
             final.parent.mkdir(parents=True, exist_ok=True)
             written = final.with_name(final.name + ".zic-new")  # this manager's own output
             tensors = written.with_name(written.name + ".json")  # the cast's tensor records
+            cast = {}
             try:
                 if file.remote == models.TRANSFORMER_INDEX:
                     index = json.loads(part.read_text(encoding="utf-8"))
+                    # The shards' tensors as recorded now (each shard's, once it is in place).
+                    shapes = self._snapshot_manifest()["transformer_tensors"]
                     index.setdefault("metadata", {})["total_size"] = sum(
-                        2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
+                        2 * _numel(t["shape"]) for t in shapes.values())
                     fetch.write_json_atomic(written, index, indent=2)
                 else:
                     with self._exclusive(task, drop=True):  # GBs read and written: not beside an image
                         task.phase = "convert"
                         self._run(task, [self.python, str(TOOLS / "cast_bf16.py"), str(part), str(written),
                                          str(tensors)])
-                    manifest["transformer_tensors"].update(json.loads(tensors.read_text(encoding="utf-8")))
+                    cast = json.loads(tensors.read_text(encoding="utf-8"))
                 task.check()
                 task.phase = "verify"
                 actual = models.file_sha256(written, cancelled=task.cancel.is_set)
@@ -564,8 +566,12 @@ class Manager:
             record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
                       "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
                       "converted_size": file.size, "done": True}
-            manifest["files"][file.path.split("/", 1)[1]] = record
-            fetch.write_json_atomic(self.registry.snapshot / "CONVERSION.json", manifest)
+
+            def merge(manifest, name=file.path.split("/", 1)[1], record=record, cast=cast):
+                manifest["transformer_tensors"].update(cast)
+                manifest["files"][name] = record
+
+            self._update_manifest(merge)
 
     def _install_import(self, task, comp, source):
         """Comfy-Org's ConvRot file and the Hub's transformer index into the staging area,
@@ -768,7 +774,7 @@ class Manager:
     def _snapshot_manifest(self):
         path = self.registry.snapshot / "CONVERSION.json"
         try:
-            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest = models.read_json(path)
         except (OSError, ValueError):
             manifest = None
         if not manifest or (manifest.get("repo"), manifest.get("revision")) != (models.TONGYI, models.TONGYI_REVISION):
@@ -786,25 +792,41 @@ class Manager:
         files = self._snapshot_manifest()["files"]
         return {f"{models.SNAPSHOT}/{name}" for name, record in files.items() if record.get("done")}
 
+    def _update_manifest(self, change):
+        """Read, change (``change(manifest)``, in place) and replace the snapshot's
+        CONVERSION.json under a lock shared by every process on this models directory,
+        reading it again once the lock is held. A cast holding the copy it read before its
+        download wrote back over what another process had recorded meanwhile (0.2.0's
+        external review)."""
+        self.registry.snapshot.mkdir(parents=True, exist_ok=True)
+        with models.file_lock(self.registry.root / ".zic-conversion.lock"):
+            manifest = self._snapshot_manifest()
+            change(manifest)
+            models.write_json(self.registry.snapshot / "CONVERSION.json", manifest, indent=1)
+
     def _snapshot_record(self, file, sha256=None):
         if not file.path.startswith(models.SNAPSHOT + "/"):
             return
-        manifest = self._snapshot_manifest()
-        manifest["files"][file.path.split("/", 1)[1]] = {
-            "size": file.size, "hub_sha256": file.sha256, "git_blob": file.git_blob, "sha256": sha256, "done": True}
-        self.registry.snapshot.mkdir(parents=True, exist_ok=True)
-        _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+        def merge(manifest):
+            manifest["files"][file.path.split("/", 1)[1]] = {
+                "size": file.size, "hub_sha256": file.sha256, "git_blob": file.git_blob, "sha256": sha256,
+                "done": True}
+
+        self._update_manifest(merge)
 
     def _snapshot_complete(self):
         """Every file of the original installed: the record says so, as fetch_weights.py's does."""
         installed = self.registry.installed()
         if not {"base", "transformer-bf16", "text-encoder-bf16"} <= installed:
             return
-        manifest = self._snapshot_manifest()
-        index = manifest["files"].get(models.TRANSFORMER_INDEX, {})
-        if index.get("converted_sha256"):
-            manifest["converted_index_sha256"] = index["converted_sha256"]
-            _write_json(self.registry.snapshot / "CONVERSION.json", manifest)
+
+        def merge(manifest):
+            index = manifest["files"].get(models.TRANSFORMER_INDEX, {})
+            if index.get("converted_sha256"):
+                manifest["converted_index_sha256"] = index["converted_sha256"]
+
+        self._update_manifest(merge)
 
     # ---- subprocesses ----
 
@@ -929,32 +951,7 @@ class Manager:
             self._run(task, command)
 
 
-def _try_lock(handle):
-    """An exclusive lock on an open file, without waiting; False when another holds it."""
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
-
-
-def _unlock(handle):
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        pass
+_try_lock, _unlock = models.try_lock, models.unlock
 
 
 def _stop_tree(process, wait=20):
@@ -999,12 +996,6 @@ def _numel(shape):
     for dimension in shape:
         count *= dimension
     return count
-
-
-def _write_json(path, data):
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
-    os.replace(temporary, path)
 
 
 def _fetch_weights():
