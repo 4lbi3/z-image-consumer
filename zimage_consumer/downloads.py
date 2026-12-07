@@ -16,14 +16,19 @@ Files on disk:
 - a file whose digest differs is removed, and only that partial file: nothing is ever
   removed outside the models directory, nor inside it outside the staging area,
   except a file this manager just wrote whose check failed;
-- before a task starts, the disk must hold everything it will write (less what
-  partial files already hold) and ``models.KEEP_FREE`` more, or the task is refused.
+- when a task is asked for, the disk must hold everything it and the tasks queued
+  before it will write (less what partial files already hold) and ``models.KEEP_FREE``
+  more, or the task is refused; the check runs again when it starts.
+
+The conversions, the Triton test and the measure do not run beside an image: the
+server sets ``Manager.exclusive`` (``App.exclusive``).
 
 Sources: Hugging Face repositories over plain HTTPS (``HF_ENDPOINT`` or
 https://huggingface.co), and the conversion tools of ``tools/`` run as subprocesses.
 """
 
 from collections import deque
+import contextlib
 from http.client import HTTPException
 import hashlib
 import itertools
@@ -134,6 +139,11 @@ class Manager:
         self._worker = None
         self._summary = None  # the registry's summary: read again after every component, and when idle
         self._summary_at = 0.0
+        self.triton_seconds = triton_setup.TEST_SECONDS
+        # Set by the server (App.exclusive): a context manager that waits until no image is
+        # being made and keeps new ones waiting meanwhile (gpu=True: the engine's GPU memory
+        # freed too). The conversions, the Triton test and the measure run inside it.
+        self.exclusive = None
 
     # ---- state ----
 
@@ -189,15 +199,23 @@ class Manager:
         plan = [c for c in plan if c not in busy]
         if not plan:
             raise Refused("already installed" if not busy else "already being installed")
-        download, disk, peak = self.registry.plan_bytes(plan)
-        free = self.free_bytes()
-        if free < peak + self.keep_free:
-            raise Refused(f"{free / GB:.1f} GB free on the disk of {self.registry.root}: installing "
-                          f"{', '.join(plan)} needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must "
-                          "stay free")
+        download = self.registry.plan_bytes(plan)[0]
+        # The tasks before it write first: the disk must hold theirs and this one's.
+        before = [c for c in self._pending_components(ordered=True) if not self.registry.available(c)]
+        self._check_disk(plan, before)
         task = Task("install", target, plan)
         task.total_bytes = download
         return self._enqueue(task)
+
+    def _check_disk(self, plan, before=()):
+        """Refused unless the disk holds what installing ``before`` then ``plan`` writes,
+        less what their partial files hold, and ``keep_free`` more."""
+        peak = self.registry.plan_bytes([*before, *plan])[2]
+        free = self.free_bytes()
+        if free < peak + self.keep_free:
+            queued = f" after the {len(before)} component(s) already queued" if before else ""
+            raise Refused(f"{free / GB:.1f} GB free on the models' disk: installing {', '.join(plan)}{queued} "
+                          f"needs {peak / GB:.1f} GB, and {self.keep_free / GB:.1f} GB must stay free")
 
     def verify(self, id_):
         comp = component(id_)
@@ -235,10 +253,12 @@ class Manager:
         self.changed()
         return True
 
-    def _pending_components(self):
+    def _pending_components(self, ordered=False):
+        """The components of the running and queued install tasks (in their order)."""
         with self.lock:
             tasks = ([self.current] if self.current else []) + list(self.queue)
-        return {c for t in tasks if t.kind == "install" for c in t.components}
+        found = list(dict.fromkeys(c for t in tasks if t.kind == "install" for c in t.components))
+        return found if ordered else set(found)
 
     def _enqueue(self, task):
         with self.lock:
@@ -276,7 +296,7 @@ class Manager:
                 {"install": self._install_all, "verify": self._verify, "triton": self._triton,
                  "calibrate": self._calibrate}[task.kind](task)
                 task.status = "done"
-            except Cancelled:
+            except (Cancelled, InterruptedError):
                 task.status = "cancelled"
             except (Refused, VerifyError) as error:
                 task.status, task.error = "failed", str(error)
@@ -295,9 +315,17 @@ class Manager:
                 self.lock.notify_all()
             self.changed()
 
+    def _exclusive(self, task, gpu=False):
+        if self.exclusive is None:
+            return contextlib.nullcontext()
+        return self.exclusive(task, gpu)
+
     # ---- install ----
 
     def _install_all(self, task):
+        left = [c for c in task.components if not self.registry.available(c)]
+        if left:
+            self._check_disk(left)  # files written since it was queued (other tasks, other programs)
         for id_ in task.components:
             task.check()
             if self.registry.available(id_):
@@ -321,28 +349,34 @@ class Manager:
             else:
                 self._install_files(task, comp, source)
         elif source.kind == "convert":
-            task.phase = "convert"
-            self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
+            with self._exclusive(task):
+                task.phase = "convert"
+                self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
         else:
             raise Refused(f"{comp.id}: no source")
         if not self.registry.available(comp.id):
             raise VerifyError(f"{comp.id}: incomplete after its installation")
-        made = {}
+        made, stopped = {}, False
         for file in comp.files:
             if file.path.startswith(STAGING):
                 continue
             path = self.registry.path(file)
             digest = file.sha256
-            if digest is None and not file.git_blob:  # made here: its digest, for a later verify
+            if digest is None and not file.git_blob and not stopped:  # made here: its digest, for a later verify
                 task.phase, task.file = "record", file.path
                 task.file_done, task.file_total = 0, path.stat().st_size
-                digest = models.file_sha256(path, progress=lambda n: None, cancelled=task.cancel.is_set)
+                try:
+                    digest = models.file_sha256(path, progress=lambda n: None, cancelled=task.cancel.is_set)
+                except InterruptedError:  # installed all the same: recorded without the digests left
+                    stopped = True
             made[file.path] = {"size": path.stat().st_size, "sha256": digest, "git_blob": file.git_blob}
-        self.registry.record(comp.id, installed=models._now(), verified=models._now(), source=source.describe(),
-                             files=made)
+        self.registry.record(comp.id, installed=models._now(), source=source.describe(), files=made,
+                             **({} if stopped else {"verified": models._now()}))
         self._remove_staging(comp)
         if comp.id in ("base", "transformer-bf16", "text-encoder-bf16"):
             self._snapshot_complete()
+        if stopped:
+            raise Cancelled()
 
     def _arguments(self, args):
         return [a.format(snapshot=str(self.registry.snapshot), models=str(self.registry.root)) for a in args]
@@ -381,23 +415,27 @@ class Manager:
             task.phase, task.file = "convert", file.path
             self.changed()
             final.parent.mkdir(parents=True, exist_ok=True)
-            if file.remote == models.TRANSFORMER_INDEX:
-                index = json.loads(part.read_text(encoding="utf-8"))
-                index.setdefault("metadata", {})["total_size"] = sum(
-                    2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
-                written = final.with_name(final.name + ".zic-new")
-                fetch.write_json_atomic(written, index, indent=2)
-            else:
-                written = final.with_name(final.name + ".zic-new")
-                fetch.convert_shard(part, written, manifest)
-            task.check()
-            task.phase = "verify"
-            actual = models.file_sha256(written, cancelled=task.cancel.is_set)
-            if (file.sha256 and actual != file.sha256) or written.stat().st_size != file.size:
-                written.unlink()  # this manager's own output, just written
-                raise VerifyError(f"{file.path}: the bf16 cast gives {actual[:12]}…, not the pinned "
-                                  f"{file.sha256[:12]}…; removed")
-            os.replace(written, final)
+            written = final.with_name(final.name + ".zic-new")  # this manager's own output
+            try:
+                with self._exclusive(task):  # a float32 shard in RAM: not while an image is made
+                    task.phase = "convert"
+                    if file.remote == models.TRANSFORMER_INDEX:
+                        index = json.loads(part.read_text(encoding="utf-8"))
+                        index.setdefault("metadata", {})["total_size"] = sum(
+                            2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
+                        fetch.write_json_atomic(written, index, indent=2)
+                    else:
+                        fetch.convert_shard(part, written, manifest)
+                task.check()
+                task.phase = "verify"
+                actual = models.file_sha256(written, cancelled=task.cancel.is_set)
+                if (file.sha256 and actual != file.sha256) or written.stat().st_size != file.size:
+                    raise VerifyError(f"{file.path}: the bf16 cast gives {actual[:12]}… ({written.stat().st_size} "
+                                      f"bytes), not the pinned {(file.sha256 or 'size')[:12]}… ({file.size} bytes); "
+                                      "removed")
+                os.replace(written, final)
+            finally:
+                written.unlink(missing_ok=True)  # still there: the cast failed or was stopped
             self._remove_own(part)
             record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
                       "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
@@ -423,10 +461,11 @@ class Manager:
         config = staged / "snapshot" / "transformer" / "config.json"
         config.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.registry.snapshot / "transformer" / "config.json", config)
-        task.phase = "import"
         output = self.registry.root / Path(comp.directory).parent
-        self._run(task, [self.python, str(TOOLS / "import_comfy_int8.py"),
-                         str(staged / Path(models.COMFY_FILE).name), str(staged / "snapshot"), str(output)])
+        with self._exclusive(task):  # about 7 GB of RAM: not while an image is made
+            task.phase = "import"
+            self._run(task, [self.python, str(TOOLS / "import_comfy_int8.py"),
+                             str(staged / Path(models.COMFY_FILE).name), str(staged / "snapshot"), str(output)])
 
     # ---- one download ----
 
@@ -613,8 +652,9 @@ class Manager:
 
     # ---- subprocesses ----
 
-    def _run(self, task, command):
-        """A tool, its output in the task's log; stopped on cancel."""
+    def _run(self, task, command, timeout=None):
+        """A tool, its output in the task's log; stopped on cancel, and after ``timeout``
+        seconds (Refused)."""
         task.log.append("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(command)))
         self.changed()
         environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
@@ -628,22 +668,32 @@ class Manager:
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        name = Path(command[1]).name if len(command) > 1 else command[0]
+
+        def stop():
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
         try:
             while process.poll() is None:
                 if task.cancel.is_set():
-                    process.terminate()
-                    try:
-                        process.wait(timeout=20)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
+                    stop()
                     raise Cancelled()
+                if deadline is not None and time.monotonic() > deadline:
+                    stop()
+                    raise Refused(f"{name} did not finish in {timeout:g} s: stopped")
                 time.sleep(0.2)
         finally:
             reader.join(timeout=5)
+            process.stdout.close()
         if process.returncode:
             last = [line for line in task.log if line][-3:]
-            raise Refused(f"{Path(command[1]).name if len(command) > 1 else command[0]} stopped "
-                          f"(exit {process.returncode}): " + " | ".join(last))
+            raise Refused(f"{name} stopped (exit {process.returncode}): " + " | ".join(last))
 
     # ---- verify, triton, calibrate ----
 
@@ -654,6 +704,9 @@ class Manager:
         bad = {path: problem for path, problem in result["files"].items() if problem}
         if bad:
             raise VerifyError("; ".join(f"{path}: {problem}" for path, problem in bad.items()))
+        if result["unchecked"]:
+            raise VerifyError("cannot check " + ", ".join(Path(p).name for p in result["unchecked"]) +
+                              ": no digest was recorded for them (nothing found wrong; not marked verified)")
 
     def _triton(self, task):
         requirement = triton_setup.pin()
@@ -663,8 +716,9 @@ class Manager:
             if requirement and (found is None or f"{found[0]}=={found[1]}" != requirement):
                 task.phase = "install"
                 self._run(task, triton_setup.install_command(requirement, self.python))
-            task.phase = "test"
-            self._run(task, triton_setup.test_command(self.python))
+            with self._exclusive(task, gpu=True):
+                task.phase = "test"
+                self._run(task, triton_setup.test_command(self.python), timeout=self.triton_seconds)
         except Cancelled:
             raise
         except Exception as error:
@@ -690,7 +744,9 @@ class Manager:
             command += ["--disk-dir", str(weights)]
         if not self.registry.mode_ready("exact"):
             command.append("--quick")  # its real image runs in the exact mode
-        self._run(task, command)
+        with self._exclusive(task, gpu=True):
+            task.phase = "measure"
+            self._run(task, command)
 
 
 def _triton_in(python):

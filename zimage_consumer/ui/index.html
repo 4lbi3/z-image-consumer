@@ -633,7 +633,8 @@ const GB = 1e9;
 const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
 const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed" };
 const PHASE_TEXT = { download: "Downloading", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
-                     install: "Installing", test: "Testing", measure: "Measuring" };
+                     install: "Installing", test: "Testing", measure: "Measuring",
+                     waiting: "Waiting for the images being made" };
 
 async function pollModels() {
   clearTimeout(modelsTimer);

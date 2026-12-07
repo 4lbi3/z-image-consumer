@@ -434,12 +434,19 @@ class Registry:
         os.replace(temporary, path)
 
     def verify(self, id_, progress=None, cancelled=None):
-        """Hash the installed files of a component against their pinned digests (or, for
-        files made here, against the digests recorded when they were made). Returns
-        ``{"ok": bool, "files": {path: problem or None}}``; records the time when ok."""
+        """Hash the installed files of a component against, in this order: their pinned
+        digests; the digests recorded when this manager made them; the per-tensor digests
+        the conversion tool wrote into its marker (a directory converted before the
+        manager kept records). A file with none of these cannot be checked.
+
+        Returns ``{"ok": bool, "files": {path: problem or None}, "unchecked": [paths]}``:
+        ``ok`` when no file was found wrong. The time is recorded as verified only when
+        every file was checked and found right."""
         comp = component(id_)
         recorded = self.records().get(comp.id, {}).get("files", {})
-        problems = {}
+        marker_name = MARKERS.get(comp.kind)
+        marker = None
+        problems, unchecked = {}, []
         for file in comp.files:
             if file.path.startswith(STAGING):
                 continue
@@ -447,21 +454,32 @@ class Registry:
             if not path.is_file():
                 problems[file.path] = "missing"
                 continue
-            if file.size is not None and file.sha256 is None and file.git_blob is None and \
-                    file.path not in recorded:
-                problems[file.path] = None  # made here before the manager kept records: nothing to compare
-                continue
             if file.git_blob:
                 actual, expected = git_blob_sha1(path), file.git_blob
-            else:
+            elif file.sha256 or recorded.get(file.path, {}).get("sha256"):
                 actual = file_sha256(path, progress=progress, cancelled=cancelled)
-                expected = file.sha256 or recorded.get(file.path, {}).get("sha256")
-            problems[file.path] = None if expected is None or actual == expected else \
+                expected = file.sha256 or recorded[file.path]["sha256"]
+            elif marker_name and path.name == marker_name:
+                problems[file.path] = None  # the record the shards are checked against
+                continue
+            elif marker_name and path.suffix == ".safetensors":
+                if marker is None:
+                    marker = _marker_tensors(self.path(comp.directory) / marker_name)
+                problem, missing = tensor_digests(path, marker, progress=progress, cancelled=cancelled)
+                problems[file.path] = problem
+                if missing and not problem:
+                    unchecked.append(file.path)
+                continue
+            else:
+                problems[file.path] = None
+                unchecked.append(file.path)
+                continue
+            problems[file.path] = None if actual == expected else \
                 f"digest {actual[:12]}… differs from {expected[:12]}…"
         ok = not any(problems.values())
-        if ok:
+        if ok and not unchecked:
             self.record(comp.id, verified=_now())
-        return {"ok": ok, "files": problems}
+        return {"ok": ok, "files": problems, "unchecked": unchecked}
 
 
 def _now():
@@ -478,6 +496,72 @@ def file_sha256(path, chunk=8 << 20, progress=None, cancelled=None):
             if cancelled and cancelled():
                 raise InterruptedError("cancelled")
     return digest.hexdigest()
+
+
+# The marker a conversion tool writes last, by kind; each holds the SHA-256 of the bytes of
+# every tensor it wrote (tools/convert_fp8.py, convert_int8.py, import_comfy_int8.py:
+# "sha256"; tools/convert_lossless.py: "source_sha256" for a tensor stored as it is,
+# "parts_sha256" over the parts of one stored compressed, in compress.PARTS order).
+MARKERS = {"fp8": "CONVERSION_FP8.json", "lossless": "CONVERSION_LOSSLESS.json", "convrot": "CONVERSION_INT8.json"}
+
+
+def _marker_tensors(path):
+    try:
+        tensors = json.loads(Path(path).read_text(encoding="utf-8")).get("tensors")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return tensors if isinstance(tensors, dict) else {}
+
+
+def tensor_digests(path, tensors, progress=None, cancelled=None):
+    """Check the tensors of one safetensors file against a marker's digests (``tensors``,
+    by name). Returns (problem or None, how many tensors had no digest to compare)."""
+    from .weights import PACKED_PARTS, PACKED_SUFFIX, CorruptCheckpoint, read_header
+    try:
+        refs = read_header(path)
+    except (CorruptCheckpoint, OSError, ValueError) as error:
+        return f"unreadable: {error}", 0
+    groups = {}  # logical name -> [refs] in the order they are hashed
+    for name, ref in refs.items():
+        if PACKED_SUFFIX in name:
+            base, part = name.rsplit(PACKED_SUFFIX, 1)
+            groups.setdefault(base, {})[part] = ref
+        else:
+            groups[name] = {None: ref}
+    missing = 0
+    with open(path, "rb") as handle:
+        for name, parts in groups.items():
+            entry = tensors.get(name) or {}
+            if None in parts:
+                expected, order = entry.get("sha256") or entry.get("source_sha256"), [parts[None]]
+                if "parts_sha256" in entry:  # recorded as compressed, stored as it is
+                    return f"{name}: stored uncompressed, recorded compressed", missing
+            else:
+                expected = entry.get("parts_sha256")
+                if set(parts) != set(PACKED_PARTS):
+                    return f"{name}: parts {sorted(parts)} of a compressed tensor", missing
+                order = [parts[p] for p in PACKED_PARTS]
+            if not expected:
+                missing += 1
+                continue
+            digest = hashlib.sha256()
+            for ref in order:
+                handle.seek(ref.offset)
+                left = ref.nbytes
+                while left:
+                    block = handle.read(min(left, 8 << 20))
+                    if not block:
+                        return f"{name}: truncated", missing
+                    digest.update(block)
+                    left -= len(block)
+                    if progress:
+                        progress(len(block))
+                    if cancelled and cancelled():
+                        raise InterruptedError("cancelled")
+            actual = digest.hexdigest()
+            if actual != expected:
+                return f"{name}: digest {actual[:12]}… differs from the recorded {expected[:12]}…", missing
+    return None, missing
 
 
 def git_blob_sha1(path):

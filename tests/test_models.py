@@ -2,6 +2,7 @@
 progress and resume, a wrong digest, a full disk, cancel, what the registry sees as
 installed, and the planner gated on it. CPU only; nothing is downloaded from the internet."""
 
+import contextlib
 import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +23,7 @@ from safetensors.torch import save_file
 
 from zimage_consumer import budget, downloads, models, triton_setup
 from zimage_consumer.downloads import Manager, Refused
-from zimage_consumer.models import Component, File, Registry, Source
+from zimage_consumer.models import Component, File, Registry, Source, component
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import synthetic  # noqa: E402
@@ -576,7 +577,7 @@ class Triton(unittest.TestCase):
         manager = Manager(root)
         commands = []
 
-        def run(task, command):
+        def run(task, command, timeout=None):
             commands.append(command)
             if command[1] == "-c":
                 raise Refused("python stopped (exit 1): no C compiler")
@@ -661,6 +662,420 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(status, 409)  # nothing to do
         status, answer = self.call("POST", "/api/models/install", {"target": 7})
         self.assertEqual(status, 400)
+
+
+
+# ---- the review of the branch: one test per finding ----------------------------------------
+
+
+BIG2 = bytes((i * 104729) % 241 for i in range(3 * 2**20 + 7))
+
+
+def with_more(big=BIG):
+    """The fake registry and a third component, ``more`` (one large file, needs the base)."""
+    base = Component("base", "Base", "base", "base", None, "Snap",
+                     (File("Snap/config.json", len(SMALL), git_blob=git_blob(SMALL), remote="config.json"),
+                      File("Snap/other.bin", len(OTHER), sha256(OTHER), remote="other.bin")),
+                     (Source("hub", REPO, REVISION),), len(SMALL) + len(OTHER))
+    weights = Component("weights", "Weights", "exact", "base", None, "Snap/weights",
+                        (File("Snap/weights/big.bin", len(big), sha256(big), remote="weights/big.bin"),),
+                        (Source("hub", REPO, REVISION, requires=("base",)),), len(big))
+    more = Component("more", "More", "performance", "base", None, "Snap/more",
+                     (File("Snap/more/big2.bin", len(BIG2), sha256(BIG2), remote="more/big2.bin"),),
+                     (Source("hub", REPO, REVISION, requires=("base",)),), len(BIG2))
+    # Made here: no digest to check the download against, one recorded once it is in place.
+    made = Component("made", "Made", "performance", "base", None, "Snap/made",
+                     (File("Snap/made/out.bin", len(OTHER), remote="other.bin"),),
+                     (Source("hub", REPO, REVISION),), len(OTHER))
+    components = (base, weights, more, made)
+    return mock.patch.multiple(models, COMPONENTS=components, BY_ID={c.id: c for c in components},
+                               PACKS={"exact": {"title": "Exact", "dit": (), "text": ()}})
+
+
+class ReviewDownloads(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "models"
+        self.hub = FakeHub({"config.json": SMALL, "other.bin": OTHER, "weights/big.bin": BIG, "more/big2.bin": BIG2})
+        self.addCleanup(self.hub.close)
+        patch = with_more()
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.manager = Manager(self.root, endpoint=self.hub.endpoint, keep_free=0, timeout=10)
+        self.free = 10 ** 12
+        patch = mock.patch.object(Manager, "free_bytes", lambda manager: self.free)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def finish(self, task, timeout=30):
+        self.assertTrue(self.manager.wait(task, timeout=timeout), "the task did not finish")
+        return task
+
+    def test_the_disk_check_counts_the_tasks_queued_before(self):
+        # Room for the base and either large file, not both.
+        self.free = len(SMALL) + len(OTHER) + len(BIG) + 1000
+        self.hub.delay = 0.02
+        first = self.manager.install("weights")
+        with self.assertRaises(Refused) as refused:
+            self.manager.install("more")  # alone it would fit
+        self.assertIn("already queued", str(refused.exception))
+        self.manager.cancel(first.id)
+        self.finish(first)
+        self.assertEqual(self.manager.registry.plan_bytes(["more"])[2] <= self.free, True)
+
+    def test_the_disk_is_checked_again_when_the_task_starts(self):
+        self.hub.delay = 0.02
+        first = self.manager.install("weights")
+        second = self.manager.install("more")  # room for both when asked
+        self.free = len(BIG2) // 2  # then something else filled the disk
+        self.manager.cancel(first.id)
+        self.finish(first)
+        self.finish(second)
+        self.assertEqual(second.status, "failed")
+        self.assertIn("GB free", second.error)
+        self.assertFalse((self.root / models.STAGING / "more").exists())  # nothing written
+
+    def test_a_cancel_while_recording_keeps_the_component_installed_and_clears_its_staging(self):
+        real = models.file_sha256
+
+        def stopped(path, chunk=8 << 20, progress=None, cancelled=None):
+            self.manager.current.cancel.set()  # the user clicks Cancel while it is hashed
+            return real(path, chunk=16, progress=progress, cancelled=cancelled)
+
+        with mock.patch.object(models, "file_sha256", stopped):
+            task = self.finish(self.manager.install("made"))
+        self.assertEqual(task.status, "cancelled")  # not "failed"
+        self.assertIsNone(task.error)
+        registry = Registry(self.root)
+        self.assertTrue(registry.available("made"))
+        record = registry.records()["made"]
+        self.assertIn("installed", record)
+        self.assertNotIn("verified", record)  # its digest was not taken
+        self.assertIsNone(record["files"]["Snap/made/out.bin"]["sha256"])
+        self.assertFalse((self.root / models.STAGING / "made").exists())
+
+    def test_a_cancel_while_verifying_is_a_cancel(self):
+        self.finish(self.manager.install("weights"))
+        real = models.file_sha256
+
+        def stopped(path, chunk=8 << 20, progress=None, cancelled=None):
+            self.manager.current.cancel.set()
+            return real(path, chunk=16, progress=progress, cancelled=cancelled)
+
+        with mock.patch.object(models, "file_sha256", stopped):
+            task = self.finish(self.manager.verify("weights"))
+        self.assertEqual(task.status, "cancelled")
+        self.assertIsNone(task.error)
+
+    def test_a_file_with_no_digest_anywhere_is_not_called_verified(self):
+        self.finish(self.manager.install("made"))
+        registry = Registry(self.root)
+        data = registry.records()
+        data["made"]["files"]["Snap/made/out.bin"]["sha256"] = None  # as an older install left it
+        del data["made"]["verified"]
+        (self.root / models.STATE_FILE).write_text(json.dumps(data), encoding="utf-8")
+        task = self.finish(self.manager.verify("made"))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("cannot check", task.error)
+        self.assertNotIn("verified", Registry(self.root).records()["made"])
+
+    def test_a_tool_that_runs_too_long_is_stopped(self):
+        task = downloads.Task("triton", "triton")
+        started = time.monotonic()
+        with self.assertRaises(Refused) as refused:
+            self.manager._run(task, [sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.5)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("did not finish", str(refused.exception))
+
+    def test_the_triton_check_has_a_deadline_and_the_gpu_to_itself(self):
+        calls, alone = [], []
+
+        def run(task, command, timeout=None):
+            calls.append(timeout)
+            raise Refused("python did not finish in 900 s: stopped")
+
+        @contextlib.contextmanager
+        def exclusive(task, gpu=False):
+            alone.append(gpu)
+            yield
+
+        self.manager.exclusive = exclusive
+        with mock.patch.object(self.manager, "_run", side_effect=run), \
+                mock.patch.object(triton_setup, "pin", return_value=None):
+            task = self.finish(self.manager.install_triton())
+        self.assertEqual(task.status, "failed")
+        self.assertEqual(calls, [triton_setup.TEST_SECONDS])
+        self.assertEqual(alone, [True])
+        record = Registry(self.root).records()["triton"]
+        self.assertFalse(record["ok"])
+        self.assertIn("did not finish", record["error"])
+
+
+class ReviewCast(Cast):
+    """The bf16 cast leaves no output behind when it fails or is stopped, and waits for images."""
+
+    def test_a_failing_cast_leaves_no_output_behind(self):
+        real = downloads._fetch_weights()
+
+        class Broken:
+            write_json_atomic = staticmethod(real.write_json_atomic)
+
+            @staticmethod
+            def convert_shard(source, target, manifest):
+                Path(target).write_bytes(b"half a shard")
+                raise MemoryError("not enough RAM")
+
+        with mock.patch.object(downloads, "_fetch_weights", return_value=Broken):
+            task = self.manager.install(self.comp.id)
+            self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("MemoryError", task.error)
+        transformer = self.root / models.SNAPSHOT / "transformer"
+        self.assertEqual(list(transformer.glob("*.zic-new")), [])
+
+    def test_a_shard_without_a_pinned_digest_is_still_checked_by_size(self):
+        from dataclasses import replace
+        wrong = replace(self.comp, files=(replace(self.comp.files[0], sha256=None, size=self.comp.files[0].size + 1),
+                                          self.comp.files[1]))
+        with mock.patch.multiple(models, COMPONENTS=(wrong,), BY_ID={wrong.id: wrong}):
+            task = self.manager.install(wrong.id)
+            self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("bf16 cast", task.error)  # said, not a TypeError
+        self.assertEqual(list((self.root / models.SNAPSHOT / "transformer").glob("*.zic-new")), [])
+
+    def test_the_cast_waits_for_the_images(self):
+        alone = []
+
+        @contextlib.contextmanager
+        def exclusive(task, gpu=False):
+            alone.append((task.phase, gpu))
+            yield
+
+        self.manager.exclusive = exclusive
+        task = self.manager.install(self.comp.id)
+        self.assertTrue(self.manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(alone, [("convert", False)] * 2)  # the shard, then the index
+
+
+def load_tool(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ConvertedBeforeTheManager(unittest.TestCase):
+    """FP8 and DF11 directories made by the conversion tools, with no record of the manager:
+    verified against the tensor digests of their markers."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        torch.manual_seed(0)
+        snapshot = cls.tmp / "models" / models.SNAPSHOT
+        source = snapshot / "transformer"
+        source.mkdir(parents=True)
+        weight_map = {}
+        for i in range(1, 4):
+            shard = f"diffusion_pytorch_model-0000{i}-of-00003.safetensors"
+            tensors = {f"layers.{i}.q.weight": (torch.randn(320, 256) * 0.02).to(torch.bfloat16),
+                       f"layers.{i}.norm": torch.randn(320).to(torch.bfloat16),
+                       f"x{i}_embedder.weight": torch.randn(16, 16).to(torch.bfloat16)}
+            save_file(tensors, str(source / shard), metadata={"format": "pt"})
+            weight_map.update({name: shard for name in tensors})
+        (source / "diffusion_pytorch_model.safetensors.index.json").write_text(
+            json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
+        (source / "config.json").write_text("{}", encoding="utf-8")
+        root = cls.tmp / "models"
+        with mock.patch("builtins.print"):
+            with mock.patch("sys.argv", ["convert_fp8.py", str(snapshot), str(root / f"{models.SNAPSHOT}-fp8"),
+                                         "--component", "transformer"]):
+                load_tool("convert_fp8").main()
+            with mock.patch("sys.argv", ["convert_lossless.py", str(snapshot),
+                                         str(root / f"{models.SNAPSHOT}-lossless"), "--component", "transformer",
+                                         "--keep-free-gib", "0"]):
+                load_tool("convert_lossless").main()
+        cls.root = root
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.root = self.tmp / f"copy-{self._testMethodName}"
+        shutil.copytree(self.__class__.root, self.root)
+
+    def test_their_shards_are_checked_against_the_markers(self):
+        registry = Registry(self.root)
+        for id_ in ("transformer-fp8", "transformer-df11"):
+            with self.subTest(id_):
+                self.assertNotIn(id_, registry.records())  # made before the manager
+                hashed = []
+                result = registry.verify(id_, progress=hashed.append)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["unchecked"], [])
+                self.assertGreater(sum(hashed), 3 * 320 * 256)  # the tensors were read
+                self.assertIn("verified", registry.records()[id_])
+
+    def test_a_changed_byte_is_found(self):
+        registry = Registry(self.root)
+        for id_ in ("transformer-fp8", "transformer-df11"):
+            with self.subTest(id_):
+                shard = registry.path(component(id_).files[1])
+                data = bytearray(shard.read_bytes())
+                data[-1000] ^= 1
+                shard.write_bytes(bytes(data))
+                result = registry.verify(id_)
+                self.assertFalse(result["ok"])
+                self.assertIn("differs from the recorded", result["files"][component(id_).files[1].path])
+                self.assertNotIn("verified", registry.records().get(id_, {}))
+
+    def test_a_marker_without_digests_cannot_check(self):
+        registry = Registry(self.root)
+        comp = component("transformer-fp8")
+        marker = registry.path(comp.directory) / "CONVERSION_FP8.json"
+        record = json.loads(marker.read_text(encoding="utf-8"))
+        for entry in record["tensors"].values():
+            entry.pop("sha256", None)
+        marker.write_text(json.dumps(record), encoding="utf-8")
+        result = registry.verify(comp.id)
+        self.assertTrue(result["ok"])  # nothing found wrong
+        self.assertEqual(len(result["unchecked"]), 3)
+        self.assertNotIn("verified", registry.records().get(comp.id, {}))  # but not called verified
+
+    def test_the_manager_says_it_cannot_check(self):
+        comp = component("transformer-fp8")
+        marker = self.root / comp.directory / "CONVERSION_FP8.json"
+        record = json.loads(marker.read_text(encoding="utf-8"))
+        record["tensors"] = {}
+        marker.write_text(json.dumps(record), encoding="utf-8")
+        manager = Manager(self.root)
+        with mock.patch.object(models.Registry, "available", return_value=True):
+            task = manager.verify(comp.id)
+        self.assertTrue(manager.wait(task, timeout=60))
+        self.assertEqual(task.status, "failed")
+        self.assertIn("cannot check", task.error)
+
+
+class FakeEngine:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.dropped = 0
+        self.machines = 0
+        self.weights = 0
+
+    def drop_runtime(self):
+        self.dropped += 1
+
+    def refresh_weights(self):
+        self.weights += 1
+
+    def reload_machine(self):
+        self.machines += 1
+
+    def defaults(self):
+        return {"vram_gib": 4.0}
+
+    def generate(self, request, progress, cancel=None):
+        raise budget.Infeasible("a test engine makes no images", {})
+
+
+class ReviewServer(Endpoints):
+    """Manager tasks and images do not overlap; the models are installed only from this computer."""
+
+    def test_calibrate_and_triton_are_refused_while_an_image_is_made(self):
+        from zimage_consumer import server
+        self.app.current = server.Job(None)
+        for path in ("/api/models/calibrate", "/api/models/triton"):
+            with self.subTest(path):
+                status, answer = self.call("POST", path, {})
+                self.assertEqual(status, 409)
+                self.assertIn("image is being made", answer["error"])
+        self.app.current = None
+
+    def test_exclusive_waits_for_the_images_and_holds_new_ones(self):
+        from zimage_consumer import server
+        engine = FakeEngine()
+        self.app.engine = engine
+        task = downloads.Task("calibrate", "profile.json")
+        self.app.current = server.Job(None)  # an image being made
+        entered = threading.Event()
+        leave = threading.Event()
+
+        def hold():
+            with self.app.exclusive(task, gpu=True):
+                entered.set()
+                leave.wait(10)
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        self.assertFalse(entered.wait(0.6))  # waits for the image
+        self.assertEqual(task.phase, "waiting")
+        self.app.current = None
+        self.assertTrue(entered.wait(5))
+        self.assertEqual(engine.dropped, 1)  # the engine's weights left the GPU first
+        job = server.Job(None)
+        with self.app.changed:
+            self.app.queue.append(job)
+            self.app.changed.notify_all()
+        time.sleep(0.5)
+        self.assertEqual(job.status, "queued")  # new images wait
+        leave.set()
+        thread.join(5)
+        deadline = time.monotonic() + 5
+        while job.status == "queued" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertNotEqual(job.status, "queued")  # then it runs (and fails here: no real engine)
+
+    def test_cancel_stops_the_wait(self):
+        from zimage_consumer import server
+        task = downloads.Task("install", "x")
+        self.app.current = server.Job(None)
+        task.cancel.set()
+        with self.assertRaises(downloads.Cancelled):
+            with self.app.exclusive(task):
+                pass
+        self.app.current = None
+
+    def test_after_a_task_the_profile_is_read_again(self):
+        engine = FakeEngine()
+        self.app.engine = engine
+        self.app.refresh_engine()
+        self.assertEqual((engine.weights, engine.machines), (1, 1))
+        self.assertEqual(self.app.defaults, {"vram_gib": 4.0})
+
+    def test_model_writes_are_refused_beyond_loopback(self):
+        from zimage_consumer import server
+        with mock.patch.object(server.Handler, "hosts", ()):
+            status, answer = self.call("POST", "/api/models/install", {"target": "weights"})
+            self.assertEqual(status, 403)
+            self.assertIn("127.0.0.1", answer["error"])
+            status, _ = self.call("GET", "/api/models")
+            self.assertEqual(status, 200)  # reading stays
+        self.assertIsNone(self.manager.current)
+        self.assertFalse(self.manager.queue)
+
+
+class ReloadMachine(unittest.TestCase):
+    def test_reload_machine_reads_the_new_profile(self):
+        from types import SimpleNamespace
+        from zimage_consumer.engine import Engine
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        machine = synthetic.laptop()
+        path = tmp / "profile.json"
+        machine.save(path)
+        engine = SimpleNamespace(machine_path=path, machine=None)
+        Engine.reload_machine(engine)
+        self.assertEqual(engine.machine, machine)
+        from dataclasses import replace
+        replace(machine, rebuild_s=machine.rebuild_s + 1).save(path)
+        Engine.reload_machine(engine)
+        self.assertEqual(engine.machine.rebuild_s, machine.rebuild_s + 1)
 
 
 if __name__ == "__main__":

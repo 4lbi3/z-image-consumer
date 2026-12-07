@@ -74,13 +74,15 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-**2. Get the code and its environment.** `uv sync` installs about 5.5 GB of packages, most of them PyTorch and its CUDA libraries.
+**2. Get the code and its environment.** `uv sync --inexact` installs about 5.5 GB of packages, most of them PyTorch and its CUDA libraries.
 
 ```sh
 git clone https://github.com/4lbi3/z-image-consumer.git
 cd z-image-consumer
-uv sync
+uv sync --inexact
 ```
+
+`--inexact` keeps packages the lock does not list: Triton, which the Models panel installs for the ConvRot transformer, is one of them (a plain `uv sync` removes it).
 
 The page's Models panel, or `uv run python -m zimage_consumer models install pack:exact`, replaces steps 4 to 6 per mode ([docs/models.md](docs/models.md)).
 

@@ -276,6 +276,11 @@ class Engine:
 
     # ---- weights --------------------------------------------------------------------
 
+    def reload_machine(self):
+        """Read the machine profile again (a measure from the page writes a new one)."""
+        if self.machine_path.is_file():
+            self.machine = budget.Machine.load(self.machine_path)
+
     def refresh_weights(self):
         """Read which weights are installed (docs/models.md): at start, and after a
         download. The planner chooses only among these (``allowed``). The bf16 weights

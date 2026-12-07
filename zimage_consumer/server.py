@@ -28,11 +28,15 @@ The models (docs/models.md):
     POST /api/models/triton     {} -> {task}: installs and checks Triton (ConvRot)
     POST /api/models/calibrate  {} -> {task}: measures this computer (tools/calibrate.py)
 
+These POSTs are answered only when the server listens on the loopback address (the
+default): elsewhere the host is not checked, and they download, install and use the GPU.
+
 The server starts without models: the page then shows what to download, and the
 engine is built once the base files, some weights and the machine profile are there.
 """
 
 from collections import deque
+import contextlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import itertools
@@ -161,6 +165,9 @@ class App:
         self.queue = deque()
         self.current = None
         self.recent = deque(maxlen=20)  # finished jobs
+        # Held while an image is made, and while a task of the manager that must not run
+        # beside one does (a conversion, the Triton test, the measure): see exclusive().
+        self.gpu_lock = threading.Lock()
         self.version = 0
         self.changed = threading.Condition()
         self.ready = engine is None  # the planner has run once (nothing to warm without an engine)
@@ -170,6 +177,7 @@ class App:
         threading.Thread(target=self._work, daemon=True).start()
         if manager is not None:
             manager.on_change = self._models_changed
+            manager.exclusive = self.exclusive
             self._models_idle = manager.current is None and not manager.queue
 
     # ---- models ---------------------------------------------------------------------
@@ -182,11 +190,44 @@ class App:
             threading.Thread(target=self.refresh_engine, daemon=True).start()
         self._models_idle = idle
 
+    @contextlib.contextmanager
+    def exclusive(self, task, gpu=False):
+        """For a task of the manager: waits until no image is being made or queued, then
+        keeps new images waiting until it is done. ``gpu``: the engine's weights leave the
+        GPU first (the Triton test, the measure). Cancelling the task stops the wait."""
+        from .downloads import Cancelled as TaskCancelled
+        said = False
+        while True:
+            if task.cancel.is_set():
+                raise TaskCancelled()
+            if self.gpu_lock.acquire(timeout=0.2):
+                with self.changed:
+                    idle = self.current is None and not self.queue
+                if idle:
+                    break
+                self.gpu_lock.release()  # the images first
+                time.sleep(0.2)
+            if not said:
+                said = True
+                task.phase = "waiting"
+                task.log.append("waiting for the images being made")
+                self.manager.changed()
+        try:
+            engine = self.engine
+            if gpu and engine is not None:
+                with engine.lock:
+                    engine.drop_runtime()
+            yield
+        finally:
+            self.gpu_lock.release()
+
     def refresh_engine(self):
         with self.engine_lock:
             if self.engine is not None:
                 try:
                     self.engine.refresh_weights()
+                    self.engine.reload_machine()  # a measure may have written a new profile
+                    self.defaults = self.engine.defaults()
                 except Exception as error:
                     self.engine_error = f"{type(error).__name__}: {error}"
             elif self.make_engine is not None and self.can_build():
@@ -234,9 +275,13 @@ class App:
                 return {"cancelled": manager.cancel(None if task is None else int(task))}
             if path == "/api/models/verify":
                 return {"task": manager.verify(data.get("component")).id}
-            if path == "/api/models/triton":
-                return {"task": manager.install_triton().id}
-            if path == "/api/models/calibrate":
+            if path in ("/api/models/triton", "/api/models/calibrate"):
+                with self.changed:
+                    making = self.current is not None or bool(self.queue)
+                if making:  # they need the GPU to themselves
+                    raise NotReady("an image is being made: try again when it is done")
+                if path == "/api/models/triton":
+                    return {"task": manager.install_triton().id}
                 return {"task": manager.calibrate().id}
         except Refused as error:
             raise NotReady(str(error)) from None
@@ -352,18 +397,22 @@ class App:
             with self.changed:
                 while not self.queue:
                     self.changed.wait()
-                job = self.current = self.queue.popleft()
-            job.status, job.started = "running", time.monotonic()
-            self.notify()
-            try:
-                self._run(job)
-            except BaseException as error:  # the worker outlives any job
-                traceback.print_exc()
-                job.status, job.error = "failed", f"{type(error).__name__}: {error}"
-            job.finished = time.monotonic()
-            with self.changed:
-                self.current = None
-                self.recent.appendleft(job)
+            with self.gpu_lock:  # not beside a conversion, the Triton test or the measure
+                with self.changed:
+                    if not self.queue:  # cancelled while waiting
+                        continue
+                    job = self.current = self.queue.popleft()
+                job.status, job.started = "running", time.monotonic()
+                self.notify()
+                try:
+                    self._run(job)
+                except BaseException as error:  # the worker outlives any job
+                    traceback.print_exc()
+                    job.status, job.error = "failed", f"{type(error).__name__}: {error}"
+                job.finished = time.monotonic()
+                with self.changed:
+                    self.current = None
+                    self.recent.appendleft(job)
             self.notify()
 
     def _run(self, job):
@@ -494,6 +543,10 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/cancel":
                 self._send(HTTPStatus.OK, {"cancelled": app.cancel(int(data["job"]))})
             elif self.path.startswith("/api/models/"):
+                if not self.hosts:  # listening beyond this computer: downloads, pip and the GPU stay local
+                    self._send(HTTPStatus.FORBIDDEN, {"error": "the models are installed only from this computer: "
+                                                               "start the server on 127.0.0.1"})
+                    return
                 self._send(HTTPStatus.OK, app.models_post(self.path, data))
             else:
                 self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})

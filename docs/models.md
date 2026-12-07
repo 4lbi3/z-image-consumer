@@ -50,16 +50,21 @@ These are the checks the runtime already relies on, and in each case the file th
 - **Partial:** some files are there but the check fails, or the staging area holds bytes of an interrupted download. The panel then offers "Resume".
 - **Missing:** otherwise.
 
-Verifying hashes is a task of its own ("Verify" in the panel, `models verify ID`): every file is hashed against its pinned or recorded digest.
+Verifying hashes is a task of its own ("Verify" in the panel, `models verify ID`). Every file is hashed against, in this order:
+- its pinned digest (the base and bf16 components);
+- the digest recorded in `.zic-models.json` when the manager made it;
+- for a converted shard with neither, the per-tensor digests its conversion tool wrote into its marker (`CONVERSION_FP8.json`, `CONVERSION_INT8.json`: `sha256`; `CONVERSION_LOSSLESS.json`: `source_sha256` for a tensor stored as it is, `parts_sha256` over a compressed tensor's parts). The bytes of each tensor are read from the file and hashed.
 
-An installation made by `tools/fetch_weights.py` and the conversion tools is recognized: the checks are the same. Its files made here have no record in `.zic-models.json`, so `verify` can check only the pinned ones (every file of the base and of the bf16 components).
+A file with none of these cannot be checked. The task then says so ("cannot check …; nothing found wrong") and the component is not marked verified. The marker itself is the record the shards are checked against.
+
+An installation made by `tools/fetch_weights.py` and the conversion tools is recognized: the checks are the same. Its converted directories have no record in `.zic-models.json`; their shards are verified against their markers' tensor digests.
 
 ## Download flow
 
 One task at a time runs on a server thread (`downloads.Manager`), in the order asked for. The page polls `GET /api/models` (every second while a task runs or the panel is open, every five seconds otherwise).
 
 1. **Plan.** The target (a component, or `pack:exact` / `pack:performance`) is resolved with its requirements first. Components already available, or already in a queued or running task, are left out.
-2. **Disk check before starting.** The disk must hold the most the task needs at once and `KEEP_FREE` (1 GiB) more. That is everything the task leaves installed, plus its largest transient staging (one float32 shard of 10 GB for the cast; the 6.2 GB Comfy file until its import is done), less what partial files already hold. Otherwise the task is refused before anything is written. A full disk during the task makes it fail, with its partial file kept.
+2. **Disk check when asked, and again when it starts.** The disk must hold the most the task needs at once and `KEEP_FREE` (1 GiB) more. That is everything the task leaves installed, plus its largest transient staging (one float32 shard of 10 GB for the cast; the 6.2 GB Comfy file until its import is done), less what partial files already hold. When asked, the components of the running and queued install tasks count first, as if installed before it: queuing the exact pack and then the performance pack checks the disk for both. When the task starts, the check runs again on what is still missing (other tasks or programs may have written since). Otherwise the task is refused, or fails, before anything is written. A full disk during the task makes it fail, with its partial file kept.
 3. **Download with resume.** Every partial file is in the manager's own staging area, `models/.zic-staging/<component>/`, marked as its own. A new attempt sends an HTTP `Range` request from what the partial file holds, after hashing those bytes. A dropped connection resumes the same way, up to three times, with a back-off. A server that ignores the range gets the file from the start.
 4. **Verify.** Every download's size and SHA-256 (or git blob id) are checked against the registry. A file that does not match is removed (its own partial file, nothing else) and the task fails, saying so. Trying again starts that file anew.
 5. **Into place.** A checked file is moved to its final place with `os.replace` on the same disk. For the cast, the bf16 shard is written under another name, checked against its pinned SHA-256, then renamed. The file that completes a component comes last. Its directory is never written in place: the conversion tools write their marker last themselves.
@@ -72,9 +77,15 @@ One task at a time runs on a server thread (`downloads.Manager`), in the order a
 
 `_remove_own` refuses any other path. It also refuses everything when the staging area is not marked as the manager's.
 
-**Cancel.** The running task stops between two chunks of a download, or its subprocess is stopped. Partial downloads are kept, to resume. A queued task is removed from the queue.
+**Cancel.** The running task stops between two chunks of a download or of a hash, or its subprocess is stopped. Partial downloads are kept, to resume. A cast's output not yet in place is removed. A component already in place when the cancel comes (while its digests are recorded) is recorded as installed, without the digests left and not marked verified, and its staging directory is removed. A queued task is removed from the queue.
 
-**After a task.** The server re-reads which weights are installed (`Engine.refresh_weights`), or builds the engine if it did not exist yet.
+**Not beside an image.** The server's image queue and these steps share one lock (`App.exclusive`):
+- the conversions (the bf16 cast, `convert_fp8.py`, `convert_lossless.py`, the ConvRot import), for their RAM;
+- the Triton test and the measure, which also need the GPU: the engine's weights leave the GPU first.
+
+Such a step waits (phase `waiting`) until no image is being made or queued. New images wait in the queue until it is done. Downloads run beside images. `POST /api/models/triton` and `/api/models/calibrate` are refused (409) while an image is being made or queued.
+
+**After a task.** The server re-reads which weights are installed (`Engine.refresh_weights`) and the machine profile (`Engine.reload_machine`: a measure from the page writes a new `profile.json`), or builds the engine if it did not exist yet.
 
 ## The planner and the engine see only installed components
 
@@ -107,7 +118,7 @@ ConvRot runs through `torch.compile`, whose kernels are Triton's. On Linux, PyTo
 
 1. **An explicit click.** "Install" in the panel's ConvRot runtime row (`POST /api/models/triton`). Nothing installs it otherwise.
 2. **Pinned to the installed PyTorch.** `triton_setup.PINS` maps the PyTorch minor version to a release: today `2.15 → triton-windows==3.9.0.post30`. A PyTorch without a pin is refused, with the reason. The package goes into the project's environment, through `uv pip install --python <the environment's python>`, or `python -m pip` when uv is not found.
-3. **Checked.** A subprocess compiles one small function with `torch.compile` on the GPU and compares it with eager. The result, with the PyTorch and Triton versions, goes into `.zic-models.json`. Triton counts as available only after a check that passed with the versions installed now. A PyTorch upgrade asks for a new check.
+3. **Checked.** A subprocess compiles one small function with `torch.compile` on the GPU and compares it with eager. It is stopped after `triton_setup.TEST_SECONDS` (15 minutes: the first compile on Windows builds Triton's runtime), and that counts as a failed check. The result, with the PyTorch and Triton versions, goes into `.zic-models.json`. Triton counts as available only after a check that passed with the versions installed now. A PyTorch upgrade asks for a new check.
 4. **A clear failure.** If the install or the check fails, the panel shows the error: "the performance mode keeps the FP8 transformer". ConvRot is not offered then, and `transformer-fp8` is the performance mode's transformer.
 5. **`pyproject.toml` and `uv.lock` are not changed.** Re-locking with the installed uv rewrites the NVIDIA markers of the lock. Two consequences:
    - `uv sync` (exact by default) would remove Triton: `install.bat` now runs `uv sync --inexact`. `uv run` does not remove packages.
@@ -135,7 +146,7 @@ The engine is built when the base files and `profile.json` are there. Until then
 | `POST /api/models/triton` | `{task}` |
 | `POST /api/models/calibrate` | `{task}` |
 
-The same rules as the rest of the API apply: localhost only, the host checked, JSON bodies.
+The same rules as the rest of the API apply: the host checked, JSON bodies. In addition, the `POST /api/models/*` requests are answered only when the server listens on the loopback address (the default). With `--host` set to another address they are refused (403), because they download about 40 GB, run `pip install` and use the GPU, and without a loopback address the host is not checked. `GET /api/models` still answers. A token printed at start was the alternative; the simpler rule was chosen because the models are installed once, from the computer itself.
 
 ## Command line
 
@@ -183,6 +194,16 @@ uv run python -m zimage_consumer models verify transformer-bf16
   - available only after a passing check;
   - a failed check is recorded, and says FP8.
 - **The server without an engine:** setup mode, and an install through the page's endpoints.
+- **After the branch's review:**
+  - the disk check counts the components of the tasks queued before (a task that would fit alone is refused), and runs again when a task starts (a task whose disk filled meanwhile fails without writing);
+  - a cancel while a made component's digests are recorded is a cancel, the component stays installed (recorded, not marked verified) and its staging is removed; a cancel during a verify is a cancel too;
+  - a file with no digest anywhere is said ("cannot check") and not marked verified;
+  - FP8 and DF11 directories made by `tools/convert_fp8.py` and `tools/convert_lossless.py`, run on a small synthetic transformer, verify against their markers' tensor digests; one changed byte is found; a marker without digests cannot check;
+  - a tool that runs past its deadline is stopped; the Triton check gets `TEST_SECONDS` and the GPU to itself, and a timeout is recorded as a failed check;
+  - a cast that fails midway, or a shard without a pinned digest and of the wrong size, leaves no `*.zic-new` file; the cast runs inside `exclusive`;
+  - `calibrate` and `triton` are refused (409) while an image is being made; `App.exclusive` waits for the image, frees the engine's GPU memory, holds new images in the queue, and stops waiting on cancel;
+  - after a task the engine reads the machine profile again (`Engine.reload_machine`);
+  - with the server bound beyond loopback, `POST /api/models/*` is refused (403) and `GET /api/models` still answers.
 
 ## Not done here
 
