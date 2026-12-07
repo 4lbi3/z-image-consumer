@@ -295,6 +295,34 @@ class Downloads(unittest.TestCase):
         self.assertEqual(task.status, "failed")
         self.assertIn("differs", task.error)
 
+    def test_a_finished_task_is_already_among_the_recent_ones(self):
+        # Another thread wakes wait() while the worker reads the models' state again (the
+        # page, a progress report): wait() may return only once the task is in ``recent``.
+        read = self.manager.summary
+
+        def slow(*args, **kwargs):
+            if kwargs.get("fresh") and self.manager.current is not None:
+                self.manager.changed()
+                time.sleep(0.3)
+            return read(*args, **kwargs)
+
+        with mock.patch.object(self.manager, "summary", side_effect=slow):
+            task = self.run_task(self.manager.install("base"))
+            self.assertIn(task, self.manager.recent)
+            self.assertEqual(task.status, "done", task.error)
+
+    def test_never_places_a_file_outside_the_models_directory(self):
+        part = self.root / models.STAGING / "weights" / "a.part"
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"checked")
+        for final in (self.tmp / "keep.part", self.root / ".." / "elsewhere.bin"):
+            with self.subTest(final=final), self.assertRaises(ValueError):
+                self.manager._place(part, final)
+        self.assertEqual(self.outside.read_bytes(), b"not the manager's")
+        self.assertFalse((self.tmp / "elsewhere.bin").exists())
+        self.manager._place(part, self.root / "Snap" / "a.bin")  # inside: placed
+        self.assertEqual((self.root / "Snap" / "a.bin").read_bytes(), b"checked")
+
     def test_never_removes_outside_its_staging_area(self):
         (self.root / models.STAGING).mkdir(parents=True)
         (self.root / models.STAGING / downloads.MARKER).touch()
@@ -467,6 +495,10 @@ class RegistryState(unittest.TestCase):
             self.assertFalse(self.registry.mode_ready("exact"))
             self.assertFalse(self.registry.mode_ready("performance"))  # ConvRot is not planned yet
             self.assertIn("transformer-fp8", self.registry.pack_plan("performance"))
+        with mock.patch.object(Registry, "installed",
+                               return_value={"base", "transformer-fp8", "text-encoder-fp8"}):
+            self.assertFalse(self.registry.mode_ready("exact"))  # FP8 is planned, but never in the exact mode
+            self.assertTrue(self.registry.mode_ready("performance"))
         with mock.patch.object(Registry, "installed", return_value={"transformer-fp8", "text-encoder-fp8"}):
             self.assertFalse(self.registry.mode_ready("performance"))  # no base files
 
