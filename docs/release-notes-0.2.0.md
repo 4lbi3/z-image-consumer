@@ -36,7 +36,7 @@ The internal review of the 0.2.0 candidate found 7 important and 19 minor issues
 - **The bf16 cast.** It runs in a subprocess and streams one tensor at a time, so its RAM is one tensor rather than a 10 GB shard. The cast and the other RAM-heavy steps drop the runtime first.
 - **Groups.** ConvRot is planned for one image at a time only, like the step cache.
 - **The first ConvRot image.** The first ConvRot image of a process pays a start cost of 2.5 s in the plan.
-- **ConvRot failures.** A ConvRot failure in a Triton kernel turns ConvRot off for the process, and the image is made again without it.
+- **ConvRot failures.** A ConvRot failure in a Triton kernel turns ConvRot off for the process. The image is made again without ConvRot only when another transformer is installed (bf16, DF11 or FP8, for example with the exact pack). With the performance pack alone there is no other transformer: the image is refused with ConvRot's error, and the message says to install another transformer in Models or to restart the server to try ConvRot again.
 - **Other fixes:**
   - a lock per component between processes;
   - the staging an import leaves when the server closes before its clean-up is removed;

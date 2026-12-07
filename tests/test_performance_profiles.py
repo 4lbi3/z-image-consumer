@@ -412,6 +412,7 @@ class CompileFailures(unittest.TestCase):
         engine = Engine.__new__(Engine)
         engine.convrot_error = None
         engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
+        engine.inventory = object()
         return engine
 
     def test_a_triton_error_after_the_compile_counts(self):
@@ -465,6 +466,71 @@ class CompileFailures(unittest.TestCase):
         result = engine.generate(Request("a cat", mode="performance"), events.append)
         self.assertEqual(calls, [{"bf16", "convrot"}, {"bf16"}])
         self.assertEqual(events[0]["phase"], "retry")
+        self.assertIn("launch failed", result.plan["convrot_fallback"])
+
+    # External review 0.2.0, item 10: the retry needs another transformer.
+
+    def failing_engine(self, dits):
+        import tempfile
+        import threading
+        engine = self.engine()
+        engine.allowed = {"dit": set(dits), "text": {"bf16"}}
+        engine.lock = threading.Lock()
+        engine.inventory = engine.convrot = object()
+        engine.snapshot = Path(tempfile.mkdtemp()) / "Z-Image-Turbo"
+        self.addCleanup(__import__("shutil").rmtree, engine.snapshot.parent, True)
+        engine.calls = []
+
+        def generate(request, progress, cancel):
+            engine.calls.append(set(engine.allowed["dit"]))
+            if not engine.mode_ready(request.mode):  # as Engine.plan_group does
+                raise engine.missing(request.mode)
+            if len(engine.calls) == 1:
+                error = RuntimeError("triton: launch failed")
+                error.zic_compiled_block = True
+                assert engine._compile_failed({"profile": {"dit": "convrot"}}, error)
+                error.zic_convrot_failed = True
+                raise error
+
+            class Result:
+                plan = {"profile": {"dit": sorted(engine.allowed["dit"])[0]}}
+            return Result()
+
+        engine._generate = generate
+        return engine
+
+    def test_the_performance_pack_alone_has_no_alternative(self):
+        engine = self.failing_engine({"convrot"})
+        events = []
+        with self.assertRaises(budget.Infeasible) as raised:
+            engine.generate(Request("a cat", mode="performance"), events.append)
+        self.assertEqual(len(engine.calls), 1)  # not made again without ConvRot: nothing to make it with
+        self.assertNotIn("retry", [e["phase"] for e in events])
+        for reason in (raised.exception.reason, engine.missing("performance").reason):
+            self.assertIn("launch failed", reason)  # ConvRot's own error
+            self.assertIn("install another transformer", reason)
+            self.assertIn("restart the server", reason)
+            self.assertNotIn("Triton", reason)
+        self.assertEqual(raised.exception.needs["models"], "performance")
+
+    def test_the_page_says_convrot_failed_not_download(self):
+        app = server.App.__new__(server.App)
+        engine = self.engine()
+        engine.convrot_error, engine.triton_restart = "RuntimeError: triton: launch failed", False
+        engine.allowed = {"dit": set(), "text": {"bf16"}}
+        app.engine, app.building, app.engine_error = engine, False, None
+        app.manager = mock.Mock()
+        app.manager.state.return_value = {"packs": {"performance": {"ready": True, "plan": []}}}
+        pack = app.models()["packs"]["performance"]
+        self.assertFalse(pack["ready"])
+        self.assertEqual(pack["convrot_failed"], engine.convrot_error)
+
+    def test_the_performance_pack_with_the_exact_pack_retries(self):
+        engine = self.failing_engine({"convrot", "bf16", "lossless"})
+        events = []
+        result = engine.generate(Request("a cat", mode="performance"), events.append)
+        self.assertEqual(engine.calls, [{"convrot", "bf16", "lossless"}, {"bf16", "lossless"}])
+        self.assertEqual([e["phase"] for e in events], ["retry"])
         self.assertIn("launch failed", result.plan["convrot_fallback"])
 
 

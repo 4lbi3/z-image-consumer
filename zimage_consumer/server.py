@@ -279,6 +279,11 @@ class App:
                 if pack["ready"] and not modes.get(name, True):
                     pack["ready"] = False
                     pack["restart"] = restart
+                    convrot_error = getattr(engine, "convrot_error", None)
+                    if name == "performance" and convrot_error and not restart:
+                        # ConvRot failed here and no other transformer is installed: nothing
+                        # to download for the pack, so the page says what helps instead.
+                        pack["convrot_failed"] = convrot_error
         return state
 
     def modes(self):

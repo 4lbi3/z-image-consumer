@@ -394,6 +394,12 @@ class Engine:
 
     def missing(self, mode):
         """``budget.Infeasible`` for a mode whose models are not installed: what to download."""
+        if mode == "performance" and self.convrot_error is not None and self.convrot is not None:
+            # ConvRot is installed but failed in this process, and no other transformer is.
+            return budget.Infeasible(
+                f"ConvRot failed in this process ({self.convrot_error}), and the performance mode has no other "
+                f"transformer: install another transformer in Models (bf16, DF11 or FP8), or restart the server "
+                f"to try ConvRot again", {"models": mode})
         try:
             need = models.missing_for(mode, models.Registry(self.snapshot.parent))
             what = (f"download {need['download_GB']:g} GB in Models" if need["download_GB"]
@@ -591,6 +597,10 @@ class Engine:
                 except Exception as error:
                     if not getattr(error, "zic_convrot_failed", False):
                         raise
+                    if not self.mode_ready(request.mode):
+                        # No other transformer to make it with (the performance pack
+                        # alone): say so, with ConvRot's error and what helps.
+                        raise self.missing(request.mode) from error
                 # ConvRot failed to compile or run here: planned again without it, once.
                 progress({"phase": "retry", "reason": self.convrot_error})
                 result = self._generate(request, progress, cancel)
