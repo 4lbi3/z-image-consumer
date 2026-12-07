@@ -54,10 +54,11 @@ performance images are a close variant ([exact against performance](#exact-again
 
 **On Windows, without a terminal:** download the source code (on GitHub, **Code → Download
 ZIP**, or the zip of a release), extract it to a folder on an SSD, and double-click
-**`install.bat`**. It does the steps below in order. It installs uv if it is missing, after
-asking. It stops if this computer cannot run the model. It asks whether to convert the
-optional FP8 weights. If it stops, double-click it again: what is complete is kept. Then
-start the program with **`start.bat`** (see [Starting](#starting)).
+**`install.bat`**. It installs the program and its page only: uv (after asking, if it is
+missing), the Python environment, and the check of the GPU. Then start the program with
+**`start.bat`** (see [Starting](#starting)): the page opens on its **Models** panel, where you
+download the models of the mode you want, with a progress bar, and measure this computer
+([docs/models.md](docs/models.md)). The steps below do the same from a terminal.
 
 Otherwise, the commands are the same on Windows (PowerShell) and Linux. Run them in a terminal.
 
@@ -80,6 +81,8 @@ git clone https://github.com/4lbi3/z-image-consumer.git
 cd z-image-consumer
 uv sync
 ```
+
+The page's Models panel, or `uv run python -m zimage_consumer models install pack:exact`, replaces steps 4 to 6 per mode ([docs/models.md](docs/models.md)).
 
 **3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
@@ -322,6 +325,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (experimental) |
 | [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
+| [docs/models.md](docs/models.md) | Models downloaded from the page per mode: registry, resumable checked downloads, the planner gated on what is installed, Triton for ConvRot (experimental) |
 | [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group (experimental) |
 | [docs/disk-read.md](docs/disk-read.md) | Why weight files in small pieces on the disk read slowly, and the fix |
 | [docs/int8.md](docs/int8.md) | INT8 compute (W8A8) on one block of the laptop: eager PyTorch, sd.cpp, and torch.compile (compiled, it halves the block) |

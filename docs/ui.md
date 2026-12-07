@@ -61,6 +61,7 @@ The server listens on 127.0.0.1 only, unless `--host` says otherwise. It answers
 | `GET /api/events` | server-sent events: the whole state at every change |
 | `GET /api/history` | the PNGs of the output directory, newest first, with their metadata |
 | `GET /outputs/NAME[?thumb=1]` | a PNG, or a JPEG thumbnail |
+| `GET /api/models`, `POST /api/models/...` | the models: state, downloads, Triton, calibration ([models.md](models.md)) |
 
 ## Checked on the laptop
 

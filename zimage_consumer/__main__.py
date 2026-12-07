@@ -120,7 +120,7 @@ def generate(args):
 
 def check(args):
     from . import check as checks
-    found = checks.run(args.snapshot)
+    found = checks.run(args.snapshot, disk=not args.no_disk)
     print(checks.report(found))
     sys.exit(0 if found.ok else 1)
 
@@ -180,6 +180,8 @@ def main(argv=None):
     c = commands.add_parser("check", help="can this computer run it? (before downloading the weights)")
     c.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"),
                    help="where the weights go (its disk is checked)")
+    c.add_argument("--no-disk", action="store_true",
+                   help="the GPU only: the page checks the disk before each download (docs/models.md)")
     c.set_defaults(run=check)
 
     g = commands.add_parser("generate", help="plan and run images")
