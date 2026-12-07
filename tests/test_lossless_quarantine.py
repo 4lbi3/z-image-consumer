@@ -24,8 +24,9 @@ convert_lossless = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(convert_lossless)
 
 
-def write_component(directory, shards):
-    """A diffusers-style bf16 component: ``shards`` is a list of {name: tensor}."""
+def write_component(directory, shards, config):
+    """A diffusers-style bf16 component: ``shards`` is a list of {name: tensor}; ``config``
+    its config.json, which a copy's must match (models.copy_config_problem)."""
     directory.mkdir(parents=True, exist_ok=True)
     weight_map = {}
     for i, tensors in enumerate(shards, 1):
@@ -34,7 +35,7 @@ def write_component(directory, shards):
         weight_map.update({tensor: name for tensor in tensors})
     (directory / "diffusion_pytorch_model.safetensors.index.json").write_text(
         json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
-    (directory / "config.json").write_text("{}", encoding="utf-8")
+    (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 class QuarantinedOriginal(unittest.TestCase):
@@ -47,9 +48,10 @@ class QuarantinedOriginal(unittest.TestCase):
                  "layers.0.norm": torch.randn(320).to(torch.bfloat16)}
         second = {"layers.1.q": (torch.randn(320, 256) * 0.02).to(torch.bfloat16),
                   "x_embedder.weight": (torch.randn(256, 256) * 0.02).to(torch.bfloat16)}
-        write_component(self.snapshot / "transformer", [first, second])
+        write_component(self.snapshot / "transformer", [first, second], {"n_layers": 2, "n_refiner_layers": 0})
         write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(4, 4,
-                                                                                         dtype=torch.bfloat16)}])
+                                                                                         dtype=torch.bfloat16)}],
+                        {"num_hidden_layers": 1})
         argv = ["convert_lossless.py", str(self.snapshot), "--component", "transformer", "--keep-free-gib", "0"]
         with mock.patch("sys.argv", argv), mock.patch("builtins.print"):
             convert_lossless.main()
@@ -109,7 +111,8 @@ class QuarantinedOriginal(unittest.TestCase):
         marker = self.copy / "transformer" / convert_lossless.MARKER
         record = json.loads(marker.read_text())
         # The original gained a tensor the copy lacks: the copy is not of this original.
-        write_component(self.snapshot / "transformer", [{"layers.9.extra": torch.zeros(2, dtype=torch.bfloat16)}])
+        write_component(self.snapshot / "transformer", [{"layers.9.extra": torch.zeros(2, dtype=torch.bfloat16)}],
+                        {"n_layers": 2, "n_refiner_layers": 0})
         self.assertIsNone(self.lossless())
         marker.write_text(json.dumps(record))
 

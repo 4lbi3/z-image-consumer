@@ -427,24 +427,27 @@ class Manager:
 
     def _install(self, task, comp):
         source = source_of(comp)
-        missing = [r for r in source.requires if not self.registry.available(r)]
-        if missing:
-            raise Refused(f"{comp.id} needs {', '.join(missing)} first")
+        local = self.registry.local_repair(comp) is not None  # a copy's own small files alone
+        self._requirements(comp, self.registry.requires(comp))
         damaged = self.registry.damaged().get(comp.id)
         if damaged:  # a repair: the files Verify found wrong leave first, if still there
             self._quarantine(task, comp, damaged)
-        if source.kind == "hub":
+        if local and self._repair_local(task, comp):
+            pass
+        elif source.kind == "hub":
             if source.step == "cast_bf16":
                 self._install_cast(task, comp, source)
             elif source.step == "import_comfy":
-                if not self._repair_import(task, comp):
-                    # Priced as a local repair when it was asked for, perhaps: the import's
-                    # downloads and output need their room (re-review of 0.2.0, finding 3).
-                    self._check_disk_from(task, comp, reason=f"{comp.id}: the whole import runs", full=True)
-                    self._install_import(task, comp, source)
+                # Priced as a local repair when it was asked for, perhaps: the import's
+                # downloads and output need their room (re-review of 0.2.0, finding 3).
+                self._check_disk_from(task, comp, reason=f"{comp.id}: the whole import runs", full=True)
+                self._install_import(task, comp, source)
             else:
                 self._install_files(task, comp, source)
         elif source.kind == "convert":
+            if local:  # priced as its config alone: the conversion needs its source and its room
+                self._requirements(comp, source.requires)
+                self._check_disk_from(task, comp, reason=f"{comp.id}: the whole conversion runs", full=True)
             with self._exclusive(task, drop=True):  # a tool that holds GBs of weights in RAM
                 task.phase = "convert"
                 self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
@@ -477,6 +480,11 @@ class Manager:
             self._snapshot_complete()
         if stopped:
             raise Cancelled()
+
+    def _requirements(self, comp, requires):
+        missing = [r for r in requires if not self.registry.available(r)]
+        if missing:
+            raise Refused(f"{comp.id} needs {', '.join(missing)} first")
 
     def _arguments(self, args):
         return [a.format(snapshot=str(self.registry.snapshot), models=str(self.registry.root)) for a in args]
@@ -604,16 +612,18 @@ class Manager:
 
             self._update_manifest(merge)
 
-    def _repair_import(self, task, comp):
-        """ConvRot's own small files, when only they are to be written again
+    def _repair_local(self, task, comp):
+        """A copy's own small files, when only they are to be written again
         (``Registry.local_repair``: removed, moved aside by a Verify, or changed):
-        ``config.json``, the snapshot's transformer config copied, and the index, written
+        ``config.json``, the base snapshot's config of the component copied (ConvRot, and
+        a DF11 or FP8 copy: third re-review of 0.2.0, P1), and ConvRot's index, written
         from the shards' headers as the import writes it. The shards and the marker must be
         there and match their records (the digests recorded at the install, or the
         marker's per-tensor digests), and a file written must match its own record when
-        there is one. Otherwise False: the whole import runs again (6.2 GB downloaded and
-        7 GB of RAM, for a 473-byte file), once the disk is checked again for it: the task
-        was priced for this repair's own bytes.
+        there is one. Otherwise False: the whole import or conversion runs again (for
+        ConvRot 6.2 GB downloaded and 7 GB of RAM, for a 473-byte file; for a copy, its bf16
+        source is needed), once the disk is checked again for it: the task was priced for
+        this repair's own bytes.
 
         The digests it reads and the files it checks stay its own until it succeeds: a
         repair that gives up leaves the task's records as they were, and the files the
@@ -651,20 +661,20 @@ class Manager:
             else:  # nothing recorded to check it against (the marker is the shards' record)
                 continue
             if not ok:
-                task.log.append(f"{file.path} does not match its record: the import runs again")
+                task.log.append(f"{file.path} does not match its record: made again in full")
                 return False
             checked.add(file.path)
         task.phase = "install"
         for file in rewrite:
             path = self.registry.path(file)
             if path.name == "config.json":
-                data = (self.registry.snapshot / "transformer" / "config.json").read_bytes()
+                data = (self.registry.snapshot / models.ROLES[comp.role] / "config.json").read_bytes()
             else:
                 data = models.int8_index_bytes(directory, [Path(s.path).name for s in shards])
             digest = hashlib.sha256(data).hexdigest()
             expected = (recorded.get(file.path) or {}).get("sha256")
             if expected and digest != expected:
-                task.log.append(f"{file.path}: made again here it differs from its record: the import runs again")
+                task.log.append(f"{file.path}: made again here it differs from its record: made again in full")
                 return False
             written = path.with_name(path.name + ".zic-new")
             try:

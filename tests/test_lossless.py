@@ -72,7 +72,8 @@ class Lossless(unittest.TestCase):
         source = self.tmp / "snap" / "transformer"
         source.mkdir(parents=True)
         save_file(self.tensors, str(source / "model.safetensors"))
-        (source / "config.json").write_text("{}")
+        # The transformer's config as the snapshot has it: one layer (layers.0), no refiner.
+        (source / "config.json").write_text('{"n_layers": 1, "n_refiner_layers": 0}')
         self.source = source
 
     def tearDown(self):

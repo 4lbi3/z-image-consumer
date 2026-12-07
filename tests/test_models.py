@@ -996,7 +996,7 @@ class ConvertedBeforeTheManager(unittest.TestCase):
             weight_map.update({name: shard for name in tensors})
         (source / "diffusion_pytorch_model.safetensors.index.json").write_text(
             json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
-        (source / "config.json").write_text("{}", encoding="utf-8")
+        (source / "config.json").write_text('{"n_layers": 4, "n_refiner_layers": 0}', encoding="utf-8")
         root = cls.tmp / "models"
         with mock.patch("builtins.print"):
             with mock.patch("sys.argv", ["convert_fp8.py", str(snapshot), str(root / f"{models.SNAPSHOT}-fp8"),

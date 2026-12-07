@@ -30,7 +30,7 @@ def ready():
     except ImportError:
         return "no Triton"
     from zimage_consumer import models
-    if models.int8_component(Path(str(SNAPSHOT) + "-convrot") / "transformer", rotate=256) is None:
+    if models.int8_component(Path(str(SNAPSHOT) + "-convrot") / "transformer", rotate=256, snapshot=SNAPSHOT) is None:
         return f"no ConvRot weights beside {SNAPSHOT}"
     if not PROFILE.is_file():
         return f"no machine profile at {PROFILE}"

@@ -173,6 +173,9 @@ COMFY_FILE = "split_files/diffusion_models/z_image_turbo_int8_convrot.safetensor
 # ConvRot's own small files, which a repair writes again here without the import: the
 # snapshot's transformer config, copied, and the index made from the shards' headers.
 CONVROT_OWN = ("config.json", Path(TRANSFORMER_INDEX).name)
+# A converted copy's own small file, which a repair writes again from the base snapshot
+# without the conversion (third re-review of 0.2.0, P1): its config, copied by the tool.
+COPY_OWN = ("config.json",)
 INDEX_ESTIMATE = 10**6  # bytes an index written again may take, when none was recorded
 # What the engine's inventory reads in a transformer's config.json (budget.Inventory):
 # a config without them is not a usable component (re-review of 0.2.0, finding 4).
@@ -197,7 +200,7 @@ COMPONENTS = (
               _made(f"{S}-lossless/transformer", (("diffusion_pytorch_model-00001-of-00003.safetensors", 3350648204),
                                                   ("diffusion_pytorch_model-00002-of-00003.safetensors", 3339133092),
                                                   ("diffusion_pytorch_model-00003-of-00003.safetensors", 1576052580),
-                                                  ("CONVERSION_LOSSLESS.json", 131519))),
+                                                  ("config.json", None), ("CONVERSION_LOSSLESS.json", 131519))),
               (Source("convert", tool="convert_lossless.py", args=("{snapshot}", "{models}/" + S + "-lossless",
                                                                     "--component", "transformer"),
                       requires=("base", "transformer-bf16")),), 8_270_000_000,
@@ -228,7 +231,7 @@ COMPONENTS = (
               _made(f"{S}-fp8/text_encoder", (("model-00001-of-00003.safetensors", 2368989016),
                                               ("model-00002-of-00003.safetensors", 1995070656),
                                               ("model-00003-of-00003.safetensors", 49848072),
-                                              ("CONVERSION_FP8.json", 97830))),
+                                              ("config.json", None), ("CONVERSION_FP8.json", 97830))),
               (Source("convert", tool="convert_fp8.py", args=("{snapshot}", "{models}/" + S + "-fp8", "--component",
                                                                "text_encoder"),
                       requires=("base", "text-encoder-bf16")),), 4_414_000_000),
@@ -236,7 +239,7 @@ COMPONENTS = (
               _made(f"{S}-fp8/transformer", (("diffusion_pytorch_model-00001-of-00003.safetensors", 2507106248),
                                              ("diffusion_pytorch_model-00002-of-00003.safetensors", 2495424856),
                                              ("diffusion_pytorch_model-00003-of-00003.safetensors", 1169020032),
-                                             ("CONVERSION_FP8.json", 112985))),
+                                             ("config.json", None), ("CONVERSION_FP8.json", 112985))),
               (Source("convert", tool="convert_fp8.py", args=("{snapshot}", "{models}/" + S + "-fp8", "--component",
                                                                "transformer"),
                       requires=("base", "transformer-bf16")),), 6_172_000_000,
@@ -402,9 +405,11 @@ class Registry:
                 continue
             if any(c.id in installed for c in choices if c.kind in PLANNER_KINDS):
                 continue  # installed (ConvRot may still wait for Triton: not a download)
-            # The first variant that installs without another weight component; failing
+            # A variant whose repair is local (its config written again from the base);
+            # otherwise the first that installs without another weight component; failing
             # that, the last (the original).
-            direct = [c for c in choices if not set(source_of(c).requires) - {"base"}]
+            direct = [c for c in choices if self.local_repair(c)] or \
+                [c for c in choices if not set(source_of(c).requires) - {"base"}]
             first = direct[0] if direct else choices[-1]
             wanted.append(first.id)
         return self.resolve(wanted, installed)
@@ -419,7 +424,7 @@ class Registry:
                 raise ValueError(f"circular requirement: {' -> '.join(path + (id_,))}")
             if id_ in installed or id_ in order:
                 return
-            for required in source_of(component(id_)).requires:
+            for required in self.requires(component(id_)):
                 visit(required, path + (id_,))
             order.append(id_)
 
@@ -427,6 +432,11 @@ class Registry:
             component(id_)
             visit(id_)
         return order
+
+    def requires(self, comp):
+        """What installing ``comp`` needs first: the base alone for a local repair (a copy's
+        config written again from it), otherwise its source's requirements."""
+        return ("base",) if self.local_repair(comp) else source_of(comp).requires
 
     def snapshot_done(self):
         """The snapshot's files recorded as done in its CONVERSION.json (tools/fetch_weights.py's
@@ -500,14 +510,17 @@ class Registry:
         return download, disk, peak
 
     def local_repair(self, comp, records=None):
-        """ConvRot's own small files (``CONVROT_OWN``) that a repair writes again here,
-        without the import: those missing, recorded as damaged, or not matching their
-        record (with none, the snapshot's config and the shards' headers). None when the
-        repair cannot be local: another file (a shard, the marker) missing, recorded as
-        damaged or at another size than recorded, or nothing of its own to write. Reads
-        the two small files and the shards' headers, never a shard's tensors: the manager
-        hashes the shards before it writes (``downloads.Manager._repair_import``)."""
-        if comp.kind != "convrot" or source_of(comp).step != "import_comfy":
+        """A copy's own small files that a repair writes again here, without the import
+        or the conversion: ConvRot's ``CONVROT_OWN``, a DF11 or FP8 copy's ``COPY_OWN``
+        (its config, from the base snapshot: third re-review of 0.2.0, P1). Those missing,
+        recorded as damaged, or not matching the base snapshot's config or their record
+        (``own_file_problem``). None when the repair cannot be local: another file (a
+        shard, the marker) missing, recorded as damaged or at another size than recorded,
+        or nothing of its own to write. Reads the small files and the shards' headers,
+        never a shard's tensors: the manager hashes the shards before it writes
+        (``downloads.Manager._repair_local``)."""
+        own_names = own_files(comp)
+        if not own_names:
             return None
         record = (self.records() if records is None else records).get(comp.id)
         record = record if isinstance(record, dict) else {}
@@ -518,23 +531,23 @@ class Registry:
             if file.path.startswith(STAGING):
                 continue
             path = self.path(file)
-            if Path(file.path).name not in CONVROT_OWN:
+            if Path(file.path).name not in own_names:
                 size = (recorded.get(file.path) or {}).get("size")
                 if file.path in damaged or not path.is_file() or (size is not None and path.stat().st_size != size):
                     return None
-            elif file.path in damaged or not path.is_file() or _convrot_own_problem(self, comp, path,
-                                                                                    recorded.get(file.path)):
+            elif file.path in damaged or not path.is_file() or own_file_problem(self, comp, path,
+                                                                                recorded.get(file.path)):
                 own.append(file)
         return own or None
 
     def own_file_bytes(self, comp, file):
-        """What one of ConvRot's own files takes once written again: its recorded size, the
+        """What one of a copy's own files takes once written again: its recorded size, the
         snapshot's config's, or an estimate for an index."""
         size = (((self.records().get(comp.id) or {}).get("files") or {}).get(file.path) or {}).get("size")
         if size is not None:
             return size
         if Path(file.path).name == "config.json":
-            config = self.snapshot / "transformer" / "config.json"
+            config = self.snapshot / ROLES[comp.role] / "config.json"
             return config.stat().st_size if config.is_file() else INDEX_ESTIMATE
         return INDEX_ESTIMATE
 
@@ -607,14 +620,14 @@ class Registry:
             if not path.is_file():
                 problems[file.path] = "missing"
                 continue
+            if path.name in own_files(comp):  # a copy's config (and ConvRot's index)
+                problems[file.path] = own_file_problem(self, comp, path, recorded.get(file.path))
+                continue
             if file.git_blob:
                 actual, expected = git_blob_sha1(path), file.git_blob
             elif file.sha256 or recorded.get(file.path, {}).get("sha256"):
                 actual = file_sha256(path, progress=progress, cancelled=cancelled)
                 expected = file.sha256 or recorded[file.path]["sha256"]
-            elif comp.kind == "convrot" and path.name in ("config.json", Path(TRANSFORMER_INDEX).name):
-                problems[file.path] = _convrot_own_file(self, comp, path)
-                continue
             elif marker_name and path.name == marker_name:
                 problems[file.path] = None  # the record the shards are checked against
                 continue
@@ -857,13 +870,13 @@ def _check_convrot(registry, comp):
     available and verified, and the engine failed to build its inventory)."""
     if not all(registry.path(f).is_file() for f in comp.files if not f.path.startswith(STAGING)):
         return False
-    return int8_component(registry.path(comp.directory), rotate=256) is not None
+    return int8_component(registry.path(comp.directory), rotate=256, snapshot=registry.snapshot) is not None
 
 
-def int8_component(directory, rotate=None):
+def int8_component(directory, rotate=None, *, snapshot):
     """A complete W8A8 directory (tools/convert_int8.py or tools/import_comfy_int8.py):
     ``CONVERSION_INT8.json`` (written last) with the rotation asked for, its
-    ``config.json`` with what the inventory reads (``TRANSFORMER_CONFIG_KEYS``), every
+    ``config.json`` the transformer config of ``snapshot`` (``copy_config_problem``), every
     tensor the marker records in the shards there, and every shard of the index there
     with a readable header. None otherwise.
 
@@ -876,7 +889,7 @@ def int8_component(directory, rotate=None):
         record = json.loads((directory / "CONVERSION_INT8.json").read_text(encoding="utf-8"))
         if rotate is not None and (record.get("policy") or {}).get("rotate") != rotate:
             return None
-        if not transformer_config_ok(json.loads((directory / "config.json").read_text(encoding="utf-8"))):
+        if copy_config_problem(snapshot, directory, "transformer"):
             return None
         refs = index_directory(directory, packed=False)
         tensors = record.get("tensors")
@@ -899,6 +912,69 @@ def transformer_config_ok(config):
         for key in TRANSFORMER_CONFIG_KEYS)
 
 
+def copy_config_problem(snapshot, directory, name):
+    """The problem of the ``config.json`` of a converted copy of the snapshot's ``name``
+    ("transformer" or "text_encoder") in ``directory``, or None.
+
+    The runtime builds the model from the copy's own config (``ConsumerRuntime``), and a
+    conversion tool copies the snapshot's: the copy's must hold the same JSON as the base
+    snapshot's ``name/config.json``, a file of the base pack, there even when the bf16
+    shards are not; a transformer's must also hold what the inventory reads. Keys alone
+    are not enough: the third re-review of 0.2.0 (P1) had a DF11 copy whose config said
+    one layer instead of two pass Verify and be planned as exact. One decision, for the
+    registry, Verify, the planner (``budget.fp8_component``, ``lossless_component``,
+    ``int8_component``), Repair and the runtime."""
+    if snapshot is None:
+        return "no base snapshot to compare it with"
+    try:
+        expected = json.loads((Path(snapshot) / name / "config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return f"the base snapshot has no {name} config"
+    except (OSError, ValueError) as error:
+        return f"the base snapshot's {name} config is unreadable ({type(error).__name__})"
+    try:
+        actual = json.loads((Path(directory) / "config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError) as error:
+        return f"unreadable ({type(error).__name__})"
+    if actual != expected:
+        return f"differs from the base snapshot's {name} config"
+    if name == "transformer" and not transformer_config_ok(actual):
+        return f"lacks {', '.join(TRANSFORMER_CONFIG_KEYS)}"
+    return None
+
+
+def own_files(comp):
+    """The names of the small files of ``comp`` that a repair writes again here (``Registry.local_repair``)."""
+    if comp.kind == "convrot" and source_of(comp).step == "import_comfy":
+        return CONVROT_OWN
+    if comp.kind in ("lossless", "fp8") and source_of(comp).kind == "convert":
+        return COPY_OWN
+    return ()
+
+
+def own_file_problem(registry, comp, path, record=None):
+    """The problem of one of a copy's own files in place (``own_files``), or None: a config
+    that is not the base snapshot's (``copy_config_problem``), or a file whose bytes differ
+    from the digest recorded when the manager made it; with no digest recorded, ConvRot's
+    index against its shards' headers."""
+    if path.name == "config.json":
+        problem = copy_config_problem(registry.snapshot, path.parent, ROLES[comp.role])
+        if problem:
+            return problem
+    expected = (record or {}).get("sha256")
+    if expected:
+        try:
+            actual = file_sha256(path)
+        except OSError as error:
+            return f"unreadable: {error}"
+        return None if actual == expected else f"digest {actual[:12]}… differs from {expected[:12]}…"
+    if path.name != "config.json":
+        return _convrot_own_file(registry, comp, path)
+    return None
+
+
 def int8_index_bytes(directory, shards):
     """The index tools/import_comfy_int8.py writes for ``shards`` (file names in
     ``directory``), from their headers: the shards in name order, each one's tensors in
@@ -913,31 +989,11 @@ def int8_index_bytes(directory, shards):
     return json.dumps({"metadata": {"total_size": total}, "weight_map": weight_map}, indent=2).encode("utf-8")
 
 
-def _convrot_own_problem(registry, comp, path, record=None):
-    """The problem of one of ConvRot's own files in place, or None: against the digest
-    recorded when the manager made it, otherwise as ``_convrot_own_file`` checks it."""
-    expected = (record or {}).get("sha256")
-    if expected:
-        try:
-            actual = file_sha256(path)
-        except OSError as error:
-            return f"unreadable: {error}"
-        return None if actual == expected else f"digest {actual[:12]}… differs from {expected[:12]}…"
-    return _convrot_own_file(registry, comp, path)
-
-
 def _convrot_own_file(registry, comp, path):
-    """ConvRot's config or index with no digest recorded (an import made before the
-    manager recorded them): the config against the snapshot's, the index against its
-    shards' headers. The problem, or None."""
+    """ConvRot's index with no digest recorded (an import made before the manager recorded
+    them), against its shards' headers. The problem, or None."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if path.name == "config.json":
-            if data != json.loads((registry.snapshot / "transformer" / "config.json").read_text(encoding="utf-8")):
-                return "differs from the snapshot's transformer config"
-            if not transformer_config_ok(data):
-                return f"lacks {', '.join(TRANSFORMER_CONFIG_KEYS)}"
-            return None
         shards = [Path(f.path).name for f in comp.files
                   if f.path.endswith(".safetensors") and not f.path.startswith(STAGING)]
         expected = json.loads(int8_index_bytes(path.parent, shards))
@@ -990,7 +1046,7 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
     def usable(directory):
         return directory is not None and _resolved(directory) not in damaged
 
-    if usable(int8_component(convrot_dir / "transformer", rotate=256)) and             managed_complete(snapshot.parent, convrot_dir / "transformer"):
+    if usable(convrot_component(snapshot, convrot_dir / "transformer")):
         found.dit["convrot"] = convrot_dir / "transformer"
     for role, name in ROLES.items():
         kinds = getattr(found, role)
@@ -1001,6 +1057,18 @@ def planner_weights(snapshot, fp8_dir=None, lossless_dir=None, lossless=True, co
         if usable(directory := budget.fp8_component(snapshot, fp8_dir, name)):
             kinds["fp8"] = directory
     return found
+
+
+def convrot_component(snapshot, directory):
+    """``directory`` when it holds a complete ConvRot transformer for ``snapshot``: its
+    import complete with the rotation the runtime uses (``int8_component``), and, when the
+    model manager installed it, every file its record lists (``managed_complete``). None
+    otherwise. Whether Triton lets the planner use it is the caller's to check."""
+    directory = Path(directory)
+    if int8_component(directory, rotate=256, snapshot=snapshot) is None or \
+            not managed_complete(Path(snapshot).parent, directory):
+        return None
+    return directory
 
 
 def _resolved(path):

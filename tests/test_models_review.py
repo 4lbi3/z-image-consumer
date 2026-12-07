@@ -447,10 +447,10 @@ class MeasureWithDf11(Isolated):
 INT8_INDEX = Path(models.TRANSFORMER_INDEX).name
 
 
-class ConvRotFiles(Isolated):
-    """Item 11 (P2): ConvRot's config.json and index, written by the import, are recorded,
-    verified and repaired; without its config the component is not available, and the
-    engine's inventory builds again once it is repaired."""
+class ConvRotFixture(Isolated):
+    """ConvRot's component, imported from a tiny Comfy-Org-style file served over local
+    HTTP, in three shards; the base files it needs. No test of its own: other modules
+    build on it."""
 
     def setUp(self):
         super().setUp()
@@ -499,6 +499,13 @@ class ConvRotFiles(Isolated):
                                triton_ready=lambda: True)
         Engine.refresh_weights(stub)
         return stub
+
+
+
+class ConvRotFiles(ConvRotFixture):
+    """Item 11 (P2): ConvRot's config.json and index, written by the import, are recorded,
+    verified and repaired; without its config the component is not available, and the
+    engine's inventory builds again once it is repaired."""
 
     def test_the_registry_lists_them(self):
         files = {Path(f.path).name for f in models.component("transformer-convrot").files

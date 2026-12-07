@@ -100,7 +100,7 @@ class ConvRotProbeFails(unittest.TestCase):
             raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
 
         convrot = self.snapshot.parent / f"{models.SNAPSHOT}-convrot" / "transformer"
-        with mock.patch.object(models, "int8_component", lambda directory, rotate=None: convrot), \
+        with mock.patch.object(models, "int8_component", lambda directory, rotate=None, snapshot=None: convrot), \
                 calibrating(self.calibrate, [self.snapshot, self.profile, "--quick", "--disk-dir", self.tmp, *options],
                             measure_disk=lambda directory: 2e9, measure_convrot=failing) as printed:
             self.calibrate.main()
@@ -156,7 +156,9 @@ class ConvRotProbeFails(unittest.TestCase):
 # ---- finding 6: calibrate.py by hand with DF11 only ------------------------------------------
 
 
-def write_component(directory, shards):
+def write_component(directory, shards, config):
+    """A diffusers-style bf16 component; ``config`` its config.json, which a copy's must
+    match (models.copy_config_problem)."""
     directory.mkdir(parents=True, exist_ok=True)
     weight_map = {}
     for i, tensors in enumerate(shards, 1):
@@ -165,7 +167,7 @@ def write_component(directory, shards):
         weight_map.update({tensor: name for tensor in tensors})
     (directory / "diffusion_pytorch_model.safetensors.index.json").write_text(
         json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
-    (directory / "config.json").write_text("{}", encoding="utf-8")
+    (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 class DiskOfDf11(unittest.TestCase):
@@ -180,8 +182,9 @@ class DiskOfDf11(unittest.TestCase):
         blocks = [{f"layers.{i}.attention.to_q.weight": (torch.randn(512, 256) * 0.02).to(torch.bfloat16),
                    f"layers.{i}.attention_norm1.weight": torch.ones(256, dtype=torch.bfloat16)} for i in range(3)]
         blocks[-1]["x_embedder.weight"] = (torch.randn(256, 64) * 0.02).to(torch.bfloat16)
-        write_component(self.snapshot / "transformer", blocks)
-        write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(8, 8, dtype=torch.bfloat16)}])
+        write_component(self.snapshot / "transformer", blocks, {"n_layers": 3, "n_refiner_layers": 0})
+        write_component(self.snapshot / "text_encoder", [{"model.embed.weight": torch.zeros(8, 8, dtype=torch.bfloat16)}],
+                        {"num_hidden_layers": 1})
         convert = load_tool("convert_lossless")
         with mock.patch("sys.argv", ["convert_lossless.py", str(self.snapshot), "--component", "transformer",
                                      "--keep-free-gib", "0"]), mock.patch("builtins.print"):
