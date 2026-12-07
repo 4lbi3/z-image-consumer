@@ -324,5 +324,51 @@ class CancelledCast(Isolated):
         self.assertEqual([p.name for p in transformer.iterdir() if "zic-new" in p.name], [])
 
 
+# ---- item 7: the disk a resume needs ---------------------------------------------------------
+
+
+class ResumeDisk(Isolated):
+    """Item 7 (P2): the disk check of a resume counts only the files still to make. The
+    reviewer's case: the first two bf16 shards in place; the last float32 shard and its
+    bf16 cast take 7.01 GB at most, plus the reserve; 10 GB free is enough."""
+
+    def check(self, free):
+        manager = Manager(self.root, keep_free=models.KEEP_FREE)
+        shards = models.component("transformer-bf16").files
+        placed = {shards[0].path, shards[1].path}
+        with mock.patch.object(Registry, "in_place", lambda registry, file, done=None: file.path in placed,
+                               create=True), \
+                mock.patch.object(Manager, "free_bytes", return_value=free), \
+                mock.patch.object(Manager, "_enqueue", side_effect=lambda task: task):  # not started
+            return manager.install("transformer-bf16")
+
+    def test_the_reviewers_case(self):
+        files = models.component("transformer-bf16").files
+        peak = files[2].remote_size + files[2].size  # the last float32 shard and its cast
+        self.assertEqual(round(peak / models.GB, 2), 7.01)
+        self.assertEqual(self.check(10 * models.GB).components, ["transformer-bf16"])
+        with self.assertRaises(downloads.Refused) as refused:
+            self.check(peak + models.KEEP_FREE - 1)  # just under the remaining peak and the reserve
+        self.assertIn("needs 7.0 GB", str(refused.exception))
+        self.check(peak + models.KEEP_FREE)
+
+    def test_files_in_place_are_those_kept(self):
+        comp, hub = cast_fixture(self.tmp)
+        self.use(comp)
+        self.serve(hub)
+        self.finish(self.manager.install(comp.id))
+        registry = Registry(self.root)
+        index = comp.files[-1]
+        self.assertEqual(registry.plan_bytes([comp.id])[2], 0)  # everything in place
+        registry.path(index).unlink()  # stopped before its last file
+        self.assertEqual(registry.plan_bytes([comp.id])[2], index.remote_size + index.size)
+        record = json.loads((self.root / S / "CONVERSION.json").read_text(encoding="utf-8"))
+        record["files"][comp.files[0].path.split("/", 1)[1]]["done"] = False  # not recorded: made again
+        (self.root / S / "CONVERSION.json").write_text(json.dumps(record), encoding="utf-8")
+        first = comp.files[0]  # then the index, the first shard's cast already there
+        self.assertEqual(registry.plan_bytes([comp.id])[2], max(first.remote_size + first.size,
+                                                                first.size + index.remote_size + index.size))
+
+
 if __name__ == "__main__":
     unittest.main()

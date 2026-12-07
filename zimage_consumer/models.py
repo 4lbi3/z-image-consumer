@@ -267,6 +267,11 @@ def download_bytes(comp):
     return sum(f.remote_size or f.size or 0 for f in comp.download_files)
 
 
+def part_path(root, comp, file):
+    """Where the manager keeps the partial download of ``file`` (downloads.Manager._part)."""
+    return Path(root) / STAGING / comp.id / (file.remote.replace("/", "__") + ".part")
+
+
 def staging_peak_bytes(comp):
     """The most the staging area holds at once while this component installs."""
     source = source_of(comp)
@@ -412,15 +417,64 @@ class Registry:
             visit(id_)
         return order
 
+    def snapshot_done(self):
+        """The snapshot's files recorded as done in its CONVERSION.json (tools/fetch_weights.py's
+        record, which the manager keeps), as registry paths."""
+        try:
+            manifest = read_json(self.snapshot / "CONVERSION.json")
+        except (OSError, ValueError):
+            return set()
+        if not isinstance(manifest, dict) or \
+                (manifest.get("repo"), manifest.get("revision")) != (TONGYI, TONGYI_REVISION):
+            return set()
+        files = manifest.get("files")
+        return {f"{SNAPSHOT}/{name}" for name, record in (files if isinstance(files, dict) else {}).items()
+                if isinstance(record, dict) and record.get("done")}
+
+    def in_place(self, file, done=None):
+        """A downloaded file an install keeps rather than making it again: in its final
+        place at its size, and recorded as done (``done``: ``snapshot_done()``). The
+        install still hashes it before keeping it."""
+        path = self.path(file)
+        if file.size is None or not path.is_file() or path.stat().st_size != file.size:
+            return False
+        return file.path in (self.snapshot_done() if done is None else done)
+
+    def install_bytes(self, comp, done=None):
+        """(how much more the disk holds once ``comp`` is installed, the most it holds more
+        at once meanwhile), counted from what is on the disk now: the files still to make,
+        less what their partial downloads hold. A file in place counts for nothing (the
+        external review of 0.2.0 found a resume refused with 10 GB free, the two shards
+        already cast counted again with the largest float32 one)."""
+        source = source_of(comp)
+        partial = self.partial_bytes(comp)
+        if source.kind == "hub" and source.step in (None, "cast_bf16"):
+            done = self.snapshot_done() if done is None else done
+            left = [f for f in comp.download_files if not self.in_place(f, done)]
+            if source.step is None:  # each file downloaded into staging, then moved into place
+                new = max(0, sum(f.size or 0 for f in left) - partial)
+                return new, new
+            # One file at a time: its download, and its cast beside it until the download goes.
+            added = peak = 0
+            for file in left:
+                held = part_path(self.root, comp, file)
+                held = held.stat().st_size if held.is_file() else 0
+                peak = max(peak, added + max(0, (file.remote_size or 0) - held) + (file.size or 0))
+                added += (file.size or 0) - held
+            return max(0, added), max(0, peak)
+        new = max(0, comp.disk_bytes - partial)  # a conversion or an import: made whole again
+        return new, new + staging_peak_bytes(comp)
+
     def plan_bytes(self, ids):
         """(download bytes, disk bytes once installed, the most the disk needs at once
         beyond what is there now) of installing ``ids`` in order."""
         download = disk = added = peak = 0
+        done = self.snapshot_done()
         for id_ in ids:
             comp = component(id_)
             download += download_bytes(comp)
-            new = max(0, comp.disk_bytes - self.partial_bytes(comp))  # partial files are on the disk already
-            peak = max(peak, added + new + staging_peak_bytes(comp))
+            new, most = self.install_bytes(comp, done)
+            peak = max(peak, added + most)
             added += new
             disk += comp.disk_bytes
         return download, disk, peak

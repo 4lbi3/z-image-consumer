@@ -51,6 +51,7 @@ The external review of the 0.2.0 candidate found more. These fixes in the model 
 - **A file damaged in place.** Resume and Repair hash a file already in place before keeping it. A shard whose header changed, its length kept, is downloaded again alone; it used to block the repair from the page.
 - **Records shared by processes.** `.zic-models.json` and `CONVERSION.json` are read again and replaced under a lock at each update. The page and the command line installing different components used to lose one of the two records.
 - **A cancelled cast.** Cancel removes the cast subprocess's temporary output (`*.zic-new.tmp`, up to 5 GB) once it has exited, and keeps the float32 download for Resume.
+- **The disk a resume needs.** The disk check counts only the files still to make. Resuming the bf16 transformer after two of its three shards asked for 22.3 GB, and was refused with 10 GB free; it needs 7.0 GB and the reserve.
 
 ## Known limits
 

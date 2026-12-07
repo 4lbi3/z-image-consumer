@@ -604,7 +604,8 @@ class Manager:
     # ---- one download ----
 
     def _part(self, comp, file):
-        return self._staging(comp) / (file.remote.replace("/", "__") + ".part")
+        self._staging(comp)
+        return models.part_path(self.registry.root, comp, file)
 
     def _staging(self, comp):
         directory = self.registry.root / STAGING / comp.id
@@ -791,10 +792,7 @@ class Manager:
         return manifest
 
     def _recorded_snapshot_files(self):
-        if not self.registry.snapshot.is_dir():
-            return set()
-        files = self._snapshot_manifest()["files"]
-        return {f"{models.SNAPSHOT}/{name}" for name, record in files.items() if record.get("done")}
+        return self.registry.snapshot_done()
 
     def _update_manifest(self, change):
         """Read, change (``change(manifest)``, in place) and replace the snapshot's
