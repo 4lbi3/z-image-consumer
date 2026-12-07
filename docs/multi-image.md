@@ -128,6 +128,12 @@ keeps its 36 hidden states until its last layer: 96 MiB per extra prompt
   so a larger group must be worth its wait; when the step is already compute-bound, groups
   stop helping and the planner stays at smaller sizes. A size that does not fit the budgets
   ends the search.
+- **Performance mode: no ConvRot, no step cache.** A group runs its images on worker
+  threads, where neither ConvRot's compiled blocks nor the step cache has been run on a GPU,
+  so `budget.plan` offers both for one image only. A group in the performance mode uses the
+  FP8 weights, the exact ones and the tiled decode. When ConvRot is the only transformer
+  installed (the performance pack alone), a group is refused ("ConvRot runs one image at a
+  time") and `plan_group` makes the images one at a time.
 
 ### Estimates on the laptop
 

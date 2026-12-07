@@ -189,7 +189,7 @@ With both snapshots on disk the planner (`budget.plan(lossless=...)`, [budget.md
 December 6, 2026: the RTX 3060 Laptop (6 GB, 24 GB of RAM, NVMe, Windows 11) running the code of `experimental` f573dc5. Every GPU job ran alone, while the laptop's other programs ran as usual (RAM 52–90% in use). Evidence in [evidence/compression/laptop](evidence/compression/laptop/).
 
 - **Conversion** ([convert-transformer.log](evidence/compression/laptop/convert-transformer.log)). The transformer was converted on the laptop's CPU in 610 s, 12.31 GB → 8.27 GB. The stored bytes are the same as on the VAST: 8,239,860,452.
-- **Every tensor, on the GPU** ([check-transformer.log](evidence/compression/laptop/check-transformer.log)). `lossless_check.py` found **34/34 blocks identical**, both in a slot and as residents. A block decodes in 4.0 ms (91 GB/s of bf16). The copy of `layers.15` falls from 61.7 to 41.8 ms. `calibrate.py --lossless-only` measured 87 GB/s and wrote it into the profile ([profile.json](evidence/compression/laptop/profile.json): the acceptance profile plus the decode).
+- **Every tensor, on the GPU** ([check-transformer.log](evidence/compression/laptop/check-transformer.log)). `lossless_check.py` found **34/34 blocks identical**, both in a slot and as residents. A block decodes in 4.0 ms (91 GB/s of bf16). The copy of `layers.15` falls from 61.7 to 41.8 ms. `calibrate.py --lossless-only` measured 87 GB/s and wrote it into the profile (the acceptance profile plus the decode; the profile file itself is not in the repository, its log is [calibrate-lossless.log](evidence/compression/laptop/calibrate-lossless.log)).
 - **Images** ([identity.txt](evidence/compression/laptop/identity.txt)):
   - **Across weights.** 12 runs: 4 configurations, each with bf16, compressed and the planner's choice. Every image has the same PNG with all three weights: 19/19 images.
   - **Repeats.** 4 runs repeated later: 15/15 PNGs identical to the first runs.
@@ -226,7 +226,7 @@ This is how much the program wears the SSD. Windows does not show the drive's SM
 - the disk's counters, before and after;
 - 180 s of idle, for the operating system's own writes.
 
-The record for each run is in [logs](evidence/compression/laptop/logs/), and the table in [io.txt](evidence/compression/laptop/io.txt). Per image, after the planner's layout:
+The table is in [io.txt](evidence/compression/laptop/io.txt); the per-run records it was made from are not in the repository. Per image, after the planner's layout:
 
 | Size, RAM, group | Weights | Read from the SSD | Written by the program | Disk writes above the idle rate |
 |---|---|---:|---:|---:|

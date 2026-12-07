@@ -235,6 +235,25 @@ class Jobs(unittest.TestCase):
         self.assertEqual(states[first].status, "failed")
         self.assertEqual(states[second].status, "done")
 
+    def test_a_convrot_retry_starts_the_steps_again(self):
+        from zimage_consumer.server import Job
+        seen = []
+
+        class RetryingEngine(FakeEngine):
+            def generate(self, request, progress, cancel):
+                progress({"phase": "step", "step": 5})
+                progress({"phase": "retry", "reason": "RuntimeError: launch failed"})
+                seen.append((job.phase, job.step))
+                self.calls = 1  # the PNG is written
+                return super().generate(request, progress, cancel)
+
+        app = App.__new__(App)
+        app.engine, app.out, app.notify = RetryingEngine(self.tmp), self.tmp, lambda: None
+        job = Job(Request("a cat", 256, 256, 1, 5.0, 8.0, "performance"))
+        app._run(job)
+        self.assertEqual(seen, [("retry", 0)])
+        self.assertEqual(job.status, "done")
+
     def test_history_shows_only_checked_metadata(self):
         from PIL.PngImagePlugin import PngInfo
         from zimage_consumer.engine import PNG_KEY

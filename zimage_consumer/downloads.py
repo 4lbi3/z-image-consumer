@@ -16,12 +16,24 @@ Files on disk:
 - a file whose digest differs is removed, and only that partial file: nothing is ever
   removed outside the models directory, nor inside it outside the staging area,
   except a file this manager just wrote whose check failed;
+- an installed file that Verify finds wrong is moved into the staging area
+  (``.zic-staging/<component>/damaged/``) and the component recorded as damaged: it
+  is no longer available, the planner stops using it, and Install repairs it,
+  downloading or making again only what is missing;
+- one process at a time installs a component: a lock file per component in the
+  staging area (another server, or ``python -m zimage_consumer models install``,
+  is refused until it is done);
+- the staging directories of available components are removed at start and after
+  every task (a server closed between an import and its clean-up left 6.2 GB);
 - when a task is asked for, the disk must hold everything it and the tasks queued
   before it will write (less what partial files already hold) and ``models.KEEP_FREE``
   more, or the task is refused; the check runs again when it starts.
 
-The conversions, the Triton test and the measure do not run beside an image: the
-server sets ``Manager.exclusive`` (``App.exclusive``).
+The conversions, the bf16 cast, the ConvRot import, the Triton test and the measure do
+not run beside an image: the server sets ``Manager.exclusive`` (``App.exclusive``). The
+RAM-heavy steps (conversions, cast, import) and the GPU ones also drop the engine's
+runtime first: its pinned RAM cache cannot be paged out. The bf16 cast runs in a process
+of its own (tools/cast_bf16.py), one tensor at a time, so that Cancel stops it at once.
 
 Sources: Hugging Face repositories over plain HTTPS (``HF_ENDPOINT`` or
 https://huggingface.co), and the conversion tools of ``tools/`` run as subprocesses.
@@ -84,6 +96,7 @@ class Task:
         self.file_done = self.file_total = 0
         self.started = self.finished = None
         self.error = None
+        self.checked = set()  # files whose bytes this task hashed (downloaded, cast, recorded)
         self.log = deque(maxlen=40)
         self.cancel = threading.Event()
         self._rate = deque(maxlen=20)  # (time, bytes received)
@@ -151,9 +164,14 @@ class Manager:
         self._summary_at = 0.0
         self.triton_seconds = triton_setup.TEST_SECONDS
         # Set by the server (App.exclusive): a context manager that waits until no image is
-        # being made and keeps new ones waiting meanwhile (gpu=True: the engine's GPU memory
-        # freed too). The conversions, the Triton test and the measure run inside it.
+        # being made and keeps new ones waiting meanwhile (drop=True: the engine's runtime
+        # dropped too, its GPU memory and its pinned RAM cache). The conversions, the cast,
+        # the import, the Triton test and the measure run inside it.
         self.exclusive = None
+        try:
+            self.clean_staging()
+        except OSError:
+            pass
 
     # ---- state ----
 
@@ -313,6 +331,10 @@ class Manager:
             except Exception as error:  # the worker outlives any task
                 status, error_text = "failed", f"{type(error).__name__}: {error}"
             try:
+                self.clean_staging()
+            except OSError as error:
+                task.log.append(f"cleaning the staging area: {error}")
+            try:
                 self.summary(fresh=True)
             except Exception as error:  # the next state() reads it again
                 self._summary = None
@@ -328,10 +350,52 @@ class Manager:
                 self.lock.notify_all()
             self.changed()
 
-    def _exclusive(self, task, gpu=False):
+    def _exclusive(self, task, drop=False):
+        """Not beside an image; ``drop``: the engine's runtime dropped first (the GPU steps,
+        and the RAM-heavy ones: the runtime's RAM cache is pinned, it cannot be paged out)."""
         if self.exclusive is None:
             return contextlib.nullcontext()
-        return self.exclusive(task, gpu)
+        return self.exclusive(task, drop)
+
+    @contextlib.contextmanager
+    def _lock(self, id_, wait=True):
+        """One process at a time installs or repairs component ``id_``: a lock file in the
+        staging area. Refused when another process holds it (``wait`` is for later: the
+        lock is never waited for). Yields False instead of raising when ``wait`` is False."""
+        staging = self.registry.root / STAGING
+        staging.mkdir(parents=True, exist_ok=True)
+        (staging / MARKER).touch()
+        handle = open(staging / f"{id_}.lock", "a+b")
+        try:
+            held = _try_lock(handle)
+            if not held and wait:
+                raise Refused(f"{id_} is being installed by another z-image-consumer (another server, or "
+                              "python -m zimage_consumer models): try again when it is done")
+            try:
+                yield held
+            finally:
+                if held:
+                    _unlock(handle)
+        finally:
+            handle.close()
+
+    def clean_staging(self):
+        """Remove the staging directories of available components (a server closed after an
+        import, before its clean-up, left Comfy-Org's 6.2 GB file there for good); not one
+        another process is working on."""
+        staging = self.registry.root / STAGING
+        if not (staging / MARKER).exists():
+            return
+        with self.lock:
+            busy = self._pending_components()
+        for directory in staging.iterdir():
+            if not directory.is_dir() or directory.name not in models.BY_ID or directory.name in busy:
+                continue
+            if not self.registry.available(directory.name):
+                continue
+            with self._lock(directory.name, wait=False) as held:
+                if held:
+                    self._remove_staging(component(directory.name))
 
     # ---- install ----
 
@@ -345,7 +409,8 @@ class Manager:
                 continue
             task.component = id_
             self.changed()
-            self._install(task, component(id_))
+            with self._lock(id_):
+                self._install(task, component(id_))
             self._summary = None  # read again at the next state()
             self.changed()
 
@@ -354,6 +419,9 @@ class Manager:
         missing = [r for r in source.requires if not self.registry.available(r)]
         if missing:
             raise Refused(f"{comp.id} needs {', '.join(missing)} first")
+        damaged = self.registry.damaged().get(comp.id)
+        if damaged:  # a repair: the files Verify found wrong leave first, if still there
+            self._quarantine(task, comp, damaged)
         if source.kind == "hub":
             if source.step == "cast_bf16":
                 self._install_cast(task, comp, source)
@@ -362,17 +430,16 @@ class Manager:
             else:
                 self._install_files(task, comp, source)
         elif source.kind == "convert":
-            with self._exclusive(task):
+            with self._exclusive(task, drop=True):  # a tool that holds GBs of weights in RAM
                 task.phase = "convert"
                 self._run(task, [self.python, str(TOOLS / source.tool), *self._arguments(source.args)])
         else:
             raise Refused(f"{comp.id}: no source")
-        if not self.registry.available(comp.id):
+        if not self.registry.complete(comp.id):
             raise VerifyError(f"{comp.id}: incomplete after its installation")
-        made, stopped = {}, False
-        for file in comp.files:
-            if file.path.startswith(STAGING):
-                continue
+        made, stopped, now = {}, False, models._now()
+        files = [f for f in comp.files if not f.path.startswith(STAGING)]
+        for file in files:
             path = self.registry.path(file)
             digest = file.sha256
             if digest is None and not file.git_blob and not stopped:  # made here: its digest, for a later verify
@@ -380,11 +447,16 @@ class Manager:
                 task.file_done, task.file_total = 0, path.stat().st_size
                 try:
                     digest = models.file_sha256(path, progress=lambda n: None, cancelled=task.cancel.is_set)
+                    task.checked.add(file.path)
                 except InterruptedError:  # installed all the same: recorded without the digests left
                     stopped = True
-            made[file.path] = {"size": path.stat().st_size, "sha256": digest, "git_blob": file.git_blob}
-        self.registry.record(comp.id, installed=models._now(), source=source.describe(), files=made,
-                             **({} if stopped else {"verified": models._now()}))
+            made[file.path] = {"size": path.stat().st_size, "sha256": digest, "git_blob": file.git_blob,
+                               **({"verified": now} if file.path in task.checked else {})}
+        # Verified: only the files whose bytes this task checked. A file kept from before
+        # (recorded as done in CONVERSION.json) was checked when it was put there, not now.
+        everything = all(f.path in task.checked for f in files)
+        self.registry.record(comp.id, installed=now, source=source.describe(), files=made, damaged=None,
+                             verified=now if everything and not stopped else None)
         self._remove_staging(comp)
         if comp.id in ("base", "transformer-bf16", "text-encoder-bf16"):
             self._snapshot_complete()
@@ -407,13 +479,17 @@ class Manager:
                 continue
             part = self._part(comp, file)
             self._download(task, self.url(source, file.remote), part, file.size, file.remote_digest(), file.path)
-            self._place(part, final)
+            self._place(part, final, file.size)
+            if file.remote_digest():  # its bytes checked against a known digest
+                task.checked.add(file.path)
             self._snapshot_record(file, sha256=self._last_digest)
 
     def _install_cast(self, task, comp, source):
         """The float32 shards, one at a time: downloaded, checked, cast to bf16 with
-        tools/fetch_weights.py's own conversion, the result checked against its pinned
-        digest; the index rewritten for the bf16 shards last (as fetch_weights.py does)."""
+        tools/fetch_weights.py's own conversion (in a process of its own, tools/cast_bf16.py:
+        Cancel stops it, and its memory goes back to the system), the result checked against
+        its pinned digest; the index rewritten for the bf16 shards last (as fetch_weights.py
+        does)."""
         fetch = _fetch_weights()
         manifest = self._snapshot_manifest()
         for file in comp.download_files:
@@ -429,16 +505,19 @@ class Manager:
             self.changed()
             final.parent.mkdir(parents=True, exist_ok=True)
             written = final.with_name(final.name + ".zic-new")  # this manager's own output
+            tensors = written.with_name(written.name + ".json")  # the cast's tensor records
             try:
-                with self._exclusive(task):  # a float32 shard in RAM: not while an image is made
-                    task.phase = "convert"
-                    if file.remote == models.TRANSFORMER_INDEX:
-                        index = json.loads(part.read_text(encoding="utf-8"))
-                        index.setdefault("metadata", {})["total_size"] = sum(
-                            2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
-                        fetch.write_json_atomic(written, index, indent=2)
-                    else:
-                        fetch.convert_shard(part, written, manifest)
+                if file.remote == models.TRANSFORMER_INDEX:
+                    index = json.loads(part.read_text(encoding="utf-8"))
+                    index.setdefault("metadata", {})["total_size"] = sum(
+                        2 * _numel(t["shape"]) for t in manifest["transformer_tensors"].values())
+                    fetch.write_json_atomic(written, index, indent=2)
+                else:
+                    with self._exclusive(task, drop=True):  # GBs read and written: not beside an image
+                        task.phase = "convert"
+                        self._run(task, [self.python, str(TOOLS / "cast_bf16.py"), str(part), str(written),
+                                         str(tensors)])
+                    manifest["transformer_tensors"].update(json.loads(tensors.read_text(encoding="utf-8")))
                 task.check()
                 task.phase = "verify"
                 actual = models.file_sha256(written, cancelled=task.cancel.is_set)
@@ -447,8 +526,10 @@ class Manager:
                                       f"bytes), not the pinned {(file.sha256 or 'size')[:12]}… ({file.size} bytes); "
                                       "removed")
                 os.replace(written, final)
+                task.checked.add(file.path)
             finally:
                 written.unlink(missing_ok=True)  # still there: the cast failed or was stopped
+                tensors.unlink(missing_ok=True)
             self._remove_own(part)
             record = {"size": file.remote_size, "hub_sha256": file.remote_sha256,
                       "git_blob": file.remote_git_blob, "sha256": downloaded, "converted_sha256": actual,
@@ -469,13 +550,13 @@ class Manager:
                 continue
             part = final.with_name(final.name + ".part")
             self._download(task, self.url(repo, file.remote), part, file.size, file.remote_digest(), file.path)
-            self._place(part, final)
+            self._place(part, final, file.size)
         staged = self.registry.root / STAGING / comp.id
         config = staged / "snapshot" / "transformer" / "config.json"
         config.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.registry.snapshot / "transformer" / "config.json", config)
         output = self.registry.root / Path(comp.directory).parent
-        with self._exclusive(task):  # about 7 GB of RAM: not while an image is made
+        with self._exclusive(task, drop=True):  # about 7 GB of RAM: not beside an image, nor its RAM cache
             task.phase = "import"
             self._run(task, [self.python, str(TOOLS / "import_comfy_int8.py"),
                              str(staged / Path(models.COMFY_FILE).name), str(staged / "snapshot"), str(output)])
@@ -543,7 +624,7 @@ class Manager:
             except (URLError, OSError, HTTPException) as error:
                 failures = self._retry(task, failures, error)
                 continue
-            broken = None
+            broken, before = None, held
             with response:
                 if held and response.status != 206:  # the server ignored the range: from the start
                     task.done_bytes -= held
@@ -570,6 +651,8 @@ class Manager:
                             break
             if size is None or held >= size:
                 break
+            if held > before:  # it made progress: the retries count again from here
+                failures = 0
             # The response ended before the file did: resume from what is there.
             failures = self._retry(task, failures, broken or ConnectionError("connection closed early"))
         if size is not None and held != size:
@@ -618,12 +701,37 @@ class Manager:
                 and directory != staging:
             shutil.rmtree(directory)
 
-    def _place(self, part, final):
-        """A checked file into its final place, inside the models directory."""
+    def _place(self, part, final, size=None):
+        """A checked file into its final place, inside the models directory. ``size``: what
+        the file on disk must hold (the digest covers the bytes received, not the file: a
+        second writer appending to the same partial file would not show in it)."""
         if not self._inside(final, self.registry.root):
             raise ValueError(f"{final}: outside the models directory")
+        if size is not None and Path(part).stat().st_size != size:
+            actual = Path(part).stat().st_size
+            self._remove_own(part)
+            raise VerifyError(f"{final.name}: {actual} bytes on the disk, {size} expected; the partial file was "
+                              "removed, try again")
         final.parent.mkdir(parents=True, exist_ok=True)
         os.replace(part, final)
+
+    def _quarantine(self, task, comp, paths):
+        """Move the files of ``comp`` that a Verify found wrong (``paths``, relative to the
+        models directory) into ``.zic-staging/<id>/damaged/``: the component is no longer
+        complete, and Install downloads or makes again only what is missing. The engine's
+        runtime is dropped first: it may hold them open. Returns the paths moved."""
+        moved = []
+        with self._exclusive(task, drop=True):
+            target = self._staging(comp) / "damaged"
+            for name in paths:
+                path = self.registry.root / name
+                if name.startswith(STAGING) or not path.is_file() or not self._inside(path, self.registry.root):
+                    continue
+                target.mkdir(parents=True, exist_ok=True)
+                destination = target / name.replace("/", "__")
+                os.replace(path, destination)
+                moved.append(name)
+        return moved
 
     # ---- the snapshot's CONVERSION.json (tools/fetch_weights.py's record) ----
 
@@ -677,12 +785,17 @@ class Manager:
         self.changed()
         environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   encoding="utf-8", errors="replace", env=environment)
+                                   encoding="utf-8", errors="replace", env=environment,
+                                   **({} if os.name == "nt" else {"start_new_session": True}))
 
         def read():
-            for line in process.stdout:
-                task.log.append(line.rstrip())
-                self.changed()
+            # The reader closes the pipe: closed from the other thread while this one reads,
+            # it blocks until every process holding its other end (a compiler started by
+            # the tool) has exited.
+            with process.stdout:
+                for line in process.stdout:
+                    task.log.append(line.rstrip())
+                    self.changed()
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
@@ -690,12 +803,7 @@ class Manager:
         name = Path(command[1]).name if len(command) > 1 else command[0]
 
         def stop():
-            process.terminate()
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            _stop_tree(process)
 
         try:
             while process.poll() is None:
@@ -707,8 +815,7 @@ class Manager:
                     raise Refused(f"{name} did not finish in {timeout:g} s: stopped")
                 time.sleep(0.2)
         finally:
-            reader.join(timeout=5)
-            process.stdout.close()
+            reader.join(timeout=5)  # a grandchild may hold the pipe: the reader ends with it
         if process.returncode:
             last = [line for line in task.log if line][-3:]
             raise Refused(f"{name} stopped (exit {process.returncode}): " + " | ".join(last))
@@ -721,7 +828,22 @@ class Manager:
         result = self.registry.verify(task.target, progress=task.add, cancelled=task.cancel.is_set)
         bad = {path: problem for path, problem in result["files"].items() if problem}
         if bad:
-            raise VerifyError("; ".join(f"{path}: {problem}" for path, problem in bad.items()))
+            # Damaged: not used again until repaired. The files leave their place, so that
+            # nothing reads them, and the component is recorded as damaged, so that it stays
+            # unavailable even if a file could not be moved (Install moves it then).
+            comp = component(task.target)
+            self.registry.record(comp.id, damaged=bad, verified=None)
+            task.phase = "quarantine"
+            self.changed()
+            try:
+                with self._lock(comp.id):
+                    moved = self._quarantine(task, comp, bad)
+                where = (f"{len(moved)} file(s) moved to {STAGING}/{comp.id}/damaged" if moved
+                         else "nothing could be moved")
+            except (OSError, Refused) as error:
+                where = f"not moved ({error})"
+            raise VerifyError("; ".join(f"{path}: {problem}" for path, problem in bad.items())
+                              + f". {comp.id} is marked damaged and no longer used ({where}): Install repairs it")
         if result["unchecked"]:
             raise VerifyError("cannot check " + ", ".join(Path(p).name for p in result["unchecked"]) +
                               ": no digest was recorded for them (nothing found wrong; not marked verified)")
@@ -734,7 +856,7 @@ class Manager:
             if requirement and (found is None or f"{found[0]}=={found[1]}" != requirement):
                 task.phase = "install"
                 self._run(task, triton_setup.install_command(requirement, self.python))
-            with self._exclusive(task, gpu=True):
+            with self._exclusive(task, drop=True):
                 task.phase = "test"
                 self._run(task, triton_setup.test_command(self.python), timeout=self.triton_seconds)
         except Cancelled:
@@ -748,7 +870,7 @@ class Manager:
         # The planner's ConvRot block: measured now when the machine is (tools/calibrate.py);
         # otherwise it is estimated from the bf16 block until the next measure.
         if self.profile.is_file() and self.registry.available("transformer-convrot"):
-            with self._exclusive(task, gpu=True):
+            with self._exclusive(task, drop=True):
                 task.phase = "measure"
                 try:
                     self._run(task, [self.python, str(TOOLS / "calibrate.py"), str(self.registry.snapshot),
@@ -772,9 +894,66 @@ class Manager:
             command += ["--disk-dir", str(weights)]
         if not self.registry.mode_ready("exact"):
             command.append("--quick")  # its real image runs in the exact mode
-        with self._exclusive(task, gpu=True):
+        with self._exclusive(task, drop=True):
             task.phase = "measure"
             self._run(task, command)
+
+
+def _try_lock(handle):
+    """An exclusive lock on an open file, without waiting; False when another holds it."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(handle):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _stop_tree(process, wait=20):
+    """Stop a tool and every process it started (a compiler, a worker): terminating the
+    tool alone left them holding its output pipe."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            process.kill()
+    else:
+        import signal
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except OSError:
+            process.terminate()
+    try:
+        process.wait(timeout=wait)
+    except subprocess.TimeoutExpired:
+        if os.name != "nt":
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        process.kill()
+        process.wait()
 
 
 def _triton_in(python):

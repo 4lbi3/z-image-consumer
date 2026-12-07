@@ -1,5 +1,7 @@
 # Compiled transformer blocks for the performance mode (prototype)
 
+> Wired in 0.2.0 for ConvRot's transformer: see [performance.md](performance.md#profiles). The compiled bf16 and the W8A8 variants measured here are not. The study below is kept as it was written.
+
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, Ampere sm_86, torch 2.15.0+cu132). A prototype on the branch `exp/compiled`, not wired into the engine, the planner or the UI. Evidence in [evidence/compiled](evidence/compiled/).
 
 **The question.** [int8.md](int8.md) measured one 1024² block in isolation: compiled, a W8A8 block takes 43 ms against 94.9 ms for the eager bf16 block the engine runs today. Does that survive the runtime: weights streamed through slots, 30 layers sharing one compiled function, whole 8-step images, the 5.5 GiB budget? And are the images good enough?

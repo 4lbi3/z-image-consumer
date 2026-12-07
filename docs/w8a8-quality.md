@@ -1,5 +1,7 @@
 # W8A8 quality: which Linears to quantize, and SmoothQuant
 
+> Not wired: 0.2.0 runs ConvRot instead ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). The study below is kept as it was written.
+
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, torch 2.15.0+cu132, triton-windows 3.9.0.post30, the `ao-venv` of [compiled.md](compiled.md)). A follow-up of [compiled.md](compiled.md) on the branch `exp/w8a8-quality`: still a prototype, not wired into the engine, the planner or the UI. Evidence in [evidence/w8a8-quality](evidence/w8a8-quality/).
 
 **The question.** Compiled W8A8 halves the 1024² image (29.7 → 14.6 s) but its images drift further from the exact ones than today's FP8 transformer. Can mixed precision (some Linears kept in bf16) or SmoothQuant bring it at least as close to exact as FP8, while the warm 1024² image stays at or under 25.0 s (5.5 GiB VRAM, 8 GiB RAM; 10% + 2 s under the 29.67 s baseline)?

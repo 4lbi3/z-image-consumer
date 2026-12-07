@@ -114,16 +114,18 @@ class ConvRotPlanning(Base):
         keys = budget.compile_keys(1024, 1024)
         cold = self.plan(allowed={"dit": {"convrot"}, "text": {"bf16"}})
         self.assertEqual(cold["profile"]["dit"], "convrot")
-        self.assertEqual(cold["seconds"]["compile"], 2 * self.machine.compile_s)
+        # The first compiled image of the process also starts dynamo, inductor and Triton.
+        start = self.machine.compile_start_s
+        self.assertEqual(cold["seconds"]["compile"], 2 * self.machine.compile_s + start)
         self.assertEqual(cold["compile"], sorted(keys))
         cached = self.plan(allowed={"dit": {"convrot"}, "text": {"bf16"}}, compiled_cached=keys)
-        self.assertEqual(cached["seconds"]["compile"], 2 * self.machine.compile_cached_s)
+        self.assertEqual(cached["seconds"]["compile"], 2 * self.machine.compile_cached_s + start)
         self.assertGreaterEqual(cold["seconds"]["total_range"][0], cold["seconds"]["total"] - 0.1)  # the range too
         warm = self.plan(allowed={"dit": {"convrot"}, "text": {"bf16"}}, compiled=keys)
         self.assertNotIn("compile", warm["seconds"])
         self.assertEqual(warm["compile"], [])
-        self.assertAlmostEqual(cold["seconds"]["total"] - warm["seconds"]["total"], 2 * self.machine.compile_s,
-                               delta=0.02)
+        self.assertAlmostEqual(cold["seconds"]["total"] - warm["seconds"]["total"],
+                               2 * self.machine.compile_s + start, delta=0.02)
 
     def test_its_block_time_is_measured_or_a_ratio_of_the_bf16_block(self):
         machine = budget.Machine()
@@ -152,7 +154,7 @@ class ConvRotPlanning(Base):
         text = budget.format_plan(self.plan())
         self.assertIn("transformer convrot", text)
         self.assertIn("step cache [7]", text)
-        self.assertIn("compile 24", text)
+        self.assertIn(f"compile {round(24 + self.machine.compile_start_s)}", text)
 
 
 class Groups(Base):
@@ -335,3 +337,166 @@ class Metadata(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- 0.2.0 review: groups, the compile start, the step cache's memory, ConvRot failures ------
+
+
+class ReviewPlanner(Base):
+    def test_a_group_never_has_convrot(self):
+        # I3: a group runs its images in worker threads, where ConvRot was never measured.
+        for images in (2, 3):
+            result = self.plan(images=images, compiled=budget.compile_keys(1024, 1024))
+            self.assertNotEqual(result["profile"]["dit"], "convrot")
+            self.assertFalse(any(a["dit"] == "convrot" for a in result["alternatives"]))
+        self.assertEqual(self.plan(compiled=budget.compile_keys(1024, 1024))["profile"]["dit"], "convrot")
+
+    def test_with_convrot_alone_a_group_is_refused_and_one_image_runs_at_a_time(self):
+        allowed = {"dit": {"convrot"}, "text": {"bf16"}}
+        with self.assertRaises(budget.Infeasible) as refused:
+            self.plan(images=2, allowed=allowed)
+        self.assertIn("one image at a time", refused.exception.reason)
+        result = budget.plan_group(self.bf16, self.machine, 1024, 1024, 5.5, 8.0, 3, mode="performance",
+                                   fp8=self.fp8, convrot=self.convrot, allowed=allowed)
+        self.assertEqual(result["group"], 1)
+        self.assertTrue(all(p["profile"]["dit"] == "convrot" for p in result["plans"]))
+
+    def test_the_process_start_is_paid_once(self):
+        # Acceptance r4, open item 1: the first ConvRot image of a new process.
+        keys = budget.compile_keys(1024, 1024)
+        allowed = {"dit": {"convrot"}, "text": {"bf16"}}
+        first = self.plan(allowed=allowed, compiled=set(), compiled_cached=keys)
+        self.assertAlmostEqual(first["seconds"]["compile"],
+                               2 * self.machine.compile_cached_s + self.machine.compile_start_s)
+        # A process that has compiled another size: its graphs to compile, no start.
+        later = self.plan(1344, 768, allowed=allowed, compiled=keys, compiled_cached=set())
+        self.assertAlmostEqual(later["seconds"]["compile"], self.machine.compile_s * len(
+            budget.compile_keys(1344, 768) - keys))
+        self.assertEqual(budget.Machine().compile_start_s, budget.Machine.load(
+            synthetic.DATA / "laptop-machine.json").compile_start_s)  # an older profile gets the default
+
+
+class BudgetCommandLine(unittest.TestCase):
+    """M16: the budget CLI plans ConvRot when given its directory, and its legend is whole."""
+
+    def test_the_legend_names_every_code(self):
+        import inspect
+        source = inspect.getsource(budget.main)
+        for code in ("d = FP8 transformer", "r = ConvRot transformer", "x = FP8 text encoder", "s = step cache",
+                     "t = tiled decode", "c = compressed transformer", "k = compressed text encoder"):
+            self.assertIn(code, source)
+
+    def test_convrot_dir_is_planned(self):
+        seen = {}
+        real = budget.plan
+
+        def plan(*args, **options):
+            seen.update(options)
+            return real(*args, **options)
+
+        with mock.patch.object(budget.Inventory, "from_snapshot", side_effect=lambda *a, **k: synthetic.inventory()), \
+                mock.patch.object(budget, "fp8_inventory", return_value=None), \
+                mock.patch.object(budget, "lossless_inventory", return_value=None), \
+                mock.patch.object(budget.Machine, "load", return_value=synthetic.laptop()), \
+                mock.patch.object(budget, "plan", side_effect=plan), mock.patch("builtins.print"):
+            budget.main(["--machine", "m.json", "--mode", "performance", "--convrot-dir", "x/transformer"])
+        self.assertTrue(seen["convrot"].compiled)
+
+
+class CompileFailures(unittest.TestCase):
+    """M2: a ConvRot failure from its compiled blocks, whatever module raised it, stops
+    ConvRot in the process, and the image is planned again without it, once."""
+
+    def engine(self):
+        engine = Engine.__new__(Engine)
+        engine.convrot_error = None
+        engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
+        return engine
+
+    def test_a_triton_error_after_the_compile_counts(self):
+        import torch
+        engine = self.engine()
+        error = RuntimeError("PTX: out of resources")
+        error.zic_compiled_block = True
+        self.assertTrue(engine._compile_failed({"profile": {"dit": "convrot"}}, error))
+        self.assertEqual(engine.allowed["dit"], {"bf16"})
+        engine = self.engine()
+        oom = torch.OutOfMemoryError("CUDA out of memory")
+        oom.zic_compiled_block = True
+        self.assertFalse(engine._compile_failed({"profile": {"dit": "convrot"}}, oom))  # the budget's
+        self.assertFalse(engine._compile_failed({"profile": {"dit": "bf16"}}, error))
+        self.assertIsNone(engine.convrot_error)
+
+    def test_the_compiled_block_marks_its_errors(self):
+        import torch
+        from zimage_consumer.compiled import CompiledBlocks
+        blocks = CompiledBlocks("bf16")
+
+        def failing(*args):
+            raise RuntimeError("triton: launch failed")
+
+        blocks.function = failing
+        blocks.tensors = lambda block: [None] * 30
+        x = torch.zeros(1, 4, 8)
+        with self.assertRaises(RuntimeError) as raised:
+            blocks(object(), x, None, None, None)
+        self.assertTrue(raised.exception.zic_compiled_block)
+
+    def test_the_image_is_planned_again_without_convrot(self):
+        engine = self.engine()
+        engine.lock = __import__("threading").Lock()
+        calls, events = [], []
+
+        def generate(request, progress, cancel):
+            calls.append(set(engine.allowed["dit"]))
+            if len(calls) == 1:
+                error = RuntimeError("triton: launch failed")
+                error.zic_compiled_block = True
+                assert engine._compile_failed({"profile": {"dit": "convrot"}}, error)
+                error.zic_convrot_failed = True
+                raise error
+
+            class Result:
+                plan = {"profile": {"dit": "bf16"}}
+            return Result()
+
+        engine._generate = generate
+        result = engine.generate(Request("a cat", mode="performance"), events.append)
+        self.assertEqual(calls, [{"bf16", "convrot"}, {"bf16"}])
+        self.assertEqual(events[0]["phase"], "retry")
+        self.assertIn("launch failed", result.plan["convrot_fallback"])
+
+
+class PerformanceNote(unittest.TestCase):
+    """M6: the command line's note on what the performance mode can choose."""
+
+    def test_the_note_follows_what_is_installed(self):
+        from zimage_consumer.__main__ import performance_note
+        engine = Engine.__new__(Engine)
+        engine.fp8, engine.convrot = None, object()
+        engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
+        self.assertIsNone(performance_note(engine))  # ConvRot: nothing to say
+        engine.allowed = {"dit": {"bf16"}, "text": {"bf16"}}
+        self.assertIn("Triton", performance_note(engine))
+        engine.convrot = None
+        self.assertIn("neither ConvRot nor the FP8", performance_note(engine))
+        self.assertIn("step cache", performance_note(engine))
+        engine.fp8, engine.allowed = object(), {"dit": {"bf16", "fp8"}, "text": {"bf16"}}
+        self.assertIsNone(performance_note(engine))
+
+
+class PeakRssSampling(unittest.TestCase):
+    """M3: the RSS during an image, not only after it."""
+
+    def test_a_transient_is_seen(self):
+        import time
+        from zimage_consumer.engine import PeakRss
+        sampler = PeakRss(interval=0.01)
+        before = sampler.peak
+        transient = bytearray(256 << 20)  # touched: resident
+        for offset in range(0, len(transient), 4096):
+            transient[offset] = 1
+        time.sleep(0.2)
+        del transient
+        peak = sampler.stop()
+        self.assertGreater(peak - before, 200 << 20)

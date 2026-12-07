@@ -304,7 +304,7 @@ const NOTES = {
   exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
   performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
 };
-const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding" };
+const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
 let selected = null, history = [], minimum = {};
@@ -644,18 +644,21 @@ function showImage(file) {
 
 // ---- models --------------------------------------------------------------------
 // The page polls /api/models: every second while a task runs or the panel is open.
-let models = null, modelsTimer = null;
+let models = null, modelsTimer = null, modelsLost = null;
 const GB = 1e9;
 const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
-const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed" };
+const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed", damaged: "Damaged" };
 const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
+                     quarantine: "Moving the damaged files aside",
                      install: "Installing", test: "Testing", measure: "Measuring",
                      waiting: "Waiting for the images being made" };
 
 async function pollModels() {
   clearTimeout(modelsTimer);
-  try { models = await api("/api/models"); } catch (error) { models = null; }
+  // A failed poll keeps the last state on screen, and says it may be out of date.
+  try { models = await api("/api/models"); modelsLost = null; } catch (error) { modelsLost = error.message || "no answer"; }
   if (models) renderModels();
+  else if (modelsLost) $("modelsFree").textContent = `Lost contact with the server: ${modelsLost}`;
   const busy = models && (models.current || models.queue.length);
   modelsTimer = setTimeout(pollModels, busy || !$("models").hidden ? 1000 : 5000);
 }
@@ -705,7 +708,8 @@ function renderModels() {
   const attention = !m.packs.exact.ready && !m.packs.performance.ready || !m.profile;
   $("modelsBtn").classList.toggle("attention", attention);
   render();
-  $("modelsFree").textContent = `${gb(m.free_bytes)} free on the disk of the models` +
+  $("modelsFree").textContent = (modelsLost ? `Lost contact with the server (${modelsLost}): what follows may be out of date · ` : "") +
+    `${gb(m.free_bytes)} free on the disk of the models` +
     (engine.building ? " · starting the engine…" : "") + (engine.error ? ` · ${engine.error}` : "");
 
   const running = m.current;
@@ -755,11 +759,13 @@ function renderModels() {
     const sub = el("div", "sub", `${gb(c.disk_bytes)} on disk` + (c.download_bytes ? `, ${gb(c.download_bytes)} to download` : "") +
       ` · ${c.source}` + (c.note ? ` · ${c.note}` : "") + (c.partial_bytes && !active ? ` · ${gb(c.partial_bytes)} already downloaded` : ""));
     const act = el("div", "act");
-    const stateName = active ? "running" : c.state;
-    act.append(el("span", `state ${stateName}`, active ? "Installing" : STATE_TEXT[c.state] || c.state));
+    const damaged = (c.damaged || []).length;
+    const stateName = active ? "running" : damaged ? "failed" : c.state;
+    act.append(el("span", `state ${stateName}`, active ? "Installing" : damaged ? STATE_TEXT.damaged : STATE_TEXT[c.state] || c.state));
     if (c.state === "available") act.append(button("Verify", () => modelsAction("/api/models/verify", { component: c.id })));
-    else if (!active) act.append(button(c.state === "partial" ? "Resume" : "Download", () => modelsAction("/api/models/install", { target: c.id })));
+    else if (!active) act.append(button(damaged ? "Repair" : c.state === "partial" ? "Resume" : "Download", () => modelsAction("/api/models/install", { target: c.id })));
     row.append(title, act, sub);
+    if (damaged && !active) row.append(el("div", "sub refusal", `Verify found ${damaged} damaged file${damaged > 1 ? "s" : ""}: not used until repaired. Repair downloads or makes again only what is missing.`));
     if (active) row.append(progressBar(running));
     list.append(row);
   }

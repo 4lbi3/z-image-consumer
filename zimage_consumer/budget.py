@@ -46,6 +46,7 @@ from dataclasses import asdict, dataclass, field
 import functools
 import json
 import math
+import os
 from pathlib import Path
 
 import torch
@@ -90,9 +91,13 @@ LOSS_PRICE = (0.025, 0.5)  # relative, seconds
 # full step (docs/convrot-step-cache.md: skip 7 is the one worth offering).
 STEP_CACHE_STEPS = (7,)
 # What the step cache holds on the GPU beside the activations, per token of the main
-# layers (3840 channels): its float32 residual (4 bytes), the stack's bf16 input kept
-# through a full step (2) and the two float32 copies made when the residual is computed
-# (8). 220 MiB at 1024²; the activation reserve does not count them.
+# layers (3840 channels; the noise refiners never skip, so nothing of theirs is kept): on
+# the full step before a skipped one, the stack's bf16 input kept through the step (2
+# bytes), then the two float32 copies made when its residual is computed and the residual
+# itself (4 + 4 + 4); on a skipped step the residual (4), the input and the output in
+# float32 (4 + 4) and the output in bf16 (2). At most 14 bytes either way: 220 MiB at
+# 1024². The residual is computed only where a skip follows, and freed after the last
+# skip that uses it (runtime.StepCachedBlock).
 STEP_CACHE_BYTES_PER_TOKEN = 3840 * 14
 # ConvRot's compiled block against the profile's eager bf16 block when the machine
 # profile has not measured it (tools/calibrate.py needs Triton and the ConvRot weights):
@@ -439,6 +444,13 @@ class Machine:
     convrot_block_b: float = 0.0
     compile_s: float = 12.0
     compile_cached_s: float = 2.0
+    # The first compiled image of a process also starts dynamo, inductor and Triton (their
+    # imports, the CUDA driver's kernel loads), which the compile times do not include: the
+    # calibration measures them in a process that has compiled already. At 0.2.0's laptop
+    # acceptance the first ConvRot image of a new process spent about 6 s more than planned
+    # in its denoise; its total was 1.8 to 3.4 s over the plan (three images), while warm
+    # images were 1.1 to 1.2 s under it. Not measured by tools/calibrate.py yet.
+    compile_start_s: float = 2.5
     measured: dict = field(default_factory=dict)  # raw calibration results
 
     def block_seconds(self, tokens):
@@ -464,7 +476,12 @@ class Machine:
         return item.decode_bytes / self.decode_Bps
 
     def save(self, path):
-        Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        """Written whole under another name, then renamed: a measure stopped while it writes
+        (Cancel kills its process) leaves the old profile, never a truncated one."""
+        path = Path(path)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        os.replace(temporary, path)
 
     @classmethod
     def load(cls, path):
@@ -807,7 +824,15 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
       process's) cost ``Machine.compile_s`` each, or ``compile_cached_s`` when in
       ``compiled_cached`` (the inductor's cache on disk): ``seconds["compile"]``.
     - ``step_cache``: also plan each profile with the step cache (``STEP_CACHE_STEPS``),
-      for one image only (a group refuses it)."""
+      for one image only (a group refuses it).
+    - ConvRot, like the step cache, is planned for one image only: a group of images
+      runs them in worker threads (``group.run``), where the compiled function has not
+      been measured (compiles per thread, the compiled reserve counted once). A group
+      plans the other weights; with ConvRot alone, it is refused and ``plan_group``
+      keeps to one image at a time.
+    - The first ConvRot image of a process also pays ``Machine.compile_start_s`` (dynamo,
+      inductor and Triton loaded and started), unless ``compiled`` says this process has
+      compiled already: ``seconds["compile"]``."""
     if mode not in ("exact", "performance"):
         raise ValueError(mode)
     weights = {"bf16": inventory}
@@ -815,13 +840,16 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         weights["lossless"] = lossless
     if mode == "performance" and fp8 is not None:
         weights["fp8"] = fp8
-    if mode == "performance" and convrot is not None:
+    convrot_group = mode == "performance" and convrot is not None and images > 1
+    if mode == "performance" and convrot is not None and images == 1:
         weights["convrot"] = convrot
     dits = [k for k, w in weights.items() if k == "bf16" or w.weights("dit") == k]
     texts = [k for k, w in weights.items() if k == "bf16" or w.weights("text") == k]
     if allowed is not None:
         dits = [k for k in dits if k in allowed.get("dit", ())]
         texts = [k for k in texts if k in allowed.get("text", ())]
+        if not dits and convrot_group and "convrot" in allowed.get("dit", ()):
+            raise Infeasible(f"ConvRot runs one image at a time, not a group of {images}", {"images": 1})
         if not dits or not texts:
             what = " and ".join(name for name, kinds in (("transformer", dits), ("text encoder", texts)) if not kinds)
             raise Infeasible(f"the {mode} mode has no {what} installed", {"models": mode})
@@ -855,6 +883,8 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                         keys = compile_keys(width, height, caption_tokens) - set(compiled or ())
                         cost = sum(machine.compile_cached_s if key in (compiled_cached or ()) else machine.compile_s
                                    for key in keys)
+                        if not compiled:  # the process's first compiled image
+                            cost += machine.compile_start_s
                         result["compile"] = sorted(keys)
                         if cost:
                             result["seconds"]["compile"] = round(cost, 2)
@@ -1240,6 +1270,9 @@ def main(argv=None):
     parser.add_argument("--lossless-dir", type=Path,
                         help="compressed weights, exact (default: SNAPSHOT-lossless, when complete)")
     parser.add_argument("--no-lossless", action="store_true", help="plan with the bf16 weights only")
+    parser.add_argument("--convrot-dir", type=Path,
+                        help="performance: ConvRot's int8 transformer directory (SNAPSHOT-convrot/transformer), "
+                             "planned as if Triton were installed and checked (the engine plans it only then)")
     parser.add_argument("--images", type=int, default=1,
                         help="a group of this many images run together (docs/multi-image.md)")
     parser.add_argument("--json", action="store_true")
@@ -1251,6 +1284,9 @@ def main(argv=None):
                "images": args.images}
     if args.mode == "performance":
         options["fp8"] = fp8_inventory(args.snapshot, args.fp8_dir)
+        if args.convrot_dir:
+            options["convrot"] = Inventory.from_snapshot(args.snapshot, args.convrot_dir)
+            options["convrot"].compiled = True
     if not args.no_lossless:
         options["lossless"] = lossless_inventory(args.snapshot, args.lossless_dir)
     if args.table:
@@ -1258,8 +1294,8 @@ def main(argv=None):
         rams = [4, 6, 8, 10, 12, 16]
         grid = table(inventory, machine, width, height, vrams, rams, **options)
         print(f"{width}x{height}, {args.mode} mode, seconds per image ({machine.name}); rows VRAM GiB, "
-              f"columns RAM GiB" + ("; d = FP8 transformer, x = FP8 text encoder, t = tiled decode"
-                                    if args.mode == "performance" else "")
+              f"columns RAM GiB" + ("; d = FP8 transformer, r = ConvRot transformer, x = FP8 text encoder, "
+                                    "s = step cache, t = tiled decode" if args.mode == "performance" else "")
               + ("; c = compressed transformer, k = compressed text encoder" if options.get("lossless") else ""))
         print("VRAM " + "".join(f"{r:>8}" for r in rams))
         for vram, row in zip(vrams, grid):

@@ -199,10 +199,12 @@ class App:
         self._models_idle = idle
 
     @contextlib.contextmanager
-    def exclusive(self, task, gpu=False):
+    def exclusive(self, task, drop=False):
         """For a task of the manager: waits until no image is being made or queued, then
-        keeps new images waiting until it is done. ``gpu``: the engine's weights leave the
-        GPU first (the Triton test, the measure). Cancelling the task stops the wait."""
+        keeps new images waiting until it is done. ``drop``: the engine's runtime is dropped
+        first, its weights on the GPU and its pinned RAM cache (the Triton test, the measure,
+        and the RAM-heavy steps: conversions, the bf16 cast, the ConvRot import). Cancelling
+        the task stops the wait."""
         from .downloads import Cancelled as TaskCancelled
         said = False
         while True:
@@ -222,7 +224,7 @@ class App:
                 self.manager.changed()
         try:
             engine = self.engine
-            if gpu and engine is not None:
+            if drop and engine is not None:
                 with engine.lock:
                     engine.drop_runtime()
             yield
@@ -232,12 +234,19 @@ class App:
     def refresh_engine(self):
         with self.engine_lock:
             if self.engine is not None:
+                errors = []
+                # Each step on its own: a failed refresh does not keep the new profile out,
+                # and a success clears what an earlier failure said.
+                for step in (self.engine.refresh_weights, self.engine.reload_machine):  # a measure writes a profile
+                    try:
+                        step()
+                    except Exception as error:
+                        errors.append(f"{type(error).__name__}: {error}")
                 try:
-                    self.engine.refresh_weights()
-                    self.engine.reload_machine()  # a measure may have written a new profile
                     self.defaults = self.engine.defaults()
                 except Exception as error:
-                    self.engine_error = f"{type(error).__name__}: {error}"
+                    errors.append(f"{type(error).__name__}: {error}")
+                self.engine_error = "; ".join(errors) or None
             elif self.make_engine is not None and self.can_build():
                 self.building = True
                 self.notify()
@@ -441,6 +450,8 @@ class App:
                 job.plan = summarize(event["plan"])
             elif event["phase"] == "step":
                 job.step = event["step"]
+            elif event["phase"] == "retry":  # ConvRot failed: the image starts over without it
+                job.step = 0
             self.notify()
 
         try:
@@ -518,6 +529,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._allowed():
             return
+        try:
+            self._get()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            raise  # the page went away (Server.handle_error)
+        except Exception as error:  # a bug or a race with the disk: answer it rather than drop the connection
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(error).__name__}: {error}"})
+
+    def _get(self):
         url = urlparse(self.path)
         app = self.app
         if url.path == "/":
@@ -619,6 +638,26 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def start_app(make_engine, out, manager=None, can_build=None):
+    """The ``App``, with its engine when the models and the machine profile are there.
+    With the model manager, an engine that fails to start (a profile truncated by a
+    cancelled measure, a damaged file) does not stop the server: it starts in setup mode
+    with the error on the page, from where a measure or a repair can fix it."""
+    ready = can_build is None or can_build()
+    engine, error = None, None
+    if ready:
+        try:
+            engine = make_engine()
+        except (Exception, SystemExit) as failure:
+            if manager is None:  # nothing the page could do about it
+                raise
+            error = f"{type(failure).__name__}: {failure}"
+            print(f"z-image-consumer: starting without the engine: {error}", flush=True)
+    app = App(engine, out, manager=manager, make_engine=make_engine, can_build=can_build)
+    app.engine_error = error
+    return app
+
+
 def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=False, manager=None,
           can_build=None):
     """The web UI. ``make_engine`` builds the engine, once the port is held: a busy port
@@ -635,9 +674,7 @@ def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=
                          f"such as AUTOMATIC1111, Forge or ComfyUI). Start on another port: --port {port + 1} "
                          f"(start.bat --port {port + 1}).") from None
     try:
-        ready = can_build is None or can_build()
-        app = App(make_engine() if ready else None, out, manager=manager, make_engine=make_engine,
-                  can_build=can_build)
+        app = start_app(make_engine, out, manager, can_build)
     except BaseException:
         server.server_close()
         raise

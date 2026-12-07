@@ -84,12 +84,30 @@ def find_uv():
 
 
 def install_command(requirement, python=None, uv=None):
-    """The command that installs ``requirement`` into the environment of ``python``."""
+    """The command that installs ``requirement`` into the environment of ``python``: uv's,
+    or pip's when that environment has pip. A uv environment has no pip (install.bat makes
+    one): without uv the install cannot run, and ValueError says how to fix it."""
     python = python or sys.executable
     uv = uv or find_uv()
     if uv:
         return [uv, "pip", "install", "--python", python, requirement]
-    return [python, "-m", "pip", "install", requirement]
+    if has_pip(python):
+        return [python, "-m", "pip", "install", requirement]
+    raise ValueError("uv not found, and this environment has no pip: install uv (https://docs.astral.sh/uv/, "
+                     "as install.bat does) or put it on the PATH, restart the server, then install Triton again; "
+                     f"or run: uv pip install --python \"{python}\" {requirement}")
+
+
+def has_pip(python=None):
+    """Whether ``python``'s environment can run ``python -m pip``."""
+    import importlib.util
+    import subprocess
+    if python is None or Path(python).resolve() == Path(sys.executable).resolve():
+        return importlib.util.find_spec("pip") is not None
+    try:
+        return subprocess.run([python, "-c", "import pip"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def test_command(python=None):

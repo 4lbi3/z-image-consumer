@@ -1,0 +1,21 @@
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 6 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.3 GiB (7 transformer blocks, 17 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 38 s = encode 4.3 + denoise 27.2 (step 3.18, compute) + decode 0.8
+  building the runtime
+  encoding the prompt
+
+  step 0/8     7.3 s
+  step 1/8    11.7 s
+  step 2/8    14.5 s
+  step 3/8    17.8 s
+  step 4/8    21.0 s
+  step 5/8    24.3 s
+  step 6/8    27.6 s
+  step 7/8    30.9 s
+  step 8/8    34.1 s
+  decoding
+SCRATCH\out-exact\20261207-182419-42.png  35.8 s (predicted 38 s)  exact  pixels 1f2f553fe7cf6912
+exit 0 command to PNG 49 s

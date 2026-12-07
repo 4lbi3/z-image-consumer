@@ -359,7 +359,8 @@ class StepCachedBlock(torch.nn.Module):
 
     def forward(self, x, *args, **kwargs):
         cache = self.cache()
-        if cache is None or not cache.steps:
+        # A stack that never skips (the noise refiners, unless asked) keeps nothing.
+        if cache is None or not cache.steps or not (cache.noise_refiners or self.stack == "layers"):
             return self.block(x, *args, **kwargs)
         if cache.skips(self.stack):
             if not self.first:
@@ -367,8 +368,18 @@ class StepCachedBlock(torch.nn.Module):
             if self.stack not in cache.residuals:
                 raise RuntimeError(f"step {cache.step} skips {self.stack} before any full step")
             cache.skipped += 1
-            return apply_residual(x, cache.residuals[self.stack])
+            # Kept while the next step skips too; otherwise freed once used.
+            keep = cache.skips(self.stack, cache.step + 1)
+            residual = cache.residuals[self.stack] if keep else cache.residuals.pop(self.stack)
+            return apply_residual(x, residual)
+        # A full step: its residual is needed only when the next step skips this stack (the
+        # same residual as before: the last full step's).
+        if not cache.skips(self.stack, cache.step + 1):
+            if self.first:
+                cache.residuals.pop(self.stack, None)
+            return self.block(x, *args, **kwargs)
         if self.first:
+            cache.residuals.pop(self.stack, None)  # not alive while the new one is computed
             cache.inputs[self.stack] = x
         output = self.block(x, *args, **kwargs)
         if self.last:
