@@ -351,12 +351,15 @@ function render() {
     const pack = models && models.packs[b.dataset.mode];
     const off = Boolean(pack && !pack.ready);
     b.disabled = off && b.dataset.mode !== settings.mode;
-    b.title = off ? (pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
-                                                            : `Download ${gb(pack.download_bytes)} to enable (Models)`) : "";
+    b.title = off ? (pack.restart ? "Restart the server to enable (Models)"
+                     : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
+                     : `Download ${gb(pack.download_bytes)} to enable (Models)`) : "";
   }
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
-  if (missing) note = missing.needs_triton && !missing.plan.length
+  if (missing) note = missing.restart
+    ? "Installed and checked: restart the server to use Triton (it was installed after the server started)."
+    : missing.needs_triton && !missing.plan.length
     ? "Installed: install and check Triton to run the ConvRot transformer (Models)."
     : `Not installed: download ${gb(missing.download_bytes)} to enable this mode (Models).`;
   else if (settings.mode === "performance" && info && !info.setup && !info.convrot_available && !info.fp8_available)
@@ -645,7 +648,7 @@ let models = null, modelsTimer = null;
 const GB = 1e9;
 const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
 const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed" };
-const PHASE_TEXT = { download: "Downloading", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
+const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
                      install: "Installing", test: "Testing", measure: "Measuring",
                      waiting: "Waiting for the images being made" };
 
@@ -710,15 +713,16 @@ function renderModels() {
   for (const [name, pack] of Object.entries(m.packs)) {
     const card = el("div", "pack");
     const head = el("div", "name"); head.append(el("span", "", `${pack.title} mode`),
-      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : "Not installed"));
+      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : pack.restart ? "Restart needed" : "Not installed"));
     card.append(head);
     if (pack.plan.length) {
       card.append(el("div", "what", `${pack.ready ? "Adds" : "Downloads"} ${gb(pack.download_bytes)}: ${pack.plan.map(titleOf).join(", ")}. ` +
-        `Needs ${gb(pack.peak_bytes)} of disk while installing, ${gb(pack.disk_bytes)} after.`));
+        `Needs ${gb(pack.peak_bytes)} more free disk while installing (what is already downloaded counts); ${gb(pack.disk_bytes)} on disk after.`));
       const busy = running && running.kind === "install" && running.target === `pack:${name}`;
       if (!busy) card.append(button(pack.ready ? "Download the rest" : `Download ${gb(pack.download_bytes)}`,
                                     () => modelsAction("/api/models/install", { target: `pack:${name}` })));
-    } else card.append(el("div", "what", pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
+    } else card.append(el("div", "what", pack.restart ? "Downloaded, and Triton checked. Restart the server to use it: this one started before Triton was installed."
+                                         : pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
                                                          : "Everything this mode needs is here."));
     if (pack.extras && pack.extras.length)
       card.append(el("div", "what", `Optional: ${pack.extras.map(titleOf).join(", ")} (below), converted from the originals.`));

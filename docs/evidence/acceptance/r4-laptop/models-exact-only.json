@@ -1,0 +1,222 @@
+{
+ "root": "C:\\dev\\tools\\zic-accept\\models",
+ "components": [
+  {
+   "id": "base",
+   "title": "Base files",
+   "pack": "base",
+   "role": "base",
+   "kind": null,
+   "state": "available",
+   "disk_bytes": 184000000,
+   "download_bytes": 183550857,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo",
+   "requires": [],
+   "needs": [],
+   "note": "VAE, tokenizer, scheduler and configs: every mode needs them",
+   "planner": true,
+   "usable": false,
+   "verified": "2026-12-07T16:57:39",
+   "installed_at": "2026-12-07T16:57:39"
+  },
+  {
+   "id": "transformer-bf16",
+   "title": "Transformer, bf16 (original)",
+   "pack": "exact",
+   "role": "dit",
+   "kind": "bf16",
+   "state": "available",
+   "disk_bytes": 12310000000,
+   "download_bytes": 24619739857,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo (float32, cast to bf16 here)",
+   "requires": [],
+   "needs": [],
+   "note": "published in float32 (24.6 GB): each shard is downloaded and cast to bf16 here, one at a time",
+   "planner": true,
+   "usable": true,
+   "verified": "2026-12-07T17:19:56",
+   "installed_at": "2026-12-07T17:19:56"
+  },
+  {
+   "id": "transformer-df11",
+   "title": "Transformer, bf16 compressed (DF11)",
+   "pack": "exact",
+   "role": "dit",
+   "kind": "lossless",
+   "state": "missing",
+   "disk_bytes": 8270000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, transformer-bf16 (tools/convert_lossless.py)",
+   "requires": [
+    "base",
+    "transformer-bf16"
+   ],
+   "needs": [],
+   "note": "the same bits as bf16 in two thirds of the bytes, decoded on the GPU by a kernel compiled with NVRTC (docs/compression.md)",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  },
+  {
+   "id": "text-encoder-bf16",
+   "title": "Text encoder, bf16 (original)",
+   "pack": "exact",
+   "role": "text",
+   "kind": "bf16",
+   "state": "available",
+   "disk_bytes": 8045014819,
+   "download_bytes": 8045014819,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo",
+   "requires": [],
+   "needs": [],
+   "note": "",
+   "planner": true,
+   "usable": true,
+   "verified": "2026-12-07T17:01:42",
+   "installed_at": "2026-12-07T17:01:42"
+  },
+  {
+   "id": "transformer-convrot",
+   "title": "Transformer, int8 ConvRot",
+   "pack": "performance",
+   "role": "dit",
+   "kind": "convrot",
+   "state": "missing",
+   "disk_bytes": 6299200000,
+   "download_bytes": 6201050265,
+   "partial_bytes": 0,
+   "source": "Comfy-Org/Z-Image-Turbo (imported with tools/import_comfy_int8.py)",
+   "requires": [
+    "base"
+   ],
+   "needs": [
+    "triton"
+   ],
+   "note": "Comfy-Org's ConvRot file (6.2 GB), imported into our layout (10 s, about 7 GB of RAM); runs through torch.compile, which needs triton (the panel installs and checks it)",
+   "planner": true,
+   "usable": true,
+   "verified": "2026-12-07T16:59:54",
+   "installed_at": "2026-12-07T16:59:54"
+  },
+  {
+   "id": "text-encoder-fp8",
+   "title": "Text encoder, FP8",
+   "pack": "performance",
+   "role": "text",
+   "kind": "fp8",
+   "state": "missing",
+   "disk_bytes": 4414000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, text-encoder-bf16 (tools/convert_fp8.py)",
+   "requires": [
+    "base",
+    "text-encoder-bf16"
+   ],
+   "needs": [],
+   "note": "",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  },
+  {
+   "id": "transformer-fp8",
+   "title": "Transformer, FP8",
+   "pack": "performance",
+   "role": "dit",
+   "kind": "fp8",
+   "state": "missing",
+   "disk_bytes": 6172000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, transformer-bf16 (tools/convert_fp8.py)",
+   "requires": [
+    "base",
+    "transformer-bf16"
+   ],
+   "needs": [],
+   "note": "optional: the performance mode's transformer without Triton (converted from the original until our repository publishes it)",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  }
+ ],
+ "packs": {
+  "exact": {
+   "title": "Exact",
+   "ready": true,
+   "plan": [],
+   "download_bytes": 0,
+   "disk_bytes": 0,
+   "peak_bytes": 0,
+   "components": [
+    "base",
+    "transformer-df11",
+    "transformer-bf16",
+    "text-encoder-bf16"
+   ],
+   "extras": [],
+   "needs_triton": false
+  },
+  "performance": {
+   "title": "Performance",
+   "ready": true,
+   "plan": [
+    "transformer-convrot"
+   ],
+   "download_bytes": 6201050265,
+   "disk_bytes": 6299200000,
+   "peak_bytes": 12500250265,
+   "components": [
+    "base",
+    "transformer-convrot",
+    "text-encoder-bf16"
+   ],
+   "extras": [
+    "transformer-fp8",
+    "text-encoder-fp8"
+   ],
+   "needs_triton": false
+  }
+ },
+ "planner_kinds": [
+  "bf16",
+  "lossless",
+  "fp8",
+  "convrot"
+ ],
+ "current": null,
+ "queue": [],
+ "recent": [],
+ "version": 0,
+ "triton": {
+  "id": "triton",
+  "state": "available",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0.post30",
+  "pin": "triton-windows==3.9.0.post30",
+  "problem": null,
+  "error": null,
+  "checked": "2026-12-07T17:04:40"
+ },
+ "profile": true,
+ "free_bytes": 74028040192,
+ "engine": {
+  "ready": true,
+  "building": false,
+  "error": null,
+  "modes": {
+   "exact": true,
+   "performance": true
+  },
+  "triton_restart": false,
+  "convrot_error": null
+ }
+}

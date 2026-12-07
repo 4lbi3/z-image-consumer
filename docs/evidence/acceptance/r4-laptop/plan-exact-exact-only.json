@@ -1,0 +1,45 @@
+{
+ "ok": true,
+ "total": 40.86,
+ "range": [
+  40.9,
+  40.9
+ ],
+ "seconds": {
+  "load": 3.0,
+  "compile": 0.0,
+  "encode": 4.43,
+  "transformer_load": 1.55,
+  "denoise": 28.82,
+  "decode": 0.84,
+  "step": 3.122
+ },
+ "profile": {
+  "dit": "bf16",
+  "text": "bf16",
+  "decode": "exact"
+ },
+ "exact": true,
+ "bound": "compute",
+ "gives_up": [],
+ "compile": 0.0,
+ "memory": {
+  "vram_peak_gib": 5.12,
+  "ram_peak_gib": 7.59,
+  "ram_cache_gib": 5.19,
+  "decode_host_gib": 0.0
+ },
+ "layout": {
+  "resident_blocks": 7,
+  "slots": 3,
+  "tokens": 4224,
+  "cached_dit_blocks": 12,
+  "cached_text_layers": 2
+ },
+ "alternatives": [],
+ "text": "1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact\n  profile: transformer bf16, text encoder bf16, decode exact\n  transformer: 7 resident blocks, 3 slots, 4224 tokens\n  RAM cache: 5.2 GiB (12 transformer blocks, 2 text layers)\n  peaks: VRAM 5.1 GiB, RAM 7.6 GiB\n  time: 41 s = encode 4.4 + denoise 28.8 (step 3.12, compute) + decode 0.8",
+ "minimum": {
+  "vram": 2.24,
+  "ram": 2.65
+ }
+}
