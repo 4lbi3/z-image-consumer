@@ -559,6 +559,9 @@ MUTATIONS = [
     ("RP8 the RAM cache counted as held", "zimage_consumer/engine.py",
      "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache \\\n",
      "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss \\\n", "tests.test_held_ram"),
+    ("RP9 a smaller cache given back only inside the image", "zimage_consumer/engine.py",
+     "        if target < held:\n            runtime.configure_cache(", "        if False:\n            runtime.configure_cache(",
+     "tests.test_held_ram"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

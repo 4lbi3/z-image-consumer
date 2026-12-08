@@ -107,5 +107,59 @@ class Released(unittest.TestCase):
         engine_module.release_host_memory()
 
 
+class CacheRuntime:
+    """A runtime's RAM cache: its size, and what configure_cache was told."""
+
+    def __init__(self, events, held):
+        self.events, self.ram_cache_bytes = events, held
+
+    def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
+        self.events.append(("cache", ram_cache_bytes))
+        self.ram_cache_bytes = ram_cache_bytes
+
+    def cached_units(self):
+        return {"block-0"}
+
+
+class ShrunkFirst(unittest.TestCase):
+    """The plan keeps a smaller cache than the runtime holds: it is given back before the
+    image's measure starts, so the image does not start over its plan."""
+
+    PLAN = {"profile": {"dit": "convrot", "text": "bf16", "decode": "exact"},
+            "runtime": {"ram_cache_gib": 4.0, "dit_cache_blocks": 2}}
+
+    def engine(self, held, loaded=None):
+        engine = make_engine()
+        self.events = []
+        engine.runtime = CacheRuntime(self.events, held)
+        engine.loaded = loaded or {"dit": "convrot", "text": "bf16"}
+        return engine
+
+    def test_given_back_before_the_measure(self):
+        engine = self.engine(5 * GiB)
+        engine.plan = lambda request: self.PLAN
+
+        def start():
+            self.events.append("measure")
+            raise RuntimeError("stop here")
+
+        engine._start_measure = start
+        with mock.patch.object(engine_module, "release_host_memory", lambda: None):
+            with self.assertRaises(RuntimeError):
+                engine._generate(Request("a cat", 512, 512, 7, 5.5, 8.0), lambda event: None, None)
+        self.assertEqual(self.events, [("cache", 4 * GiB), "measure"])
+        self.assertEqual(engine.cached_now, {"block-0"})
+
+    def test_a_larger_cache_waits_for_the_image(self):
+        engine = self.engine(3 * GiB)
+        engine._shrink_cache(self.PLAN)
+        self.assertEqual(self.events, [])
+
+    def test_other_weights_leave_it_to_the_rebuild(self):
+        engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
+        engine._shrink_cache(self.PLAN)
+        self.assertEqual(self.events, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -637,6 +637,22 @@ class Engine:
         directory = getattr(self, {"fp8": "fp8_dir", "lossless": "lossless_dir", "convrot": "convrot_dir"}[kind])
         return directory / component
 
+    def _shrink_cache(self, plan):
+        """Before the image's measure starts: when the runtime stays and the plan keeps a
+        smaller RAM cache than it holds now (RAM held elsewhere, ``held_extra``, or a
+        smaller budget), the cache gives the difference back now, so that the image
+        starts within its plan rather than during its load (``_runtime_for`` sets the
+        same cache again: nothing more is evicted)."""
+        runtime = self.runtime
+        held = getattr(runtime, "ram_cache_bytes", None)
+        profile = plan["profile"]
+        if held is None or {"dit": profile["dit"], "text": profile["text"]} != self.loaded:
+            return
+        target = int(plan["runtime"]["ram_cache_gib"] * 2**30)
+        if target < held:
+            runtime.configure_cache(target, plan["runtime"]["dit_cache_blocks"])
+            self.cached_now = set(runtime.cached_units())
+
     def _runtime_for(self, plan, request):
         """The runtime with the plan's weights, budget and cache; seconds spent building it."""
         from .runtime import ConsumerRuntime
@@ -706,6 +722,7 @@ class Engine:
         plan = self.plan(request)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
+        self._shrink_cache(plan)
         rss = self._start_measure()
         try:
             load = self._runtime_for(plan, request)
@@ -808,6 +825,7 @@ class Engine:
         plan = self.plan_group(requests)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
+        self._shrink_cache(plan)
         rss = self._start_measure()
         try:
             load = self._runtime_for(plan, requests[0])
