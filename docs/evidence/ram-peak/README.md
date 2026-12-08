@@ -81,6 +81,8 @@ Measured on the VAST on 2026-12-08 (RTX 3060, `base_rss` 2.448 GiB, 512² bf16 a
 
 The peak less the cache is 2.48 GiB for every runtime: the 0.80 GiB the first runtime left (the CUDA libraries and kernels its image loaded) is reused by every later one, and does not grow. Counted as held, it took 0.79 GiB of RAM cache from every plan after a swap (11.08 → 10.29 GiB); credited, the plans after a swap are the first one's. `tests/test_held_ram.py` (`Credit`) runs this sequence.
 
+The same five runtimes with the credit ([credit_check.py](credit_check.py), [vast/credit-5-runtimes.jsonl](vast/credit-5-runtimes.jsonl), 135 s): every runtime planned with nothing held, took the same 11.08 GiB RAM cache and peaked at 13.56 GiB against 14; the credit was 0.785 GiB after the first close and 0.791 after the fifth, under its cap of 1.524.
+
 Not credited: what arrives between runtimes (ConvRot's graph after the warm-up, 410 MiB; a tool run in the same process), what arrives after a runtime's first image or its cancel, what a runtime whose first image did not end leaves, and ConvRot's graph when a first image loads it (512 MiB of that image's growth, `WARM_UP_RAM`). The residual risk: a leak inside a runtime's first image is credited up to what is left of the cap (here 1.52 GiB, less the 0.80 GiB left and the next runtime's staging), and so is any other memory a first image loads that a runtime of other weights does not reuse. Growth beyond the cap is counted in full.
 
 The laptop's own figures are not measured yet: [credit_check.py](credit_check.py) prints them (the start, each runtime's peak less its cache, the RSS after each close, the credit).

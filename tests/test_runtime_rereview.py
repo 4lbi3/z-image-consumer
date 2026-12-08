@@ -315,6 +315,7 @@ class RetryMetrics(unittest.TestCase):
         engine.convrot_error = None
         engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
         engine.inventory = object()
+        engine.machine = budget.Machine.load(Path(__file__).parent / "data" / "laptop-machine.json")
         engine.lock = threading.Lock()
         engine.runtime = engine.loaded = None
         engine.cached_now = set()

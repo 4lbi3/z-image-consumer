@@ -322,7 +322,7 @@ class Engine:
         """Read the machine profile again (a measure from the page writes a new one)."""
         if self.machine_path.is_file():
             self.machine = budget.Machine.load(self.machine_path)
-            if self.start_rss is not None:  # the credit stays within the new profile's runtime
+            if getattr(self, "start_rss", None) is not None:  # the credit stays within the new profile's runtime
                 self.credit = min(self.credit, self._credit_cap())
 
     def refresh_weights(self):
