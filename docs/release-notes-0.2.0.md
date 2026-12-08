@@ -144,7 +144,18 @@ After the prompt fix, a new server's first ConvRot image still took about 7 s mo
   - The planner then prices no start for the graph. A failed warm-up leaves the first image to load it, as before.
   - On the VAST at 4 / 6 GiB, the first 1024² image of a new process took 16.5 s instead of 19.3 s, with 0 graphs at it and the same pixels. The warm-up took 2.8 s ([evidence](evidence/warm-up/README.md)).
   - What remains is the first image's runtime build and the first fill of its RAM cache, which its plan includes.
+  - On the laptop, the first start after this change has no recorded call yet, so it does not warm up: its first 1024² image at 4 / 6 took 22.8 s against 15.3–15.4 s for the next ones, and recorded the call for the next start. The laptop's run with the warm-up was not made.
 - **Tests and controls.** CPU tests check that a recorded call leaves the next images nothing to compile, that a record without the Parameter type or the inference flag would, and the engine's and the server's warm-up. Negative controls WU1–WU10 bring each of these back.
+
+## RAM within the budget when an image starts
+
+0.2.0's quality run through the engine recorded an RSS peak of 8.56 GiB at 5.5 / 8 GiB for one image. The process held it when the image started: the quality tool's SSIM, run between images in the same process, left about 0.9 GiB ([evidence](evidence/ram-peak/README.md)).
+
+- **What the figures are.** `process_rss_peak_GiB`, on which the budget is kept, is the working set on Windows (the RSS on Linux), sampled from before the runtime is built. Each image now also records `process_rss_start_GiB`, what the process held when it started, and `process_private_peak_GiB`, the private memory (Windows' commit charge, which leaves out the RAM cache). `rss_metric` names the first ([performance.md](performance.md#host-ram-what-the-figures-measure)).
+- **Released, counted, shrunk first.** Before each image the engine releases Python's garbage and the C heap's free memory, counts what the process still holds beyond the plan's figures in the plan (`memory.held_MiB`), and gives back the RAM cache a smaller plan does not keep before the image's measure starts. On the VAST a 1024² image at 5.5 / 8 after a 2048² exact one at 5.5 / 14 had started at 9.87 GiB; now 7.55, peak 7.60.
+- **The quality tool's SSIM** blurs with two 1-D passes: the same values, without the 2-D convolution's temporaries.
+- **Measured** at 4 / 6 and 5.5 / 8 on the laptop and the VAST, with sequences that change size, mode and budget, a group, and 0.9 GiB held between images: every working-set peak within the budget (laptop at most 7.82 of 8 and 5.70 of 6). The private figure stayed within it too, except 6.26 of 6 when the test itself held 0.9 GiB of private memory, which the cache's release cannot offset.
+- **Tests and controls.** CPU tests for the three figures, the release, the count, the early shrink and the SSIM; negative controls RP1–RP9.
 
 ## Known limits
 

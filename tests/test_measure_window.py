@@ -68,7 +68,7 @@ class Window(unittest.TestCase):
             self.assertEqual(memory["gpu_peak_metric"], "torch.cuda.max_memory_reserved")
             self.assertEqual(memory["gpu_peak_GiB"], 3.0)
             self.assertEqual(memory["measured_from"], "before the runtime")
-            # docs/performance.md#memory: what the RSS peak is, what the process held at
+            # docs/performance.md#host-ram-what-the-figures-measure: what the RSS peak is, what the process held at
             # the start of the window, and the private memory beside it.
             self.assertEqual(memory["rss_metric"], engine_module.RSS_METRIC)
             self.assertLessEqual(memory["process_rss_start_GiB"], memory["process_rss_peak_GiB"])
@@ -97,7 +97,7 @@ if __name__ == "__main__":
 
 
 class Measures(unittest.TestCase):
-    """docs/performance.md#memory: the RSS peak and the private peak, per system."""
+    """docs/performance.md#host-ram-what-the-figures-measure: the RSS peak and the private peak, per system."""
 
     def test_the_private_part(self):
         from types import SimpleNamespace as NS

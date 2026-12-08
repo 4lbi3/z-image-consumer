@@ -1,6 +1,6 @@
 # The RAM peak over the budget at 5.5 / 8 GiB
 
-0.2.0's quality run through the engine on the laptop (`tools/release_perf_check.py quality`, 5.5 / 8 GiB, the performance mode) recorded `process_rss_peak_GiB` 8.56 for cat-1024-s7: over the 8 GiB budget, and 8.70 with the code before the prompt fix. This directory finds where it came from. Short answer: the process already held it when the image started, and what held it was the quality tool's own SSIM, run between two images in the same process; inside the images the engine stayed within its plan. [performance.md#memory](../../performance.md#memory) says what the figures measure.
+0.2.0's quality run through the engine on the laptop (`tools/release_perf_check.py quality`, 5.5 / 8 GiB, the performance mode) recorded `process_rss_peak_GiB` 8.56 for cat-1024-s7: over the 8 GiB budget, and 8.70 with the code before the prompt fix. This directory finds where it came from. Short answer: the process already held it when the image started, and what held it was the quality tool's own SSIM, run between two images in the same process; inside the images the engine stayed within its plan. [performance.md](../../performance.md#host-ram-what-the-figures-measure) says what the figures measure.
 
 `ram_trace.py` (here, not a maintained tool) runs the engine on the items given, in one process, and samples the RSS every 20 ms. For each image it writes: the plan's RAM figures; the RSS before and after the image and its peak, with the phase of the peak (load, encode, each step, decode) and each phase's maximum; the RAM cache's bytes; and the pinned buffers made and closed. On Windows it also writes the private memory (psutil's `private`, the commit charge) at the peak and at its own maximum, and the lifetime peak of the working set (`peak_wset`). With `--probe` it measures each image against references, as the quality run did. No prompt and no path is written: items are corpus ids.
 
@@ -43,6 +43,24 @@ Why the process still held the SSIM's memory after the comparison on Windows, an
 
 - **The quality tool:** its SSIM blurs with two 1-D passes of the same Gaussian (the 11×11 window is their outer product). The values are the same (to about 1e-16; `tests.test_gate` checks it against the 2-D window), without the 2-D convolution's temporaries.
 - **The engine's report:** besides `process_rss_peak_GiB` it records `process_rss_start_GiB` (the RSS when the window started: what the process already held) and `process_private_peak_GiB` (the private memory's peak, sampled with it), and names the RSS (`rss_metric`: `working set` on Windows). A peak at the start of an image now shows as such.
-- **The planner** is unchanged: what the images take was within its figures.
+- **The engine, before each image:** it releases what it can (Python's garbage, the C heap's free memory), counts what the process still holds beyond the plan's figures as part of the process (`memory.held_MiB` in the plan), and shrinks the RAM cache before the measure starts when the plan keeps a smaller one. What the images took was within the planner's figures; these make an image start within them too.
 
-The matrix measured after the fix is in [performance.md#memory](../../performance.md#memory).
+## Memory held when an image starts
+
+[held_check.py](held_check.py) runs a sequence in one process, as the server does: `ITEM:MODE:VRAM/RAM` images (`xN` a group of N prompts), `hold:GiB` to keep that much memory in the process between images, as a tool run beside the engine would, and `free` to let it go. Each image's line has the plan's RAM peak and `held_MiB`, and the three RAM figures.
+
+**Before the held-memory changes** (the laptop, [sequence-5.5-8](laptop/sequence-5.5-8.jsonl), [sequence-4-6](laptop/sequence-4-6.jsonl)): a 2048² exact image at 14 GiB, then 1024² and 1344×768 performance images, a group of four, 2048² performance and 1024² exact at the smaller budget. Every image stayed within its budget; the working set peaked at 7.82 GiB at 5.5 / 8 and 4.61 at 4 / 6, the private memory at 6.90 and 5.43. After the 2048² image (peak 9.68 and 11.56 GiB) the next started at 4.73 and 0.51 GiB. A 2048² exact image needs 11.6 GiB and is refused at 8.
+
+**The same on the VAST**, first run, with `held_MiB` counted but no early shrink: a 1024² image at 5.5 / 8 after a 2048² exact one at 5.5 / 14 started at 9.87 GiB, over its budget: the cache the larger budget had filled was evicted only inside the image's load. Hence the early shrink.
+
+**With the changes** ([laptop/held-5.5-8](laptop/held-5.5-8.jsonl), [laptop/held-4-6](laptop/held-4-6.jsonl), [vast/held-5.5-8](vast/held-5.5-8.jsonl), [vast/held-4-6](vast/held-4-6.jsonl)), working set peak / private peak:
+
+| Step | Laptop 5.5 / 8 | Laptop 4 / 6 | VAST 5.5 / 8 | VAST 4 / 6 |
+|---|---|---|---|---|
+| 1024² performance | 7.57 / 6.41 | 5.61 / 5.35 | 7.48 / 1.43 | 5.45 / 1.43 |
+| 0.9 GiB held, then 1024²: `held_MiB`, the image | 816: 7.72 / 7.24 | 816: 5.70 / 6.26 | 788: 7.66 / 2.34 | 786: 5.67 / 2.33 |
+| 2048² exact at 14 GiB, then 1024² at the budget: `held_MiB`, the 1024² image | | | 192: 7.60 / 1.46 | 189: 5.36 / 1.51 |
+
+With 0.9 GiB held the plan counted about 0.8 GiB, the RAM cache gave it up before the image (laptop 5.46 → 4.69 GiB at 5.5 / 8), and the working set stayed within the budget. The held memory is private and the cache is not (on Windows it is a pagefile-backed section), so the private figure rose by the held 0.9 GiB: 6.26 at 4 / 6, over the budget by the test's own allocation. (In these runs the step after `free` still counted the memory on the laptop: the script kept a reference to it until a fix on the VAST.)
+
+The server on the laptop ([warm-up/laptop/server-first](../warm-up/laptop/server-first.jsonl)), four 1024² images at 4 / 6: working set at most 5.61 GiB, private 5.39, VRAM 2.35 GiB (the allocator's peak).

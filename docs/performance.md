@@ -88,6 +88,8 @@ Measured on the VAST at 4 / 6 GiB, 1024², 6 prompts of 32 to 512 tokens in a ne
 
 The pixels were the same with and without the warm-up, image for image.
 
+On the laptop, through the real server at 4 / 6 GiB, the first start after this change had no recorded call, so it did not warm up: its first 1024² image took 22.8 s against 15.3–15.4 s for the next three (planned 25.6 s, of which 4.5 s for the graph). The run with the warm-up was not made on the laptop ([evidence](evidence/warm-up/README.md#on-the-laptop-rtx-3060-laptop-6-gb-windows-11)).
+
 #### Triton's FP fusion
 
 Triton 3.9 fuses a multiply and an add into one FMA by default, and warns that 3.10 will not (`TRITON_DEFAULT_FP_FUSION`). The fusion changes the rounding of ConvRot's kernels, so a Triton upgrade would change its pixels, and maybe its speed, without a word. `zimage_consumer/__init__.py` sets `TRITON_DEFAULT_FP_FUSION=1` when the user has not set it, before Triton is imported: in the server, the command line, the Triton check's subprocess, `tools/calibrate.py` and the install-time compile. Every measurement of ConvRot in this documentation ran with the fusion on (Triton 3.9's default, or the variable set to 1), so nothing measured changes. A value the user set is kept; with another value, delete `models/.zic-compile` so that the kernels are compiled again with it.
@@ -108,6 +110,40 @@ Three things are kept free beside the activations, in the planner and in the run
 - **The step cache's tensors** (`step_cache_reserve`): 3840 × 14 bytes per token of the main layers, about 220 MiB at 1024² (convrot-step-cache.md). On the full step before a skip: the stack's bf16 input (2 bytes), then the two float32 copies made when the residual is computed and the float32 residual itself (12). On the skipped step: the residual, the input and the output in float32, and the output in bf16 (14). The noise refiners never skip, so nothing of theirs is kept; a residual is computed only on the full step before a skip, the old one is freed before the new one is computed, and it is freed after the last skip that uses it (`runtime.StepCachedBlock`; until 0.2.0's review the noise refiners' residual was kept too, about 60 MiB at 1024², absorbed by the activation reserve).
 - **Compiled blocks** (`compiled_reserve`, `COMPILED_RESERVE_MIB_PER_TOKEN` = 0.06): 253 MiB at 1024². A compiled block's own peak is close to the eager one (446 against 423 MiB at 4224 tokens, cold compile 449), but its buffers change size between graphs and images and the allocator fragments: 150–330 MiB stayed reserved and unallocated at the peak. Without it, a 1024² image after a wide one ran out of memory once in a few tries; with it, 13–15 blocks stay resident at 5.5 GiB instead of 15–16.
 - **Garbage between images.** A new prompt left about 250 MiB of CUDA tensors at 1024² in reference cycles until Python's collector ran, so the next image could start with them. After each ConvRot image the engine now collects (`gc.collect()`): the memory allocated between images is back to 0.
+
+#### Host RAM: what the figures measure
+
+The RAM budget covers the whole process. The planner's `memory.ram_peak_MiB` is the process without caches (`Machine.base_rss`, measured by `tools/calibrate.py`), the RAM cache, the prompt cache, the decode's host memory and, in a group, the images held; the feasibility check adds a 256 MiB margin. An image's result records three figures (`memory` in its PNG and in the command line's JSON):
+
+| Figure | What it is | On Windows | On Linux |
+|---|---|---|---|
+| `process_rss_peak_GiB` | the highest RSS sampled every 50 ms, from before the runtime is built to the end of the image | the **working set**: the process's pages resident in RAM, private and shared, the RAM cache included | the RSS |
+| `process_rss_start_GiB` | the first of those samples: what the process held when the image started | working set | RSS |
+| `process_private_peak_GiB` | the highest private memory sampled with it | the private **commit charge** (psutil's `private`) | the RSS less its shared pages |
+
+`rss_metric` names the first (`working set` or `rss`). **The budget is kept on `process_rss_peak_GiB`**: it is what the planner counts, and the RAM the process takes from the machine while it runs. The private figure is recorded beside it and is not the same quantity on Windows:
+- it leaves out the RAM cache, which is a pagefile-backed section (`mmap`), shared and not private;
+- it includes memory committed but not resident, which the working set does not.
+
+So at 4 / 6 GiB on the laptop the working set peaked at 3.0–5.7 GiB and the private memory at 5.2–5.4 GiB (without the test's held memory below); only the working set holds the cache. Both stayed within the budget in every run below.
+
+**Memory held when an image starts.** A server's process runs one image after another, with other work between them. Since this release:
+- **Released first.** Before each image (and group) the engine collects Python's garbage and gives the C heap's free memory back to the system (`_heapmin` on Windows, `malloc_trim` on Linux).
+- **Counted.** What the process still holds beyond the plan's figures (the RSS less `base_rss`, the RAM cache and the prompt cache, when above 128 MiB) is added to the process in the plan (`memory.held_MiB`): the RAM cache gets smaller, or the request is refused with what it needs.
+- **The cache shrinks before the measure.** When the plan keeps a smaller RAM cache than the runtime holds (a smaller budget after a larger one), the cache gives the difference back before the image's measure starts, not during its load. Before this, a 1024² image at 5.5 / 8 GiB after a 2048² exact one at 5.5 / 14 GiB started at 9.87 GiB on the VAST.
+
+0.2.0's first quality run through the engine recorded 8.56 GiB at 5.5 / 8 GiB for one image: the process held it when the image started, left by the quality tool's 2-D SSIM between images, now separable ([evidence/ram-peak](evidence/ram-peak/README.md)).
+
+Measured, highest figures per budget (working set / private, GiB). The first row ran the code before the release, the count and the early shrink, which change nothing for an image that starts within its plan; the others ran the code with them:
+
+| Where | Sequence | 5.5 / 8 GiB | 4 / 6 GiB |
+|---|---|---|---|
+| Laptop | 1024² and 1344×768 performance, a group of 4, 1024² exact, 2048² performance (tiled decode), after a 2048² exact image at 14 GiB | 7.82 / 6.90 | 4.61 / 5.43 |
+| Laptop | the server, four 1024² images | | 5.61 / 5.39 |
+| Laptop | 0.9 GiB held by the process between two images (the test's own) | 7.73 / 7.33 | 5.70 / 6.26 |
+| VAST (Linux) | the same, and a 1024² image after a 2048² exact one at 14 GiB | 7.66 / 2.34 | 5.67 / 2.33 |
+
+The private figure over the budget (6.26 at 4 / 6) is the test's own 0.9 GiB: it is private and resident, so the plan counted it and gave up 0.8 GiB of the RAM cache, which brought the working set back within the budget; the cache is not private, so the private figure did not fall. A 2048² exact image needs 11.6 GiB of RAM, so it is refused at 8 GiB and below; at 14 GiB it peaked at 9.7–11.6 GiB working set on the laptop, and the next image at the smaller budget started within it.
 
 ### Triton, and without it
 

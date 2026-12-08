@@ -541,7 +541,7 @@ class Engine:
         the plan counts it as part of the process, so the next image's peak stays within
         the budget (the RAM cache gets smaller, or the request is refused). Below
         ``HELD_SLACK`` it is noise and is not counted; without a runtime, or a runtime
-        that reports no cache, it is 0 (docs/performance.md#memory)."""
+        that reports no cache, it is 0 (docs/performance.md#host-ram-what-the-figures-measure)."""
         try:
             cache = int(self.runtime.engine.cache_bytes)
         except Exception:
@@ -944,7 +944,7 @@ def _memory_report(report, rss):
     what the process held when the image started: ``process_rss_start_GiB``.
     ``process_private_peak_GiB`` is the peak of the private memory sampled with it (Windows:
     the commit charge; Linux: the RSS less its shared pages). ``process_rss_GiB`` is the
-    RSS after the image (docs/performance.md#memory)."""
+    RSS after the image (docs/performance.md#host-ram-what-the-figures-measure)."""
     reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     return {"gpu_peak_GiB": reserved, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
             "measured_from": "before the runtime",

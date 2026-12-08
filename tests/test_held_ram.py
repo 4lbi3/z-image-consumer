@@ -1,4 +1,4 @@
-"""RAM the process holds when an image starts (docs/performance.md#memory): what earlier
+"""RAM the process holds when an image starts (docs/performance.md#host-ram-what-the-figures-measure): what earlier
 work left and the process has not given back is released before the image, and what
 is still held beyond the plan's figures is counted in the plan, so that an image
 cannot start over its budget because of the one before it (0.2.0: an SSIM run in the
