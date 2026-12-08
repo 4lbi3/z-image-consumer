@@ -206,7 +206,7 @@ A Codex review of experimental 3128fe4 found these in the install-time compile, 
 - **The compile in one install order only.** Only Triton's check ran the compile. Installing Triton before ConvRot, or measuring the computer last, left the compile to the first image, against the README's install-time promise. After an install that brings ConvRot, or a measure, the manager now queues the compile when its other needs are there and the record does not say compiled. The compile is queued once: Compile now meanwhile returns the same task.
 - **A warm-up test of a state the server never reaches.** The queue test called `App._run` while the warm-up held the GPU lock. It now submits through `App.submit`, sees the job stay queued during the warm-up, and sees it run once afterwards.
 - **A negative-control selector that selects nothing.** `tools/negative_controls.py --only` with an unmatched or empty selector printed "0/0 regressions caught" and exited 0. It now exits 2 before copying anything.
-- **Tests and controls.** `tests/test_ext5_compile.py`, with `tests/test_precompile.py`, `tests/test_codex_engine.py` and `tests/test_warmup.py` updated: their records now name a graph file in their own inductor cache. Negative controls X5-C1 to X5-C13. CX-E4b now marks with the graph's files, so it still marks too early.
+- **Tests and controls.** `tests/test_ext5_compile.py`, with `tests/test_precompile.py`, `tests/test_codex_engine.py` and `tests/test_warmup.py` updated: their records now name a graph file in their own inductor cache. Negative controls X5-C1 to X5-C14. CX-E4b now marks with the graph's files, so it still marks too early.
 
 ## Known limits
 

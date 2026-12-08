@@ -590,10 +590,12 @@ MUTATIONS = [
      "        if cached and precompile.validated(earlier):\n", "        if precompile.validated(earlier):\n",
      "tests.test_codex_engine"),
     ("CX-E4e an image's missing call taken for a finished compile", "zimage_consumer/precompile.py",
-     # Both checks: the mark's own (external review 5) also refuses a record without the call.
+     # All three checks: the mark's own (external review 5) also refuse a record without the call.
      ["    elif recorded_call(engine.compile_dir) is None:\n",
-      "else \"the record has no call for the warm-up\" if _call_of(record) is None\n"],
-     ["    elif False:\n", "else \"the record has no call for the warm-up\" if False\n"], "tests.test_codex_engine"),
+      "else \"the record has no call for the warm-up\" if _call_of(record) is None\n",
+      "                       if call is not None and _call_of(record) != call\n"],
+     ["    elif False:\n", "else \"the record has no call for the warm-up\" if False\n",
+      "                       if False\n"], "tests.test_codex_engine"),
     ("CX-E5 the warm-up beside a task that holds the GPU", "zimage_consumer/server.py",
      "            with self.gpu_lock:\n                warm(on_change=self.notify)\n",
      "            with contextlib.nullcontext():\n                warm(on_change=self.notify)\n",
@@ -703,6 +705,9 @@ MUTATIONS = [
     ("X5-C13 an unmatched --only selector selects nothing and passes", "tools/negative_controls.py",
      "    if unmatched:\n        raise ValueError(", "    if False:\n        raise ValueError(",
      "tests.test_ext5_compile.ControlsSelector"),
+    ("X5-C14 python -m precompile runs a second copy of the module, with its own lock", "zimage_consumer/precompile.py",
+     "    from zimage_consumer.precompile import main as package_main\n    sys.exit(package_main())\n",
+     "    sys.exit(main())\n", "tests.test_ext5_compile.RunAsAModule"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

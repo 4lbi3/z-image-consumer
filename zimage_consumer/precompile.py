@@ -534,4 +534,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run as ``python -m``, this file is ``__main__``: a second copy of the module beside the
+    # ``zimage_consumer.precompile`` the engine imports, with a record lock of its own. The
+    # compile's image then waited for the compile's lock and left the record unwritten
+    # (found on the VAST): the package's own module runs it.
+    from zimage_consumer.precompile import main as package_main
+    sys.exit(package_main())

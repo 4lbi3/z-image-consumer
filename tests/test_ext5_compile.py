@@ -258,6 +258,35 @@ class OneWriter(TempDir):
         self.assertEqual(other, [False])  # another thread of the process waits like another process
 
 
+RUN_AS_MAIN = textwrap.dedent("""
+    import runpy, sys
+    from zimage_consumer import precompile
+    from zimage_consumer.precompile import record_lock
+
+    def run(snapshot, profile, emit, force=False, compile_dir=None):
+        # What the compile's image does inside the compile (Engine._remember_compiled):
+        # enter the lock the compile holds, through the package's module.
+        with record_lock(compile_dir):
+            with precompile.record_lock(compile_dir, timeout=0.5):
+                print("entered", flush=True)
+        return 0
+
+    precompile.run = run
+    sys.argv = ["precompile", "snapshot", "profile", "--compile-dir", sys.argv[1]]
+    runpy.run_module("zimage_consumer.precompile", run_name="__main__")
+""")
+
+
+class RunAsAModule(TempDir):
+    def test_python_m_runs_the_packages_module(self):
+        # ``python -m zimage_consumer.precompile`` (the manager's subprocess) runs this file
+        # as __main__: without handing over to the package's module, the compile held one
+        # lock and its image waited for another, and the record was never written.
+        done = subprocess.run([sys.executable, "-c", RUN_AS_MAIN, str(self.dir)], cwd=REPO, capture_output=True,
+                              text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "entered"), done.stderr[-2000:])
+
+
 def _try_lock(directory):
     try:
         with precompile.record_lock(directory, timeout=0.2):
