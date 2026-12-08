@@ -644,7 +644,7 @@ function renderEstimate() {
   right.append(plan.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
   if (plan.seconds.compile > 0.05) {
     const tag = el("span", "badge plain", `incl. ${Math.round(plan.seconds.compile)} s one-time compile`);
-    tag.title = "The first image of this size (and prompt length) compiles ConvRot's blocks; later ones reuse them.";
+    tag.title = "The first ConvRot image of this server compiles its blocks, or loads them from the disk; later images reuse them.";
     right.append(tag);
   }
   box.append(left, right);
@@ -682,7 +682,7 @@ function renderPlan() {
   head.append(eta, badges);
   box.append(head);
 
-  const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first image of this size)"],
+  const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first ConvRot image of this server)"],
                  ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
                  ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
@@ -722,7 +722,7 @@ function renderPlan() {
       prof.append(el("span", lossy ? "lossy" : "", `${name}: ${value}`));
     box.append(prof);
     box.append(el("div", "details", plan.gives_up && plan.gives_up.length
-      ? `Gives up: ${plan.gives_up.join(", ")}.` + (s.compile > 0.05 ? ` Includes ${Math.round(s.compile)} s to compile the blocks for this size, once.` : "")
+      ? `Gives up: ${plan.gives_up.join(", ")}.` + (s.compile > 0.05 ? ` Includes ${Math.round(s.compile)} s to compile or load the blocks, once per server start.` : "")
       : "Gives up nothing: the original's bits."));
   }
 }
