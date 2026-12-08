@@ -1,6 +1,7 @@
 """The web UI with the planner only: no GPU, no weights, no model manager.
 
     python tools/ui_preview.py [--port 7861] [--out DIR] [--vram-free 5.4] [--ram-available 8] [--ram-total 16]
+                               [--delay SECONDS]
 
 Serves ``zimage_consumer/ui/index.html`` over the real ``server.Handler`` and ``App``, with an
 ``Engine`` that plans from the synthetic inventories of the tests (``tests/data``: the
@@ -10,7 +11,8 @@ imports CUDA: the VRAM the GPU has free and the RAM available are given (``--vra
 refused ("planner preview"). ``--out`` points the history strip at a directory of PNGs.
 ``GET /preview/state?settings=JSON&advanced=1`` opens the page with these saved settings and
 Advanced settings open (``PreviewHandler``): ``tools/ui_screenshots.py`` takes the docs'
-screenshots through it.
+screenshots through it. ``--delay`` holds every answer of ``/api/plan`` and ``/api/defaults``
+that long, to watch the page wait for a late plan (Generate disabled, "Planning…").
 
 For looking at the page beside a running server (another port), and for the README's
 screenshots: the header and the plan name the profile ``laptop``, never this computer.
@@ -25,6 +27,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -100,6 +103,16 @@ class PreviewApp(server.App):
     """``App`` without a GPU: the device is named, images are refused."""
 
     device = "GPU (planner preview)"
+    delay = 0.0  # seconds each plan and each read of the free memory waits (--delay)
+    # One plan at a time: the planner's first call imports diffusers lazily, and two at once
+    # (the page's first plan and the one after its first event, made concurrent by --delay)
+    # raced on it ("cannot import name 'AutoencoderKL'"). The real server has imported it.
+    plan_lock = threading.Lock()
+
+    def plan(self, data):
+        time.sleep(self.delay)
+        with self.plan_lock:
+            return super().plan(data)
 
     def info(self):
         common = {"sizes": [{"label": label, "width": w, "height": h} for label, w, h in server.SIZES],
@@ -144,6 +157,8 @@ class PreviewHandler(server.Handler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if url.path == "/api/defaults":
+            time.sleep(self.app.delay)
         if url.path != "/preview/state":
             return super()._get()
         query = server.parse_qs(url.query)
@@ -167,6 +182,8 @@ def main(argv=None):
     parser.add_argument("--ram-total", type=float, help="GiB of RAM in all (default: this computer's)")
     parser.add_argument("--device", default=PreviewApp.device, help="the GPU's name on the page")
     parser.add_argument("--compiled", action="store_true", help="ConvRot's graphs already compiled")
+    parser.add_argument("--delay", type=float, default=0.0,
+                        help="seconds every /api/plan and /api/defaults answer waits (default 0)")
     args = parser.parse_args(argv)
     engine = preview_engine(args.vram_free, args.ram_available, args.device_total, compiled=args.compiled,
                             ram_total_gib=args.ram_total)
@@ -175,6 +192,7 @@ def main(argv=None):
     httpd = server.Server(("127.0.0.1", args.port), PreviewHandler)
     PreviewHandler.hosts = {f"{name}:{args.port}" for name in ("127.0.0.1", "localhost", "[::1]")}
     PreviewHandler.app = PreviewApp(engine, out)
+    PreviewHandler.app.delay = args.delay
     print(f"planner preview: http://127.0.0.1:{args.port}/  (history from {Path(out).resolve()}; Ctrl+C to stop)",
           flush=True)
     try:

@@ -200,7 +200,7 @@ The laptop and the VAST, the same day as the fix ([evidence/prompt-graphs](evide
 | | Laptop | VAST (6 GiB cap) |
 |---|---|---|
 | Install-time compile, empty cache | 46.8 s | 28.2 s |
-| A new server's first 1024² image after it, 4 / 6 GiB | 22.1 s, of which 2.9 s loads the graph | 19.2 s, of which 1.6 s |
+| A new server's first 1024² image after it, 4 / 6 GiB, before the warm-up at start ([with it](#the-warm-up-at-start)) | 22.1 s, of which 2.9 s loads the graph | 19.2 s, of which 1.6 s |
 | Later images, 1024², prompts of 17 to 499 tokens | 15.1–19.3 s, 0 compiles | 12.3–13.4 s, 0 compiles |
 | Other sizes after them | 768², 720×1280, 1184×896, 1536²: 0 compiles | 768², 720×1280, 1184×896: 0 compiles |
 | Warm 1024², old against new code, same prompts | 18.4–18.5 s against 18.6 s (+0.6–1.1%) | block 35.6 against 36.1 ms (+1.4%) |
@@ -215,8 +215,8 @@ Images without a compile or a graph to load, the time from the request to the im
 | Runs | Prompts | Images | Taken against planned: median (range) |
 |---|---|---:|---|
 | The release's matrix on the laptop, static graphs, before the prompt fix ([above](#measured-on-the-laptop)) | 2 corpus prompts at 3 sizes | 15 | median error 2.5% |
-| The prompt fix, laptop: after-precompile, restart-4-6, restart-5.5-8, ab-new, quality ([evidence](evidence/prompt-graphs/README.md)) | 17 to 499 tokens, and the 8 quality items | 41 | +18% (−12% to +53%) |
-| The prompt fix, VAST: after-precompile, dynamic-cold, dynamic-restart | 15 to 500 tokens | 58 | −4% (−10% to +1%) |
+| The prompt fix, laptop: after-precompile, restart-4-6, restart-5.5-8, ab-new, quality ([evidence](evidence/prompt-graphs/README.md)) | 17 to 499 tokens, and the 8 quality items | 41 | median +18% (−12% to +53%) |
+| The prompt fix, VAST: after-precompile, dynamic-cold, dynamic-restart | 15 to 500 tokens | 58 | median −4% (−10% to +1%) |
 | The server with the warm-up, laptop and VAST, 1024² at 4 / 6 ([evidence](evidence/warm-up/README.md)) | 3 corpus prompts | 7 | −2% to +1% |
 
 - **The laptop's runs of the prompt fix** slowed down as they went, in old and new code alike: steps 2–6 from ~1.6 s to ~2.0 s, with the disk's time per image unchanged ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The largest gap, +53%, is a 1536² image that waited 37 s for the disk. The profile does not see this slowdown: the plan is then optimistic.
