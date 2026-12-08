@@ -189,6 +189,7 @@ class ServerEngine:
         self.hold = threading.Event()
         self.warm_state = {"state": "off"}
         self.phases = []
+        self.generated = []
 
     def defaults(self):
         return {"vram_gib": 5.0, "ram_gib": 8.0}
@@ -204,6 +205,7 @@ class ServerEngine:
         return self.warm_state
 
     def generate(self, request, progress, cancel):
+        self.generated.append((request, self.warm_state["state"]))
         raise budget.Infeasible("not here", {})
 
 
@@ -212,30 +214,35 @@ class Server(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def test_the_page_is_told_while_it_warms_up_and_a_job_says_it_waits(self):
+    def test_the_page_is_told_while_it_warms_up_and_a_job_waits_in_the_queue(self):
+        # Through App.submit, as the page does: the worker takes the GPU lock before it
+        # takes a job, and the warm-up holds that lock, so the job stays queued until the
+        # warm-up ends, then runs once (0.2.0's external review 5: this test called
+        # App._run during the warm-up, a state the worker never reaches).
         engine = ServerEngine()
         app = App(engine, self.tmp)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 10
         while not app.state()["warming"] and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(app.state()["warming"])
         self.assertTrue(app.ready)  # the planner warmed first: the page can plan meanwhile
-        phases = []
-
-        class Job:
-            request, cancel, plan, step = None, False, None, 0
-
-            def __setattr__(self, name, value):
-                if name == "phase":
-                    phases.append(value)
-                object.__setattr__(self, name, value)
-
-        app._run(Job())
-        self.assertEqual(phases[:1], ["warming"])
+        job = app.submit({"prompt": "a cat", "width": 512, "height": 512, "seed": 1, "vram_gib": 4.0,
+                          "ram_gib": 6.0})
+        time.sleep(0.5)  # time enough for the worker to take it, were it not waiting
+        state = app.state()
+        self.assertTrue(state["warming"])
+        self.assertIsNone(state["current"])
+        self.assertEqual([(j["id"], j["status"]) for j in state["queue"]], [(job, "queued")])
+        self.assertEqual(engine.generated, [])
         engine.hold.set()
-        while app.state()["warming"] and time.monotonic() < deadline:
+        while not app.state()["recent"] and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.assertFalse(app.state()["warming"])
+        state = app.state()
+        self.assertFalse(state["warming"])
+        self.assertEqual([(j["id"], j["status"]) for j in state["recent"]], [(job, "refused")])
+        self.assertEqual(state["queue"], [])
+        self.assertEqual(len(engine.generated), 1)
+        self.assertEqual(engine.generated[0][1], "warm")  # it ran after the warm-up, not during it
 
     def test_a_warm_up_that_raises_does_not_stop_the_server(self):
         engine = ServerEngine()
@@ -266,6 +273,8 @@ class CompileRecordsTheCall(unittest.TestCase):
         for patch in versions():
             patch.start()
             self.addCleanup(patch.stop)
+        from tests.test_precompile import own_cache
+        own_cache(self, self.dir)
 
     def run_with(self, record):
         from tests.test_precompile import complete

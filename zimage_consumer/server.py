@@ -727,3 +727,9 @@ def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=
         pass
     finally:
         server.server_close()
+        if manager is not None:
+            # Its task stopped and waited for: a compile left running kept the GPU and
+            # wrote the shared cache after the server exited (0.2.0's external review 5).
+            if manager.current is not None:
+                print("z-image-consumer: stopping the models' task", flush=True)
+            manager.shutdown()

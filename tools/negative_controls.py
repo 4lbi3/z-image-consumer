@@ -581,7 +581,8 @@ MUTATIONS = [
      "    set_validated(engine.compile_dir, None)\n", "", "tests.test_codex_engine"),
     ("CX-E4b the compile marked before its check's outcome", "zimage_consumer/precompile.py",
      "    if compiled:\n        report[\"error\"] = (",
-     "    set_validated(engine.compile_dir, {\"counts\": 0})\n    if compiled:\n        report[\"error\"] = (",
+     "    mark(engine.compile_dir, {\"counts\": 0, \"entries\": entries}, call=blocks.spec or None)\n"
+     "    if compiled:\n        report[\"error\"] = (",
      "tests.test_codex_engine"),
     ("CX-E4c a graph never checked taken for the compile", "zimage_consumer/precompile.py",
      "    if why is None and not validated(record):\n", "    if False:\n", "tests.test_codex_engine"),
@@ -589,7 +590,10 @@ MUTATIONS = [
      "        if cached and precompile.validated(earlier):\n", "        if precompile.validated(earlier):\n",
      "tests.test_codex_engine"),
     ("CX-E4e an image's missing call taken for a finished compile", "zimage_consumer/precompile.py",
-     "    elif recorded_call(engine.compile_dir) is None:\n", "    elif False:\n", "tests.test_codex_engine"),
+     # Both checks: the mark's own (external review 5) also refuses a record without the call.
+     ["    elif recorded_call(engine.compile_dir) is None:\n",
+      "else \"the record has no call for the warm-up\" if _call_of(record) is None\n"],
+     ["    elif False:\n", "else \"the record has no call for the warm-up\" if False\n"], "tests.test_codex_engine"),
     ("CX-E5 the warm-up beside a task that holds the GPU", "zimage_consumer/server.py",
      "            with self.gpu_lock:\n                warm(on_change=self.notify)\n",
      "            with contextlib.nullcontext():\n                warm(on_change=self.notify)\n",
@@ -650,6 +654,55 @@ MUTATIONS = [
     # The laptop's check of the Codex fixes (2026-12-08).
     ("CX-L1 a compile with nothing to do recorded as a compile", "zimage_consumer/downloads.py",
      "        if result.get(\"already\"):\n", "        if False:\n", "tests.test_precompile"),
+    # X5: 0.2.0's external review 5, the compile and the model manager (tests/test_ext5_compile.py).
+    ("X5-C1 clearing the mark rewrites the record's GPU, cache and entries", "zimage_consumer/precompile.py",
+     "            return _write(compile_dir, {k: v for k, v in record.items() if k != \"validated\"})\n",
+     "            return write_record(compile_dir, {k: v for k, v in record.items() if k != \"validated\"})\n",
+     "tests.test_ext5_compile.ClearingTheMark"),
+    ("X5-C2 a compile with no graph from its image (TORCH_COMPILE_DISABLE) finished", "zimage_consumer/precompile.py",
+     "    elif image_graphs != 1:\n", "    elif image_graphs > 1:\n", "tests.test_ext5_compile.NoGraphNoCompile"),
+    ("X5-C3 an empty inductor cache taken for a compiled graph", "zimage_consumer/precompile.py",
+     ["    elif not entries:\n",
+      "isinstance(entries, list) and bool(entries) and all(",
+      "    if not record[\"entries\"]:  # nothing on the disk serves a graph"],
+     ["    elif False:\n",
+      "isinstance(entries, list) and all(",
+      "    if False:  # nothing on the disk serves a graph"],
+     "tests.test_ext5_compile.NoGraphNoCompile"),
+    ("X5-C4 every writer of graphs.json through one temporary file", "zimage_consumer/precompile.py",
+     "        models.write_json(directory / GRAPHS, record)\n",
+     "        temporary = directory / (GRAPHS + \".tmp\")\n"
+     "        temporary.write_text(json.dumps(record), encoding=\"utf-8\")\n"
+     "        os.replace(temporary, directory / GRAPHS)\n",
+     "tests.test_ext5_compile.OneWriter"),
+    ("X5-C5 the record's lock held within one process only", "zimage_consumer/precompile.py",
+     "            with models.file_lock(directory / LOCK, timeout=timeout):\n",
+     "            with contextlib.nullcontext():\n", "tests.test_ext5_compile.OneWriter"),
+    ("X5-C6 the mark set on a record another process wrote since", "zimage_consumer/precompile.py",
+     "                       if call is not None and _call_of(record) != call\n",
+     "                       if False\n",
+     "tests.test_ext5_compile.OneWriter"),
+    ("X5-C7 the performance pack's install trusts a record read without CUDA", "zimage_consumer/__main__.py",
+     "        if manager.compile_ready():\n", "        if manager.compile_state()[\"needed\"]:\n",
+     "tests.test_ext5_compile.InstallThenCompile"),
+    ("X5-C8 the server exits without stopping the models' task", "zimage_consumer/server.py",
+     "            manager.shutdown()\n", "            pass\n", "tests.test_ext5_compile.StopTheManager"),
+    ("X5-C9 the manager's shutdown leaves its running task", "zimage_consumer/downloads.py",
+     "            if self.current is not None:\n                self.current.cancel.set()\n            worker = self._worker\n",
+     "            worker = self._worker\n", "tests.test_ext5_compile.StopTheManager"),
+    ("X5-C10 the compile only after Triton's check", "zimage_consumer/downloads.py",
+     "            if status == \"done\" and (task.kind == \"calibrate\" or task.kind == \"install\"\n",
+     "            if False and (task.kind == \"calibrate\" or task.kind == \"install\"\n",
+     "tests.test_ext5_compile.CompileWhenReady"),
+    ("X5-C11 the compile queued twice", "zimage_consumer/downloads.py",
+     "            if once:\n", "            if False:\n", "tests.test_ext5_compile.CompileWhenReady"),
+    ("X5-C12 an image taken from the queue during the warm-up", "zimage_consumer/server.py",
+     "            with self.gpu_lock:  # not beside a conversion, the Triton test or the measure\n",
+     "            with contextlib.nullcontext():  # not beside a conversion, the Triton test or the measure\n",
+     "tests.test_warmup.Server"),
+    ("X5-C13 an unmatched --only selector selects nothing and passes", "tools/negative_controls.py",
+     "    if unmatched:\n        raise ValueError(", "    if False:\n        raise ValueError(",
+     "tests.test_ext5_compile.ControlsSelector"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
@@ -676,17 +729,34 @@ def unlink(link_path):
         link_path.unlink()
 
 
+def selected(argv):
+    """The controls ``argv`` asks for: all of them, or with ``--only NAME ...`` (names or
+    prefixes, also comma-separated, up to the next option) those whose name starts with
+    one. ValueError when ``--only`` selects nothing, or one of its names matches no
+    control: an unmatched one printed "0/0 regressions caught" and exited 0, so a group
+    left out of a release check passed unseen (0.2.0's external review 5)."""
+    if "--only" not in argv:
+        return list(MUTATIONS)
+    names = []
+    for arg in argv[argv.index("--only") + 1:]:
+        if arg.startswith("--"):
+            break
+        names += [name for name in arg.split(",") if name]
+    if not names:
+        raise ValueError("--only needs at least one control name or prefix")
+    unmatched = [name for name in names if not any(m[0].startswith(name) for m in MUTATIONS)]
+    if unmatched:
+        raise ValueError(f"--only: no control starts with {', '.join(unmatched)}")
+    return [m for m in MUTATIONS if m[0].startswith(tuple(names))]
+
+
 def main():
     weights = "--no-weights" not in sys.argv[1:]
-    only = None
-    if "--only" in sys.argv[1:]:
-        names = []
-        for arg in sys.argv[sys.argv.index("--only") + 1:]:
-            if arg.startswith("--"):
-                break
-            names += [name for name in arg.split(",") if name]
-        only = tuple(names)
-    mutations = [m for m in MUTATIONS if only is None or m[0].startswith(only)]
+    try:  # before anything runs
+        mutations = selected(sys.argv[1:])
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
         for name in ("zimage_consumer", "tools", "tests", "benchmarks"):

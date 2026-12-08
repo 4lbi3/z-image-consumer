@@ -13,6 +13,7 @@ CUDA-less run of the compiled blocks (16). On the CPU.
 16. The compiled blocks run without CUDA (no unconditional ``synchronize``)."""
 
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -130,6 +131,7 @@ class Malformed(TempDir):
 
     def test_the_engine_rewrites_it_at_its_next_image(self):
         self.write("[]", raw=True)
+        self.entry("aotautograd/k/e")  # the image's graph, in the cache
         engine = engine_at(self.dir, FakeBlocks())
         engine.blocks.spec = CALL
         engine._remember_compiled({GRAPH})
@@ -149,6 +151,7 @@ class Unfinished(TempDir):
         self.assertEqual(precompile.cached_graphs(self.dir), {GRAPH})  # the planner still finds the graph
 
     def test_a_graph_an_image_compiled_is_not_the_install_time_compile(self):
+        self.entry("aotautograd/k/e")  # the image's graph, in the cache
         engine = engine_at(self.dir, FakeBlocks())
         engine.blocks.spec = CALL
         engine._remember_compiled({GRAPH})
@@ -233,7 +236,7 @@ class Blocks:
 
     def __init__(self, check):
         self.check, self.keep_inputs, self.last_inputs = check, False, None
-        self.compiles, self.seconds, self.spec = 1, 8.0, CALL
+        self.compiles, self.seconds, self.spec = 0, 8.0, CALL
 
     def copy_kept_inputs(self):
         pass
@@ -248,8 +251,11 @@ class Blocks:
 class CompileRun(TempDir):
     """4: ``precompile.run`` marks the record only after every count is checked."""
 
-    def run_compile(self, check=0, record_call=True, force=False):
-        directory, images = self.dir, []
+    def run_compile(self, check=0, record_call=True, force=False, graphs=1, cached=True, stop_before_image=False):
+        """``graphs``: the graphs the image compiles; ``cached``: whether the inductor's
+        cache keeps the graph's files (a new entry, as a cold compile writes);
+        ``stop_before_image``: the run stopped (KeyboardInterrupt) as its image starts."""
+        directory, images, test = self.dir, [], self
         blocks = Blocks(check)
 
         class FakeEngine:
@@ -271,7 +277,16 @@ class CompileRun(TempDir):
                 return blocks
 
             def generate(self, request, progress=None):
+                if stop_before_image:
+                    raise KeyboardInterrupt
                 images.append(request)
+                blocks.compiles += graphs
+                if graphs and cached:  # as the inductor's caches do: the key logged, the graph's file kept
+                    key = "zicfakekey" + test.id().rsplit(".", 1)[-1][-10:]
+                    seen = (test.cache / "aotautograd" / key).is_dir()
+                    logging.getLogger(precompile.CACHE_LOGGERS[0]).info(
+                        "AOTAutograd cache %s for key %s", "hit" if seen else "miss", key)
+                    test.entry(f"aotautograd/{key}/entry")
                 # What the image does (Engine._remember_compiled): the graph and its call.
                 engine = engine_at(directory, blocks if record_call else FakeBlocks())
                 engine._remember_compiled({GRAPH})
