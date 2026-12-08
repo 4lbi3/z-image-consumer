@@ -527,9 +527,10 @@ class Engine:
         result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
         result["memory"]["held_MiB"] = held // budget.MiB
-        if fresh:  # building the runtime costs what a rebuild does
-            result["seconds"]["rebuild"] = self.machine.rebuild_s
-            budget._add_seconds(result, self.machine.rebuild_s)
+        if fresh:  # building the runtime: its first build, or a rebuild after lossy weights
+            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s
+            result["seconds"]["rebuild"] = cost
+            budget._add_seconds(result, cost)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
 

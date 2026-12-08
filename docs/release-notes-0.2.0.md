@@ -145,8 +145,9 @@ After the prompt fix, a new server's first ConvRot image still took about 7 s mo
   - On the VAST at 4 / 6 GiB, the first 1024² image of a new process took 16.5 s instead of 19.3 s, with 0 graphs at it and the same pixels. The warm-up took 2.8 s ([evidence](evidence/warm-up/README.md)).
   - What remains is the first image's runtime build and the first fill of its RAM cache, which its plan includes.
   - The install-time compile records the call, so the first start after installing warms up (checked on the VAST from an empty cache: first image 17.2 s against 13.1 s). After an upgrade from a build that recorded none, `models compile` runs its image again to record it (it used to answer "already"); until then the first image records it.
+  - The first image's plan prices the runtime's first build at `Machine.build_s` (1.2 s) instead of a rebuild's 3 s: it was planned 3.1 s slower than it ran.
   - On the laptop at 4 / 6, through the real server: the first 1024² image took 22.8 s without the warm-up and 18.0 s with it (first start after `models compile`; a restart 18.3 s), against 15.1–15.4 s for the next ones, with the same pixels.
-- **Tests and controls.** CPU tests check that a recorded call leaves the next images nothing to compile, that a record without the Parameter type or the inference flag would, and the engine's and the server's warm-up. Negative controls WU1–WU11 bring each of these back.
+- **Tests and controls.** CPU tests check that a recorded call leaves the next images nothing to compile, that a record without the Parameter type or the inference flag would, and the engine's and the server's warm-up. Negative controls WU1–WU12 bring each of these back.
 
 ## RAM within the budget when an image starts
 

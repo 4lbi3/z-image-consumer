@@ -4,6 +4,7 @@ graph once with inputs laid out as it, before any image. On the CPU, with the bl
 (tests/test_compiled.py checks the graph's guards with inductor stubbed)."""
 
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import shutil
 import tempfile
@@ -294,3 +295,28 @@ class CompileRecordsTheCall(unittest.TestCase):
         status, events, planned = self.run_with(None)
         self.assertEqual(planned, ["defaults"])
         self.assertFalse(any(e.get("already") for e in events))
+
+
+class FirstBuildPriced(unittest.TestCase):
+    """The first image after a warm-up was planned 3 s slower than it ran on the laptop
+    (21.1 s against 18.0 s): no graph start was priced, but the runtime's first build was
+    priced as a rebuild with other weights (``rebuild_s``, 3 s) where it takes 0.7-1.2 s.
+    The first build now costs ``Machine.build_s``."""
+
+    def plan(self, runtime, loaded, mode):
+        from tests.test_held_ram import make_engine
+        from zimage_consumer.engine import Request
+        engine = make_engine()
+        engine.runtime, engine.loaded = runtime, loaded
+        return engine.plan(Request("a cat", 1024, 1024, 7, 5.5, 8.0, mode))
+
+    def test_the_first_build(self):
+        plan = self.plan(None, None, "exact")
+        from tests.synthetic import laptop
+        self.assertEqual(plan["seconds"]["rebuild"], laptop().build_s)
+        self.assertLess(laptop().build_s, laptop().rebuild_s)
+
+    def test_a_rebuild_after_lossy_weights(self):
+        from tests.synthetic import laptop
+        plan = self.plan(SimpleNamespace(), {"dit": "fp8", "text": "bf16"}, "exact")
+        self.assertEqual(plan["seconds"]["rebuild"], laptop().rebuild_s)

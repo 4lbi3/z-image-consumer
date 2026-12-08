@@ -539,6 +539,9 @@ MUTATIONS = [
     ("WU11 models compile done already without the warm-up's call", "zimage_consumer/precompile.py",
      " in engine.compiled_cached() and recorded_call(engine.compile_dir):\n", " in engine.compiled_cached():\n",
      "tests.test_warmup"),
+    ("WU12 the runtime's first build priced as a rebuild", "zimage_consumer/engine.py",
+     "            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s\n",
+     "            cost = self.machine.rebuild_s\n", "tests.test_warmup"),
     # The RAM measure (docs/performance.md#memory, docs/evidence/ram-peak).
     ("RP1 the private peak not sampled", "zimage_consumer/engine.py",
      "        self.private_peak = max(self.private_peak, _private_bytes(info))\n", "", "tests.test_measure_window"),
