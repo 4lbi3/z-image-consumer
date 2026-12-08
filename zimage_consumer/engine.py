@@ -405,7 +405,7 @@ class Engine:
         record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs, key=str)}
         if call is not None or recorded is not None:
             record["call"] = call if call is not None else recorded
-        if cached and precompile.validated(earlier):
+        if precompile.validated(earlier):  # trusted by load(): this PyTorch, Triton, GPU and cache
             record["validated"] = earlier["validated"]
         if cached and not cache_keys:
             cache_keys = earlier["keys"]  # no lookup of its own: the record's, which hold here

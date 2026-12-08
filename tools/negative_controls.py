@@ -503,7 +503,7 @@ MUTATIONS = [
     ("PC5 a compile for another PyTorch or Triton taken as this one's", "zimage_consumer/precompile.py",
      "    if (record.get(\"torch\"), record.get(\"triton\")) != versions():\n"
      "        return None, \"PyTorch or Triton changed since the compile\"\n", "",
-     "tests.test_precompile tests.test_performance_profiles"),
+     "tests.test_precompile tests.test_performance_profiles tests.test_codex_engine"),
     ("PC6 the check with one graph per token count not seen", "zimage_consumer/compiled.py",
      "        return self.compiles - before\n\n    def warm(", "        return 0\n\n    def warm(", "tests.test_compiled"),
     ("PC7 Triton's FP fusion left to Triton's default", "zimage_consumer/__init__.py",
@@ -590,9 +590,9 @@ MUTATIONS = [
      "tests.test_codex_engine"),
     ("CX-E4c a graph never checked taken for the compile", "zimage_consumer/precompile.py",
      "    if why is None and not validated(record):\n", "    if False:\n", "tests.test_codex_engine"),
-    ("CX-E4d an image keeps the mark of a compile for other versions", "zimage_consumer/engine.py",
-     "        if cached and precompile.validated(earlier):\n", "        if precompile.validated(earlier):\n",
-     "tests.test_codex_engine"),
+    # CX-E4d (an image keeps the mark of a compile for other versions) retired with external
+    # review 6: precompile.load trusts no record of other versions, so the image's own check
+    # went; PC5 removes load's version check, and test_codex_engine sees the mark kept.
     ("CX-E4e an image's missing call taken for a finished compile", "zimage_consumer/precompile.py",
      # All three checks: the mark's own (external review 5) also refuse a record without the call.
      ["    elif recorded_call(engine.compile_dir) is None:\n",
