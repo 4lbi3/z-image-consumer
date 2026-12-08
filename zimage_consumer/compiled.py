@@ -818,7 +818,8 @@ class CompiledBlocks:
             error = (out.float() - reference.float()).norm() / update.clamp(min=1e-30)
             self.probes.append((block_name(block), x.shape[1], error))
         if self.compiles != before:
-            torch.cuda.synchronize()
+            if out.is_cuda:  # the compile's time includes its first run (on the CPU, nothing to wait for)
+                torch.cuda.synchronize()
             self.seconds += time.perf_counter() - started
         return out
 

@@ -331,7 +331,8 @@ class RetryMetrics(unittest.TestCase):
             pipeline = Pipe()
             text_encoder = transformer = None
 
-        class Rss:
+        class Rss:  # PeakRss's figures
+            start = 3 * GiB
             peak = 9 * GiB
             private_peak = 7 * GiB
 
@@ -363,6 +364,7 @@ class RetryMetrics(unittest.TestCase):
         self.assertEqual(attempt["memory"]["torch_max_allocated_GiB"], 4.0)
         self.assertEqual(attempt["memory"]["process_rss_peak_GiB"], 9.0)
         self.assertEqual(attempt["memory"]["process_private_peak_GiB"], 7.0)
+        self.assertEqual(attempt["memory"]["process_rss_start_GiB"], 3.0)  # the whole request's start
         self.assertGreaterEqual(attempt["seconds"]["total"], 0)
 
     def test_the_result_covers_the_whole_request(self):

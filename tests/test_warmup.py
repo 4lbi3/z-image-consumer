@@ -61,6 +61,8 @@ class Base(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def write(self, **record):
+        # With this process's inductor cache (precompile.environment), as the engine writes it.
+        record = {**precompile.environment(self.dir), **record}
         (self.dir / precompile.GRAPHS).write_text(json.dumps(record), encoding="utf-8")
 
     def read(self):
@@ -253,16 +255,27 @@ if __name__ == "__main__":
 
 
 class CompileRecordsTheCall(unittest.TestCase):
-    """``models compile`` (zimage_consumer.precompile.run) is done already only when the
-    warm-up's call is recorded too: after an upgrade from a build that recorded none, it
-    runs its image again, which records the call, so the next start warms up."""
+    """``models compile`` (zimage_consumer.precompile.run) is done already only when an
+    earlier compile finished (``precompile.state``): after an upgrade from a build that
+    recorded no call, it runs its image again, which records the call, so the next start
+    warms up."""
 
-    def run_with(self, call):
-        from zimage_consumer import budget, precompile
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for patch in versions():
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_with(self, record):
+        from tests.test_precompile import complete
+        if record is not None:
+            (self.dir / precompile.GRAPHS).write_text(json.dumps(complete(self.dir, **record)), encoding="utf-8")
         events, planned = [], []
+        directory = self.dir
 
         class FakeEngine:
-            convrot, compile_dir, allowed = object(), "compile-dir", {"dit": {"convrot"}}
+            convrot, compile_dir, allowed = object(), directory, {"dit": {"convrot"}}
 
             def __init__(self, snapshot, profile):
                 pass
@@ -271,30 +284,33 @@ class CompileRecordsTheCall(unittest.TestCase):
                 return True
 
             def compiled_cached(self):
-                return {budget.COMPILED_GRAPH}
+                return precompile.cached_graphs(directory)
 
             def defaults(self):
                 planned.append("defaults")
                 raise RuntimeError("stop: the image would run")
 
-        with mock.patch("zimage_consumer.engine.Engine", FakeEngine), \
-                mock.patch.object(precompile, "recorded_call", lambda directory: call):
+        with mock.patch("zimage_consumer.engine.Engine", FakeEngine):
             try:
                 status = precompile.run("snapshot", "profile", events.append)
             except RuntimeError:
                 status = None
         return status, events, planned
 
-    def test_a_recorded_call_is_done_already(self):
-        status, events, planned = self.run_with({"inputs": []})
+    def test_a_finished_compile_is_done_already(self):
+        status, events, planned = self.run_with({})
         self.assertEqual(status, 0)
         self.assertTrue(events[-1].get("already"))
         self.assertEqual(planned, [])
 
-    def test_without_it_the_image_runs_again(self):
-        status, events, planned = self.run_with(None)
+    def test_without_the_call_the_image_runs_again(self):
+        status, events, planned = self.run_with({"call": None})
         self.assertEqual(planned, ["defaults"])
         self.assertFalse(any(e.get("already") for e in events))
+
+    def test_without_its_check_the_image_runs_again(self):
+        status, events, planned = self.run_with({"validated": None})
+        self.assertEqual(planned, ["defaults"])
 
 
 class FirstBuildPriced(unittest.TestCase):

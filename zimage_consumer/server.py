@@ -362,12 +362,17 @@ class App:
 
     def _warm_compiled(self):
         """ConvRot's graph loaded before the first image (``Engine.warm_compiled``): the
-        page says "warming up" meanwhile, and an image asked for waits for it."""
+        page says "warming up" meanwhile, and an image asked for waits for it. It runs on
+        the GPU as an image does: with ``gpu_lock``, taken before the engine's lock as the
+        worker takes them, so that a task that needs the GPU alone (the measure, a
+        conversion, the compile: ``exclusive``) never runs beside it (0.2.0's Codex
+        review: a calibration could start while ConvRot warmed up)."""
         warm = getattr(self.engine, "warm_compiled", None)
         if warm is None:
             return
         try:
-            warm(on_change=self.notify)
+            with self.gpu_lock:
+                warm(on_change=self.notify)
         except Exception:  # never stop the server for it: the first image loads the graph
             traceback.print_exc()
         self.notify()

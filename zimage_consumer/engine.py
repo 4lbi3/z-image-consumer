@@ -39,7 +39,7 @@ import numpy as np
 import torch
 
 from . import budget, models
-from .precompile import GRAPHS, versions
+from .precompile import versions
 
 STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
 GUIDANCE = 0.0
@@ -357,28 +357,27 @@ class Engine:
     def _remember_compiled(self, keys):
         """After a ConvRot image: the graphs it compiled, and the compiled call it made
         (``CompiledBlocks.spec``, for the warm-up at start), written to ``graphs.json``
-        when either is new."""
-        from .precompile import recorded_call
+        when either is new, with where the inductor's cache is (``precompile.environment``).
+        The install-time compile's mark (``validated``) is kept only while the record it
+        marked still holds here: an image never marks a graph as checked itself."""
+        from . import precompile
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
         call = (self.blocks.spec or None) if self.blocks is not None else None
-        recorded = recorded_call(self.compile_dir)
+        recorded = precompile.recorded_call(self.compile_dir)
         if not new and (call is None or call == recorded):
             return
-        graphs = self.compiled_cached() | self.compiled_keys
-        try:
-            self.compile_dir.mkdir(parents=True, exist_ok=True)
-            path = self.compile_dir / GRAPHS
-            temporary = path.with_name(path.name + ".tmp")
-            torch_version, triton_version = versions()
-            record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs)}
-            if call is not None or recorded is not None:
-                record["call"] = call if call is not None else recorded
-            temporary.write_text(json.dumps(record), encoding="utf-8")
-            os.replace(temporary, path)
-        except OSError:
-            pass
+        cached = self.compiled_cached()
+        graphs = cached | self.compiled_keys
+        torch_version, triton_version = versions()
+        record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs, key=str)}
+        if call is not None or recorded is not None:
+            record["call"] = call if call is not None else recorded
+        earlier = precompile.read_record(self.compile_dir)
+        if cached and precompile.validated(earlier):
+            record["validated"] = earlier["validated"]
+        precompile.write_record(self.compile_dir, record)
 
     def warm_compiled(self, on_change=None):
         """The warm-up at start (docs/performance.md#the-warm-up-at-start): when ConvRot
@@ -541,14 +540,20 @@ class Engine:
         not given back (a tool run in the same process, the CPU allocator) shows here;
         the plan counts it as part of the process, so the next image's peak stays within
         the budget (the RAM cache gets smaller, or the request is refused). Below
-        ``HELD_SLACK`` it is noise and is not counted; without a runtime, or a runtime
-        that reports no cache, it is 0 (docs/performance.md#host-ram-what-the-figures-measure)."""
-        try:
-            cache = int(self.runtime.engine.cache_bytes)
-        except Exception:
-            return 0
-        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache \
-            - len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        ``HELD_SLACK`` it is noise and is not counted. Without a runtime (at start, after
+        ``drop_runtime``) there is no cache and no prompt in RAM: all the RSS beyond
+        ``base_rss`` counts (0.2.0's Codex review: it returned 0 there, so a process
+        holding 7 GiB could start a 6 GiB image). A runtime that reports no cache (none
+        does; a test's stand-in) counts 0 (docs/performance.md#host-ram-what-the-figures-measure)."""
+        if self.runtime is None:
+            cache = prompts = 0
+        else:
+            try:
+                cache = int(self.runtime.engine.cache_bytes)
+            except Exception:
+                return 0
+            prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache - prompts
         return extra if extra > HELD_SLACK else 0
 
     def _fresh(self, request):
@@ -643,11 +648,22 @@ class Engine:
         smaller RAM cache than it holds now (RAM held elsewhere, ``held_extra``, or a
         smaller budget), the cache gives the difference back now, so that the image
         starts within its plan rather than during its load (``_runtime_for`` sets the
-        same cache again: nothing more is evicted)."""
+        same cache again: nothing more is evicted). When the plan switches weights, the
+        outgoing runtime is closed here, its RAM cache and its GPU weights with it, as
+        ``_runtime_for`` would close it at the start of the load: the plan does not count
+        them (``held_extra`` subtracts the cache), so the image's measure must not start
+        with them (0.2.0's Codex review: 9.84 GiB held after a 14 GiB exact image, at the
+        start of an 8 GiB ConvRot one)."""
         runtime = self.runtime
-        held = getattr(runtime, "ram_cache_bytes", None)
+        if runtime is None:
+            return
         profile = plan["profile"]
-        if held is None or {"dit": profile["dit"], "text": profile["text"]} != self.loaded:
+        if {"dit": profile["dit"], "text": profile["text"]} != self.loaded:
+            self.drop_runtime()
+            release_host_memory()
+            return
+        held = getattr(runtime, "ram_cache_bytes", None)
+        if held is None:
             return
         target = int(plan["runtime"]["ram_cache_gib"] * 2**30)
         if target < held:
@@ -969,6 +985,7 @@ def _peaks(rss):
     return {"gpu_peak_GiB": reserved, "torch_max_reserved_GiB": reserved,
             "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
             "process_rss_peak_GiB": round(rss.peak / 2**30, 2),
+            "process_rss_start_GiB": round(rss.start / budget.GiB, 2),
             "process_private_peak_GiB": round(rss.private_peak / 2**30, 2)}
 
 
@@ -978,7 +995,8 @@ def _whole_request(result, failed, seconds):
 
     ``seconds.total`` is the time since the first attempt started; ``seconds.load``,
     ``encode``, ``denoise`` and ``decode`` stay those of the attempt that made the image.
-    ``memory``'s peaks are the largest of both attempts, ``measured_from`` says so. The
+    ``memory``'s peaks are the largest of both attempts, and ``process_rss_start_GiB`` the
+    first attempt's start (the window begins there), ``measured_from`` says so. The
     attempt that made the image is in ``seconds.last_attempt`` and ``memory.last_attempt``,
     the failed one in ``failed_attempt`` (0.2.0's external re-review: the peaks and the
     timer started again at the retry, and covered only the second attempt)."""
@@ -992,6 +1010,10 @@ def _whole_request(result, failed, seconds):
         values = [v for v in (last_memory.get(key), failed_memory.get(key)) if isinstance(v, (int, float))]
         if values:
             memory[key] = max(values)
+    if isinstance(failed_memory.get("process_rss_start_GiB"), (int, float)):
+        # The window starts before the first attempt (0.2.0's Codex review: the retry's
+        # own start was reported for the whole request).
+        memory["process_rss_start_GiB"] = failed_memory["process_rss_start_GiB"]
     memory["measured_from"] = ("before the first attempt's runtime: the whole request (ConvRot failed, the image "
                                "was made again without it)")
     memory.update({"attempts": 2, "failed_attempt": failed_memory, "last_attempt": last_memory})
