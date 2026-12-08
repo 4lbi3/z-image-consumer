@@ -98,11 +98,9 @@ def generate(args):
             return
     except budget.Infeasible as error:
         sys.exit(f"does not fit: {error.reason}")
-    groups, start = [], 0
-    for count in budget.group_sizes(len(requests), size):
-        groups.append(requests[start:start + count])
-        start += count
-    for chunk in groups:
+    remaining = requests
+    while remaining:
+        chunk = remaining[:budget.group_sizes(len(remaining), size)[0]]
         started = time.monotonic()
 
         def progress(event, chunk=chunk, started=started):
@@ -127,9 +125,19 @@ def generate(args):
             else:
                 results = engine.generate_group(chunk, progress)
         except budget.Infeasible as error:
-            sys.exit(f"does not fit: {error.reason}")
+            if len(chunk) == 1:
+                sys.exit(f"does not fit: {error.reason}")
+            # The memory free changed since the group was chosen (RAM held by the process,
+            # VRAM taken by another program): choose again among smaller groups.
+            try:
+                size = engine.group_size(remaining, len(chunk) - 1)
+            except budget.Infeasible as again:
+                sys.exit(f"does not fit: {again.reason}")
+            print(f"  a group of {len(chunk)} no longer fits ({error.reason}): groups of {size}", flush=True)
+            continue
         except Cancelled:
             sys.exit("cancelled")
+        remaining = remaining[len(chunk):]
         for result in results:
             path = result.save(args.out)
             s = result.seconds
