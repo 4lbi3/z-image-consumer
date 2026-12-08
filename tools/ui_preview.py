@@ -104,10 +104,15 @@ class PreviewApp(server.App):
 
     device = "GPU (planner preview)"
     delay = 0.0  # seconds each plan and each read of the free memory waits (--delay)
+    # One plan at a time: the planner's first call imports diffusers lazily, and two at once
+    # (the page's first plan and the one after its first event, made concurrent by --delay)
+    # raced on it ("cannot import name 'AutoencoderKL'"). The real server has imported it.
+    plan_lock = threading.Lock()
 
     def plan(self, data):
         time.sleep(self.delay)
-        return super().plan(data)
+        with self.plan_lock:
+            return super().plan(data)
 
     def info(self):
         common = {"sizes": [{"label": label, "width": w, "height": h} for label, w, h in server.SIZES],
