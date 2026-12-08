@@ -484,6 +484,146 @@
     "ram_cache_GiB": 3.42,
     "process_rss_GiB": 4.35
    }
+  },
+  {
+   "image": "docs/images/gallery-20261208-052148-42.jpg",
+   "prompt": "A ruby-throated hummingbird hovering beside a red trumpet flower, macro photograph, morning light, droplets on the petals, soft green bokeh background",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "convrot",
+    "text": "fp8",
+    "decode": "exact",
+    "step_cache": [
+     7
+    ]
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.08,
+    "denoise": 10.62,
+    "decode": 1.09,
+    "total": 14.75
+   },
+   "predicted_seconds": 15.29,
+   "memory": {
+    "gpu_peak_GiB": 2.35,
+    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+    "measured_from": "before the runtime",
+    "torch_max_allocated_GiB": 2.1,
+    "torch_max_reserved_GiB": 2.35,
+    "ram_cache_GiB": 3.48,
+    "process_rss_GiB": 5.72,
+    "process_rss_peak_GiB": 5.73
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261208-052210-42.jpg",
+   "prompt": "A narrow street in a Mediterranean hillside village at golden hour, white houses with blue shutters, bougainvillea on the walls, cobblestones, warm light",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "convrot",
+    "text": "fp8",
+    "decode": "exact",
+    "step_cache": [
+     7
+    ]
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.05,
+    "denoise": 10.7,
+    "decode": 1.09,
+    "total": 14.76
+   },
+   "predicted_seconds": 15.29,
+   "memory": {
+    "gpu_peak_GiB": 2.35,
+    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+    "measured_from": "before the runtime",
+    "torch_max_allocated_GiB": 2.1,
+    "torch_max_reserved_GiB": 2.35,
+    "ram_cache_GiB": 3.48,
+    "process_rss_GiB": 5.72,
+    "process_rss_peak_GiB": 5.72
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261208-052231-42.jpg",
+   "prompt": "A small friendly robot barista making latte art in a cozy cafe, soft 3D render, pastel colours, warm window light, shallow depth of field",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "convrot",
+    "text": "fp8",
+    "decode": "exact",
+    "step_cache": [
+     7
+    ]
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.08,
+    "denoise": 10.77,
+    "decode": 1.09,
+    "total": 14.83
+   },
+   "predicted_seconds": 15.29,
+   "memory": {
+    "gpu_peak_GiB": 2.36,
+    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+    "measured_from": "before the runtime",
+    "torch_max_allocated_GiB": 2.1,
+    "torch_max_reserved_GiB": 2.36,
+    "ram_cache_GiB": 3.48,
+    "process_rss_GiB": 5.73,
+    "process_rss_peak_GiB": 5.73
+   }
+  },
+  {
+   "image": "docs/images/gallery-20261208-052253-42.jpg",
+   "prompt": "A misty pine forest with a wooden cabin by a still lake at dawn, reflections on the water, watercolor illustration, muted greens and blues",
+   "size": "1024x1024",
+   "mode": "performance",
+   "vram_gib": 4.0,
+   "ram_gib": 6.0,
+   "profile": {
+    "dit": "convrot",
+    "text": "fp8",
+    "decode": "exact",
+    "step_cache": [
+     7
+    ]
+   },
+   "exact": false,
+   "seconds": {
+    "load": 0.0,
+    "encode": 2.16,
+    "denoise": 10.86,
+    "decode": 1.09,
+    "total": 15.06
+   },
+   "predicted_seconds": 15.29,
+   "memory": {
+    "gpu_peak_GiB": 2.35,
+    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+    "measured_from": "before the runtime",
+    "torch_max_allocated_GiB": 2.1,
+    "torch_max_reserved_GiB": 2.35,
+    "ram_cache_GiB": 3.48,
+    "process_rss_GiB": 5.72,
+    "process_rss_peak_GiB": 5.73
+   }
   }
  ]
 }

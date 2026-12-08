@@ -1,8 +1,20 @@
 # z-image-consumer
 
-Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
+Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**, or a 1024² image in **about 13–15 seconds** when an approximation is fine.
 
 > Version 0.2.0, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified, on the target laptop against the original run on the same card. A command line and a local web UI drive them, and the web UI downloads the models per mode. What changed since 0.1.0: [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md).
+
+## Highlights
+
+Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of RAM, on Windows 11.
+
+- **Bit-exact on a 6 GB card.** The original bf16 transformer alone is 12.3 GB. The exact mode streams it from the disk and gives the original diffusers pipeline's image bit for bit on the same GPU: 109 intermediate tensors, the pixels and the PNG file are identical ([how](#how-exact-is-verified)). It is also **5–7 times faster** than the original run with diffusers' own offload: 37 s instead of 213 s for a 1024² image.
+- **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps. A 1024² image takes about 13–15 s with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact. The image stays a close variant of the exact one (25.5 dB on average), closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles)).
+- **You set the budget; the planner keeps to it.** Two sliders say how much VRAM and RAM the program may take. Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks. In the release's measurements of the performance mode the predicted time had a median error of 2.5%, and every measured peak stayed within its budget. A request that cannot fit is refused at once, with the least it needs ([budget](docs/budget.md)).
+- **No silent loss of quality.** The exact mode never trades bits: a tight budget costs time, not bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
+- **One click on Windows.** `install.bat` installs the program; `start.bat` opens the page. Its Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
+- **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
+- **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels. 474 tests run on the CPU, and 138 negative controls each bring back a past bug to show its test catches it. The release went through an internal review and four external ones; the measurements and logs are in [docs/evidence](docs/evidence/).
 
 ## What it does
 
@@ -26,8 +38,11 @@ its prompt, abridged; size and mode; the VRAM / RAM budget; the time from the re
 PNG in the running server (the first image of a process also builds the runtime, a few
 seconds). The PNGs record all of it. The planner's estimate was within 5% of each time but the
 fox's, the first image of its process (39 s planned, 44 s taken). The copies here are reduced JPEGs.
+The first row is the performance mode of 0.2.0 (ConvRot, step 7 reused); the FP8 images below it
+come from 0.1.0's performance mode, which 0.2.0 still uses when ConvRot is not installed.
 
 <table>
+<tr><td width="25%" valign="top"><img src="docs/images/gallery-20261208-052148-42.jpg" width="100%" alt=""><br><sub><i>A ruby-throated hummingbird hovering beside a red trumpet flower…</i><br>1024² · performance (ConvRot)<br>budget 4 / 6 GiB · <b>14.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261208-052210-42.jpg" width="100%" alt=""><br><sub><i>A narrow street in a Mediterranean hillside village at golden hour…</i><br>1024² · performance (ConvRot)<br>budget 4 / 6 GiB · <b>14.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261208-052231-42.jpg" width="100%" alt=""><br><sub><i>A small friendly robot barista making latte art in a cozy cafe…</i><br>1024² · performance (ConvRot)<br>budget 4 / 6 GiB · <b>14.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261208-052253-42.jpg" width="100%" alt=""><br><sub><i>A misty pine forest with a wooden cabin by a still lake at dawn…</i><br>1024² · performance (ConvRot)<br>budget 4 / 6 GiB · <b>15.1 s</b></sub></td></tr>
 <tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-064532-42.jpg" width="100%" alt=""><br><sub><i>a red fox in fresh snow at dawn</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>43.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065458-42.jpg" width="100%" alt=""><br><sub><i>Ritratto digitale di un samurai con armatura tecnologica…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065358-42.jpg" width="100%" alt=""><br><sub><i>Illustrazione 3D morbida e colorata di un piccolo robot…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.4 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070411-42.jpg" width="100%" alt=""><br><sub><i>Render 3D fotorealistico di un fucile al plasma futuristico con…</i><br>1536² · exact<br>budget 5.5 / 7.5 GiB · <b>70.4 s</b></sub></td></tr>
 <tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070558-42.jpg" width="100%" alt=""><br><sub><i>Asset per videogioco in vista isometrica di una fucina…</i><br>1024² · performance (FP8)<br>budget 5.5 / 7.5 GiB · <b>29.1 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-071225-42.jpg" width="100%" alt=""><br><sub><i>Asset 3D low poly di un golem di pietra con cristalli viola…</i><br>1024² · performance (FP8)<br>budget 4 / 6 GiB · <b>28.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070737-42.jpg" width="100%" alt=""><br><sub><i>Sprite in pixel art 32x32 di un piccolo slime verde con corona…</i><br>512² · performance (FP8)<br>budget 5.5 / 7.5 GiB · <b>11.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-071400-42.jpg" width="100%" alt=""><br><sub><i>Render 3D stilizzato di una strega giovane con cappello a punta…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.8 s</b></sub></td></tr>
 <tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072036-42.jpg" width="100%" alt=""><br><sub><i>A surreal editorial photograph of a glass greenhouse floating…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.7 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072059-42.jpg" width="100%" alt=""><br><sub><i>A cozy editorial gouache illustration of a small alpine cabin…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>12.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072251-42.jpg" width="100%" alt=""><br><sub><i>A high-quality studio photograph of a pug intently playing…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-072317-42.jpg" width="100%" alt=""><br><sub><i>A professional-grade action shot of a penguin riding a roller…</i><br>512² · performance (FP8)<br>budget 4 / 6 GiB · <b>11.9 s</b></sub></td></tr>
@@ -46,8 +61,8 @@ performance images are a close variant ([exact against performance](#exact-again
 
   Bits match the original only on the same GPU model (see [How "exact" is verified](#how-exact-is-verified)); other GPUs should work, but nobody has checked them. `python -m zimage_consumer check` (installation step 3) tells before the download.
 - **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
-- **RAM:** 8–12 GB free, depending on the size and the budget.
-- **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). During the download they take at most about 22 GB: the float32 shards are converted one at a time. The optional FP8 weights take 10 GB more.
+- **RAM:** 6–12 GB free, depending on the mode, the size and the budget. The performance mode makes a 1024² image within a 6 GiB budget.
+- **Disk:** on an SSD, the Python environment (5.5 GB) and the models of the modes you use: 14.5 GB for the performance mode, 20.5 GB for the exact one, about 27 GB for both (they share the text encoder and the base files). A download needs some room more while it runs: the 6.2 GB Comfy-Org file until its import, or one 10 GB float32 shard of the exact transformer at a time. The page checks the disk before it starts. The optional FP8 weights take 10.6 GB more.
 - **Software:** [uv](https://docs.astral.sh/uv/) (`install.bat` installs it), and [git](https://git-scm.com/) to clone the repository (not needed with the zip). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
 
 ## Installation
@@ -143,7 +158,7 @@ reach it. In the page:
 - set the VRAM and RAM budgets: the time estimate follows the sliders;
 - press **Generate**.
 
-The first image also loads the runtime, so it takes a few seconds more. Stop the server with Ctrl+C in the terminal.
+The first image also loads the runtime, so it takes a few seconds more. In the performance mode with ConvRot, an image whose size, or whose prompt length in steps of 32 tokens, this computer has not made before also compiles the transformer for it: about 8–10 s more, once. The page's estimate includes it. The compiled graphs are kept on the disk, so a later start reuses them. Stop the server with Ctrl+C in the terminal.
 
 ![The web UI on the laptop](docs/images/ui-page.png)
 
@@ -279,7 +294,7 @@ With ConvRot and the step cache (version 0.2.0), the same laptop, the performanc
 | 1024² | 4.0 / 6 GiB | 12.7–12.9 s | ConvRot, step 7 reused | the same |
 | 1344×768 | 5.5 / 4 GiB | 13.2–13.4 s | ConvRot, step 7 reused | the same |
 
-The first image of each size also compiles the transformer's blocks for it: about 8–10 s per graph, one or two per size, once per process. Compiled graphs are kept on disk; a later process loads them in seconds.
+The first image of each size also compiles the transformer's blocks for it: about 8–10 s per graph, two for a new size, one for a new prompt length (in steps of 32 tokens). A cold first 1024² image took about 45 s. Compiled graphs are kept on the disk, in `models/.zic-compile`; a later process loads them in 1–3 s ([performance](docs/performance.md#the-first-image-pays-the-compile)).
 
 ### Exact against performance
 
