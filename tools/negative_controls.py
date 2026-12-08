@@ -104,8 +104,12 @@ MUTATIONS = [
      '                if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():',
      '                if False:', "tests.test_p2"),
     ("P2 partial FP8 offered", "zimage_consumer/budget.py",
-     '    if not (directory / "CONVERSION_FP8.json").is_file():\n        return None',
-     '    if not directory.is_dir():\n        return None', "tests.test_p2"),
+     '    if not (directory / "CONVERSION_FP8.json").is_file():\n        return None\n'
+     '    try:\n        if models.copy_config_problem(snapshot, directory, component):\n            return None\n'
+     '        refs = index_directory(directory)\n'
+     '        tensors = json.loads((directory / "CONVERSION_FP8.json").read_text(encoding="utf-8")).get("tensors")',
+     '    try:\n        if models.copy_config_problem(snapshot, directory, component):\n            return None\n'
+     '        refs = index_directory(directory)\n        tensors = None', "tests.test_p2"),
     ("P2 RAM default floor", "zimage_consumer/engine.py",
      "        ram = max(0.5, math.floor((ram_available - 1.0) * 2) / 2)",
      "        ram = max(4.0, math.floor((ram_available - 1.0) * 2) / 2)", "tests.test_p2"),
@@ -407,7 +411,7 @@ MUTATIONS = [
      "            if False:", "tests.test_models_rereview"),
     ("RR4c a config without the inventory's keys accepted", "zimage_consumer/models.py",
      "        isinstance(config.get(key), int) and not isinstance(config.get(key), bool) and config[key] >= 0",
-     "        True", "tests.test_models_rereview"),
+     "        True", "tests.test_models_rereview tests.test_copy_configs"),
     # R3: after 0.2.0's third external re-review (its P1 and three P2, and their neighbours).
     ("R3-1a an FP8 copy's config not compared with the base", "zimage_consumer/budget.py",
      "        if models.copy_config_problem(snapshot, directory, component):\n            return None\n"

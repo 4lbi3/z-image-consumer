@@ -183,6 +183,20 @@ class Copies(unittest.TestCase):
         self.assertIsNone(budget.lossless_component(self.snapshot, self.root / f"{S}-lossless", "transformer"))
         self.assertFalse(self.registry.available("transformer-df11"))
 
+    def test_a_copy_equal_to_a_base_config_without_the_inventorys_keys_is_refused(self):
+        """Equal is not enough when the base itself lacks what the inventory reads."""
+        drop_bf16(self.snapshot)
+        original = json.loads((self.snapshot / "transformer" / "config.json").read_text(encoding="utf-8"))
+        for key in models.TRANSFORMER_CONFIG_KEYS:
+            with self.subTest(missing=key):
+                broken = {k: v for k, v in original.items() if k != key}
+                for directory in (self.snapshot / "transformer", self.root / f"{S}-lossless" / "transformer"):
+                    (directory / "config.json").write_text(json.dumps(broken), encoding="utf-8")
+                self.assertIn("lacks", models.copy_config_problem(
+                    self.snapshot, self.root / f"{S}-lossless" / "transformer", "transformer"))
+                self.assertIsNone(budget.lossless_component(self.snapshot, self.root / f"{S}-lossless",
+                                                            "transformer"))
+
     def test_the_engine_does_not_offer_it(self):
         from types import SimpleNamespace
         from zimage_consumer.engine import Engine
