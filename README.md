@@ -10,7 +10,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 
 - **Bit-exact on a 6 GB card.** The original bf16 transformer alone is 12.3 GB. The exact mode streams it from the disk and gives the original diffusers pipeline's image bit for bit on the same GPU: 109 intermediate tensors, the pixels and the PNG file are identical ([how](#how-exact-is-verified)). It is also **5–7 times faster** than the original run with diffusers' own offload: 37 s instead of 213 s for a 1024² image.
 - **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps. A 1024² image takes about 13–15 s with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact. The image stays a close variant of the exact one (25.5 dB on average), closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles)).
-- **You set the budget; the planner keeps to it.** Two sliders say how much VRAM and RAM the program may take. Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks. In the release's measurements of the performance mode the predicted time had a median error of 2.5%, and every measured peak stayed within its budget. A request that cannot fit is refused at once, with the least it needs ([budget](docs/budget.md)).
+- **You set the budget; the planner keeps to it.** A preset, or two sliders, say how much VRAM and RAM the program may take. Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks. In the release's measurements of the performance mode the predicted time had a median error of 2.5%, and every measured peak stayed within its budget. A request that cannot fit is refused at once, with the least it needs ([budget](docs/budget.md)).
 - **No silent loss of quality.** The exact mode never trades bits: a tight budget costs time, not bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **One click on Windows.** `install.bat` installs the program; `start.bat` opens the page. Its Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
@@ -24,7 +24,7 @@ The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf
 - **Exact caches.** An optional pinned RAM cache keeps chosen blocks to skip the disk. A prompt cache keeps text encoder outputs.
 - **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors: cuDNN's workspace stays in VRAM when it fits, and goes to mapped host RAM when even alone it does not (slower, still exact). This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
 - **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
-- **A command line and a local web UI.** Two sliders for the budgets, with the planner's estimate updated as they move. The runtime stays loaded between images, with its caches.
+- **A command line and a local web UI.** A compact request panel: budget presets, with the sliders under Advanced settings, and the planner's estimate updated as the request changes. The runtime stays loaded between images, with its caches.
 
 Two modes:
 
@@ -154,23 +154,23 @@ uv run python -m zimage_consumer serve --open
 
 The page opens at http://127.0.0.1:7860 (`--port` for another), and only this computer can
 reach it. In the page:
-- write a prompt and choose the size;
-- set the VRAM and RAM budgets: the time estimate follows the sliders;
-- press **Generate**.
+- write a prompt, choose the mode and the size;
+- check the estimated time above **Generate**: the planner's, before anything runs;
+- press **Generate** (or Ctrl+Enter).
 
 The first image also loads the runtime, so it takes a few seconds more. In the performance mode with ConvRot, an image whose size, or whose prompt length in steps of 32 tokens, this computer has not made before also compiles the transformer for it: about 8–10 s more, once. The page's estimate includes it. The compiled graphs are kept on the disk, so a later start reuses them. Stop the server with Ctrl+C in the terminal.
 
 ![The web UI on the laptop](docs/images/ui-page.png)
 
-- **Left, the request.** The prompt; the size (presets or any multiple of 16 from 256 to
-  2048); the seed, with a dice for a random one; the mode.
-- **Budget.** Two sliders, for the VRAM and the RAM the whole process may use. Under each,
-  what the device has, what is free now, and the least this size needs. *All free*, *Light*
-  and *Least* set both at once.
-- **Estimated time.** The planner's answer, before anything runs, updated as the sliders
-  move: the time and its parts, the VRAM and RAM peaks against the budgets, what it keeps
-  where. A badge says *Bit-exact* or *Approximate*; another whether the time goes to
-  computing or to reading weights from the disk.
+- **Left, the request.** Short enough to see whole on the laptop's screen: the prompt, the
+  mode (*Exact* or *Performance*), the size (presets, or *Custom*), and one line for the budget.
+- **Budget.** A preset of VRAM and RAM for the whole process: *Balanced* by default (on the
+  laptop 4.0 GiB of VRAM and 6.0 of RAM, room left for other programs), *Fastest* (all that is
+  free now) or *Lightest* (the least this size needs). When *Fastest* would save time, a
+  button beside the line says how much.
+- **Estimated time and Generate**, pinned at the bottom of the panel. The time comes with
+  *Bit-exact* or *Approximate*, and says when it includes a one-time compile. A request that
+  cannot fit is refused before running, with a button that sets the budget it needs.
 - **Right, the image.** The newest image, or the one picked in the history below. While an
   image is made, the bar shows the step and the time against the estimate; *Cancel* stops
   it. More requests wait in a queue.
@@ -179,20 +179,20 @@ The first image also loads the runtime, so it takes a few seconds more. In the p
   of the original). *Use these settings* puts them back in the form; *Open PNG* opens the
   file, with all of it in its metadata.
 
-The planner's panel for the same 1024² prompt under four budgets:
+**Advanced settings**, closed by default, holds the rest: the seed, with a dice and a new
+seed for each image; any size in multiples of 16 from 256 to 2048; the presets and the two
+sliders, with what the device has, what is free and the least this size needs (moving one
+makes the budget *Custom*); and the planner's whole answer: the time and its parts, the
+VRAM and RAM peaks against the budgets, what it keeps where, whether the time goes to
+computing or to reading weights from the disk, and in the performance mode the profile it
+chose and what it gives up.
 
-![The planner under four budgets](docs/images/ui-planner.png)
+<img src="docs/images/ui-advanced.png" alt="The request panel with Advanced settings open" width="410">
 
-1. Exact with VRAM / RAM 5.5 / 7.5 GiB: about 39 s, bit-exact.
-2. Performance, the same budget: the planner takes the FP8 weights, which save time here,
-   and says so (*Approximate*, *Transformer: FP8*, *Text encoder: FP8*).
-3. Exact with the VRAM at the slider's lowest value, 2.5 GiB (this size needs at least 2.3):
-   still bit-exact, about 68 s, most of it reading weights from the disk.
-4. RAM below the least it needs: refused before running, with the minimum and a button
-   that sets it.
-
-The screenshots hide one detail: the header also names the computer whose profile the
-planner uses.
+The page shows the GPU's model but no computer name: the machine profile's name, often the
+computer's, is only in a tooltip of Advanced settings. Both screenshots come from
+`tools/ui_screenshots.py`, which runs the page on the planner alone with the laptop's
+calibrated profile ([docs/ui.md](docs/ui.md#looking-at-the-page-without-a-gpu)).
 
 ### Command line
 
@@ -342,6 +342,8 @@ uv run python -m unittest discover -s tests
 uv run python tools/negative_controls.py
 # The README's pictures, from the laptop's runs and PNGs of the web UI
 uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery A.png B.png
+# The web UI's screenshots, from the page on the planner alone (no GPU)
+uv run python tools/ui_screenshots.py --outputs outputs
 ```
 
 ## Documentation
