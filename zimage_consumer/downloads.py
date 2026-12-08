@@ -221,16 +221,15 @@ class Manager:
         """ConvRot's compiled blocks on this computer: ``compiled``, ``stale`` (PyTorch,
         Triton, the GPU or the inductor's cache changed since, or the last compile did not
         finish its check: ``precompile.state_reason``), ``missing``; ``reason`` says why it
-        is not ``compiled``; ``needed`` when ConvRot and Triton are ready and the graph is
-        not compiled for them; ``error`` of the last compile that failed."""
+        is not ``compiled``; ``ready`` and ``blockers``: ``compile_blockers``; ``needed``
+        when it is ready and not compiled (the Models panel's Compile now, the scheduler);
+        ``error`` of the last compile that failed."""
         from . import precompile
         state, reason = precompile.state_reason(self.compile_dir)
-        try:
-            ready = self.registry.available("transformer-convrot") and self.registry.triton_ok()
-        except ValueError:  # a registry without ConvRot (the tests' own components)
-            ready = False
+        blockers = self.compile_blockers()
         record = self.registry.records().get("compile") or {}
-        return {"state": state, "reason": reason, "needed": bool(ready and state != "compiled"), "ready": bool(ready),
+        return {"state": state, "reason": reason, "needed": not blockers and state != "compiled",
+                "ready": not blockers, "blockers": blockers,
                 "error": record.get("error") if state != "compiled" else None,
                 "seconds": record.get("seconds") if state == "compiled" else None}
 
@@ -303,34 +302,50 @@ class Manager:
         triton_setup.pin()  # ValueError: no pin for this PyTorch
         return self._enqueue(Task("triton", "triton"))
 
-    def compile_ready(self):
-        """Whether the compile has what it needs: ConvRot installed, Triton checked with
-        this PyTorch and this computer measured (the compile plans an image)."""
+    def compile_blockers(self):
+        """What the compile still needs, each said in a sentence: an empty list when it can
+        run. Its image is a performance-mode image with ConvRot: ConvRot's transformer
+        installed, Triton checked with this PyTorch, a text encoder the planner may use
+        (without one the planner has no ConvRot inventory: ``budget.installed_inventories``)
+        and this computer measured (the image is planned). The compile's one readiness:
+        the scheduler, Compile now, the Models panel and the command line all ask it.
+        Installing the text encoder last left the compile unscheduled, and the panel
+        offered it (0.2.0's external review 6)."""
         try:
-            return bool(self.registry.available("transformer-convrot") and self.registry.triton_ok()
-                        and self.profile.is_file())
+            convrot = self.registry.available("transformer-convrot")
         except ValueError:  # a registry without ConvRot (the tests' own components)
-            return False
+            return ["ConvRot's transformer is not one of this registry's components"]
+        blockers = []
+        if not convrot:
+            blockers.append("ConvRot's transformer is not installed")
+        if not self.registry.triton_ok():
+            blockers.append("Triton is not checked with this PyTorch: install and check it first")
+        if not self.registry.usable_kinds()["text"]:
+            blockers.append("no text encoder is installed: the compile's image encodes a prompt")
+        if not self.profile.is_file():
+            blockers.append("this computer is not measured yet: the compile plans an image")
+        return blockers
+
+    def compile_ready(self):
+        """Whether the compile can run (``compile_blockers`` names nothing)."""
+        return not self.compile_blockers()
 
     def precompile(self):
         """Compile ConvRot's blocks for this GPU, PyTorch and Triton (``zimage_consumer.precompile``).
         A compile already queued or running is the task returned: one at a time, and the
-        subprocess answers "already" when there is nothing to do."""
-        if not self.registry.available("transformer-convrot"):
-            raise Refused("ConvRot's transformer is not installed")
-        if not self.registry.triton_ok():
-            raise Refused("Triton is not checked with this PyTorch: install and check it first")
-        if not self.profile.is_file():
-            raise Refused("this computer is not measured yet: the compile plans an image")
+        subprocess answers "already" when there is nothing to do. Refused with the first
+        of ``compile_blockers``."""
+        blockers = self.compile_blockers()
+        if blockers:
+            raise Refused(blockers[0])
         return self._enqueue(Task("compile", "transformer-convrot"), once=True)
 
     def _schedule_compile(self):
-        """The compile queued, once, when it has what it needs and the record does not
-        say it is compiled here: after whichever of its needs came last (ConvRot installed,
-        Triton checked, this computer measured). Only Triton's check compiled, and
-        installing Triton before ConvRot, or measuring last, left it to the first image
-        (0.2.0's external review 5). Returns the compile task, or None."""
-        if self.closed or not self.compile_ready() or self.compile_state()["state"] == "compiled":
+        """The compile queued, once, when it can run and the record does not say it is
+        compiled here (``compile_state``'s ``needed``). Asked after every task but a
+        compile's own (``_work``): whichever task brought the compile's last need queues
+        it. Returns the compile task, or None."""
+        if self.closed or not self.compile_state()["needed"]:
             return None
         return self._enqueue(Task("compile", "transformer-convrot"), once=True)
 
@@ -445,10 +460,12 @@ class Manager:
             except Exception as error:  # the next state() reads it again
                 self._summary = None
                 task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
-            # The compile, when this task brought its last need (P2-8 of 0.2.0's external
-            # review 5): queued before this task is seen finished.
-            if status == "done" and (task.kind == "calibrate" or task.kind == "install"
-                                     and "transformer-convrot" in task.components):
+            # The compile's readiness asked again after every task that finished, whatever
+            # it installed, repaired or measured, but a compile's own (a failed compile is
+            # not tried again): the task that brought the compile's last need queues it,
+            # before it is seen finished. Only some tasks asked, and installing the text
+            # encoder last left it unqueued (0.2.0's external reviews 5 and 6).
+            if status == "done" and task.kind != "compile":
                 try:
                     self._schedule_compile()
                 except Exception as error:  # the Models panel still offers Compile now
@@ -1127,9 +1144,9 @@ class Manager:
         task.log.append("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(command)))
         self.changed()
         environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-        process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   encoding="utf-8", errors="replace", env=environment,
-                                   **({} if os.name == "nt" else {"start_new_session": True}))
+        tree = ProcessTree(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           encoding="utf-8", errors="replace", env=environment)
+        process = tree.process
 
         def read():
             # The reader closes the pipe: closed from the other thread while this one reads,
@@ -1151,19 +1168,17 @@ class Manager:
         name = (command[2] if len(command) > 2 and command[1] == "-m" else
                 Path(command[1]).name if len(command) > 1 else command[0])
 
-        def stop():
-            _stop_tree(process)
-
         try:
             while process.poll() is None:
                 if task.cancel.is_set():
-                    stop()
                     raise Cancelled()
                 if deadline is not None and time.monotonic() > deadline:
-                    stop()
                     raise Refused(f"{name} did not finish in {timeout:g} s: stopped")
                 time.sleep(0.2)
         finally:
+            # However the tool ended (on its own, cancelled, out of time, this thread
+            # stopped by an error): nothing it started outlives it (ProcessTree.stop).
+            tree.stop()
             reader.join(timeout=5)  # a grandchild may hold the pipe: the reader ends with it
         if process.returncode:
             last = [line for line in task.log if line][-3:]
@@ -1226,14 +1241,9 @@ class Manager:
                                      str(self.profile), "--convrot-only"], timeout=self.triton_seconds)
                 except Refused as error:  # Triton works: only the estimate stays
                     task.log.append(f"ConvRot's block not measured: {error}")
-        # Then the compile, so that the first image does not pay it. A failure leaves
-        # Triton checked and ConvRot usable: its first image compiles, as before.
-        if self.profile.is_file() and self.registry.available("transformer-convrot"):
-            try:
-                self._precompile(task)
-            except Refused as error:
-                task.note = (f"ConvRot is ready, but compiling it failed ({error}): its first image compiles it "
-                             "instead (about 10 s more). Compile again from Models.")
+        # Then the compile, a task of its own, queued when this one ends if it can run
+        # (``_schedule_compile``). A failure leaves Triton checked and ConvRot usable: its
+        # first image compiles, as before.
 
     def _precompile(self, task):
         """``python -m zimage_consumer.precompile``: one ConvRot image, then every size's
@@ -1308,33 +1318,222 @@ def _unlink(path, tries=50):
             time.sleep(0.1)
 
 
-def _stop_tree(process, wait=20):
-    """Stop a tool and every process it started (a compiler, a worker): terminating the
-    tool alone left them holding its output pipe."""
-    if process.poll() is not None:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            process.kill()
-    else:
+STOP_WAIT = 20.0  # seconds a stopped tool's processes have to exit on SIGTERM, before SIGKILL (POSIX)
+
+
+class ProcessTree:
+    """A tool started with ``subprocess.Popen(command, **options)``, and every process it
+    starts: in a session (so a process group) of its own on POSIX, led by
+    ``process_guard.py``, in a Job Object of its own that kills its processes when its
+    last handle closes on Windows (the tool is started suspended, put in the job, then
+    resumed: none of its children can start outside it). ``stop()`` ends them all.
+
+    The one way the model manager starts a process (``Manager._run``). A server that dies
+    without its shutdown (killed outright, its console window closed) takes the tools'
+    processes with it: on Windows the system closes the job's handle, on POSIX the guard
+    sees its parent gone and ends its group. ``process`` is the guard on POSIX."""
+
+    def __init__(self, command, **options):
+        self.job = None
+        if os.name == "nt":
+            self.job = _job()
+            options["creationflags"] = options.get("creationflags", 0) | (_SUSPENDED if self.job else 0)
+        else:
+            # Led by a guard that ends the group when this process dies without stopping it
+            # (SIGKILL): process_guard.py.
+            options["start_new_session"] = True
+            command = [sys.executable, str(Path(__file__).with_name("process_guard.py")), str(os.getpid()),
+                       *command]
+        self.process = subprocess.Popen(command, **options)
+        if self.job is not None and not _enter_job(self.job, self.process):
+            _close(self.job)  # not in it (a job that allows none): taskkill /T stops the tree
+            self.job = None
+
+    def stop(self, wait=None):
+        """Every process of the tree ended and waited for, the tool's own reaped. POSIX:
+        SIGTERM to the group, then the whole group watched (``_group_alive``) through the
+        grace period ``wait`` (``STOP_WAIT``), not the tool alone: a descendant that
+        ignores SIGTERM outlived a tool that exited at once (0.2.0's external review 6);
+        then SIGKILL to the group. Windows: the job terminated (``taskkill /T`` when it
+        could not be made). Nothing to do when everything has exited."""
+        wait = STOP_WAIT if wait is None else wait
+        if os.name == "nt":
+            self._stop_windows()
+            return
         import signal
+        group = self.process.pid
+        if self.process.poll() is not None and not _group_alive(group):
+            return
         try:
-            os.killpg(process.pid, signal.SIGTERM)
+            os.killpg(group, signal.SIGTERM)
         except OSError:
-            process.terminate()
-    try:
-        process.wait(timeout=wait)
-    except subprocess.TimeoutExpired:
-        if os.name != "nt":
-            import signal
+            pass
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None and not _group_alive(group):
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            pass
+        self.process.wait()
+        deadline = time.monotonic() + 5  # SIGKILL is not refused: only the system's own time
+        while _group_alive(group) and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+    def _stop_windows(self):
+        if self.job is not None:
+            import ctypes
+            from ctypes import wintypes
+            ctypes.windll.kernel32.TerminateJobObject(wintypes.HANDLE(self.job), 1)
+            _close(self.job)
+            self.job = None
+        elif self.process.poll() is None:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.process.pid)], capture_output=True,
+                               timeout=30)
+            except (OSError, subprocess.SubprocessError):
                 pass
-        process.kill()
-        process.wait()
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+
+
+def _group_alive(group):
+    """Whether process group ``group`` still has a process that runs (a zombie, exited and
+    not yet reaped, does not). Read from /proc where there is one, else by signal 0."""
+    if os.path.isdir("/proc"):
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat", "rb") as stat:
+                    fields = stat.read().rsplit(b")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if len(fields) > 2 and int(fields[2]) == group and fields[0] not in (b"Z", b"X"):
+                return True
+        return False
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+_SUSPENDED = 0x00000004  # CREATE_SUSPENDED
+_KILL_ON_JOB_CLOSE = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+
+
+def _job():
+    """A new Job Object that kills its processes when its last handle closes; None when it
+    cannot be made (the tree is then stopped with ``taskkill /T``)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    limits = Extended()
+    limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        _close(job)
+        return None
+    return job
+
+
+def _close(handle):
+    import ctypes
+    from ctypes import wintypes
+    ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(handle))
+
+
+def _enter_job(job, process):
+    """The suspended ``process`` put in ``job``, then resumed (resumed in any case).
+    Returns whether it is in the job."""
+    import ctypes
+    from ctypes import wintypes
+    handle = wintypes.HANDLE(int(process._handle))
+    try:
+        return bool(ctypes.windll.kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), handle))
+    finally:
+        ctypes.windll.ntdll.NtResumeProcess(handle)
+
+
+@contextlib.contextmanager
+def stopped_on_exit(stop):
+    """The one shutdown path of a process that runs a model manager (the server, ``models``
+    on the command line): ``stop()`` (idempotent, ``Manager.shutdown`` in it) runs when the
+    block is left, however (its end, an error, Ctrl+C), and the other ways a process is
+    told to end lead there. POSIX: SIGTERM (a service stopped) and SIGHUP (its terminal
+    closed) raise ``Terminated`` (a KeyboardInterrupt) in the main thread, which leaves
+    the block; they killed the process before, leaving a compile running in its own
+    session (0.2.0's external review 6). Windows: closing the console window, logging
+    off or shutting down calls ``stop()`` from the system's handler thread before the
+    process is ended (the Job Objects, ``ProcessTree``, are the backstop). The handlers
+    are those of the main thread only, and restored after."""
+    restore = []
+    if threading.current_thread() is threading.main_thread():
+        if os.name == "nt":
+            restore.append(_console_handler(stop))
+        else:
+            import signal
+
+            def terminated(number, frame):
+                for name in ("SIGTERM", "SIGHUP"):  # a second one does not cut the shutdown short
+                    signal.signal(getattr(signal, name), signal.SIG_IGN)
+                raise Terminated(signal.Signals(number).name)
+
+            for name in ("SIGTERM", "SIGHUP"):
+                number = getattr(signal, name)
+                previous = signal.signal(number, terminated)
+                restore.append(lambda number=number, previous=previous: signal.signal(number, previous))
+    try:
+        yield
+    finally:
+        try:
+            stop()
+        finally:
+            for undo in restore:
+                undo()
+
+
+class Terminated(KeyboardInterrupt):
+    """SIGTERM or SIGHUP received: the process ends as on Ctrl+C (``stopped_on_exit``)."""
+
+
+def _console_handler(stop):
+    """Windows: ``stop()`` called when the console window is closed, or on log-off or
+    shut-down; Ctrl+C and Ctrl+Break are left to Python. Returns its removal."""
+    import ctypes
+    from ctypes import wintypes
+    routine = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+    @routine
+    def handler(event):
+        if event in (2, 5, 6):  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+            stop()
+        return False  # the next handler (the system ends the process)
+
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
+    return lambda: ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, False)
 
 
 def _triton_in(python):

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -26,11 +27,13 @@ def versions():
             mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])))
 
 
-def complete(directory, **fields):
+def complete(directory, keys=None, **fields):
     """A record the install-time compile left after its check passed, for this process's
     inductor cache (``precompile.environment``), which must be the test's own (inside
     ``directory``, or ``TORCHINDUCTOR_CACHE_DIR`` patched there): a file of the graph is
-    put in it when it holds none, and the mark names its files. ``fields`` replace its own."""
+    put in it when it holds none, and the record and its mark name the graph's ``keys``
+    and their files (by default the keys of every file the test put in the cache: the
+    graph's own). ``fields`` replace its own."""
     directory = Path(directory)
     cache = precompile.inductor_dir(directory)
     if not precompile.cache_entries(cache):
@@ -40,9 +43,16 @@ def complete(directory, **fields):
         entry = cache / "aotautograd" / "zic-test-key" / "entry"
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_bytes(b"cached")
-    environment = precompile.environment(directory)
+    environment = precompile.environment(directory, keys_in(cache) if keys is None else keys)
     return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": {"inputs": []},
             "validated": {"counts": 40, "entries": environment["entries"]}, **environment, **fields}
+
+
+def keys_in(cache):
+    """The cache keys of the files in the inductor's cache ``cache`` (``aotautograd/KEY/...``,
+    ``fxgraph/KE/KEY/...``)."""
+    return sorted({entry.split("/")[1] if entry.startswith("aotautograd/") else entry.split("/")[2]
+                   for entry in precompile.cache_entries(cache)})
 
 
 def own_cache(test, directory):
@@ -170,10 +180,12 @@ class ManagerTask(unittest.TestCase):
         self.manager.exclusive = exclusive
         for patch in (mock.patch.object(self.manager, "_run", side_effect=run),
                       mock.patch.object(self.manager.registry, "available",
-                                        side_effect=lambda id_: id_ == "transformer-convrot"),
+                                        side_effect=lambda id_: id_ in ("transformer-convrot", "base",
+                                                                         "text-encoder-bf16")),
                       mock.patch.object(triton_setup, "pin", return_value=None)):
             patch.start()
             self.addCleanup(patch.stop)
+        self.addCleanup(self.manager.shutdown, 10)  # its worker stopped before the patches are undone
 
     def finish(self, task):
         self.assertTrue(self.manager.wait(task, timeout=30))
@@ -182,9 +194,21 @@ class ManagerTask(unittest.TestCase):
     def kinds(self):
         return [c[2] if c[1] == "-m" else Path(c[1]).name if c[1] != "-c" else "test" for c in self.commands]
 
+    def triton_then_compile(self):
+        """Triton's check, then the compile its end queued (a task of its own)."""
+        with mock.patch.object(type(self.manager.registry), "triton_ok", return_value=True):
+            task = self.finish(self.manager.install_triton())
+            deadline = time.monotonic() + 30
+            while (self.manager.current is not None or self.manager.queue) and time.monotonic() < deadline:
+                time.sleep(0.02)
+        compiled = self.manager.recent[0]
+        self.assertEqual(compiled.kind, "compile")
+        return task, compiled
+
     def test_the_triton_check_ends_with_the_compile(self):
-        task = self.finish(self.manager.install_triton())
+        task, compiled = self.triton_then_compile()
         self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(compiled.status, "done", compiled.error)
         self.assertEqual(self.kinds(), ["test", "calibrate.py", "zimage_consumer.precompile"])
         self.assertEqual(self.alone, [True, True, True])  # each with the GPU to itself, the runtime dropped
         self.assertTrue(self.manager.registry.records()["compile"]["ok"])
@@ -193,14 +217,15 @@ class ManagerTask(unittest.TestCase):
 
     def test_a_failed_compile_leaves_triton_checked_and_says_so(self):
         self.fail_compile = "1 other graph(s) compiled"
-        task = self.finish(self.manager.install_triton())
+        task, compiled = self.triton_then_compile()
         self.assertEqual(task.status, "done")  # Triton is checked: ConvRot works, compiling at its first image
         self.assertTrue(self.manager.registry.records()["triton"]["ok"])
-        self.assertIn("first image compiles", task.note)
-        self.assertIn("other graph", task.note)
+        self.assertEqual(compiled.status, "failed")
+        self.assertIn("other graph", compiled.error)
         record = self.manager.registry.records()["compile"]
         self.assertFalse(record["ok"])
         self.assertIn("other graph", record["error"])
+        self.assertEqual(self.kinds().count("zimage_consumer.precompile"), 1)  # a failed compile is not run again
 
     def test_the_compile_runs_alone_and_is_refused_without_its_needs(self):
         with mock.patch.object(type(self.manager.registry), "triton_ok", return_value=True):
@@ -278,8 +303,14 @@ class CommandLine(unittest.TestCase):
             def compile_ready(self):
                 return True
 
+            def compile_blockers(self):
+                return []
+
             def compile_state(self):
                 return {"needed": True, "ready": True}
+
+            def shutdown(self):
+                pass
 
         with mock.patch("zimage_consumer.downloads.Manager", FakeManager), \
                 mock.patch("builtins.print"), self.assertRaises(SystemExit) as stopped:

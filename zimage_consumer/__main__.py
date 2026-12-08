@@ -199,9 +199,17 @@ def serve(args):
 
 
 def models_command(args):
-    from . import models
     from .downloads import Manager
+    from .downloads import stopped_on_exit
     manager = Manager(args.models)
+    # Whatever ends the command (its end, an error, sys.exit, Ctrl+C, SIGTERM, the window
+    # closed): the manager's task and every process it started stopped, as the server's.
+    with stopped_on_exit(manager.shutdown):
+        _models_command(manager, args)
+
+
+def _models_command(manager, args):
+    from . import models
     if args.action == "list":
         summary = manager.registry.summary()
         for state in summary["components"]:
@@ -219,17 +227,19 @@ def models_command(args):
     # Installed already: the compile may still be missing (a cancel, an upgrade).
     _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
               already_ok=performance)
-    if performance:
-        if manager.compile_ready():
-            # Always asked when it can run: this process has not initialised CUDA, so its
-            # reading of the record cannot see another GPU (precompile.device); the
-            # compile's subprocess can, and answers "already" when there is nothing to do
-            # (0.2.0's external review 5). The one the install queued is the same task.
-            print("Compiling ConvRot's blocks for this GPU, so that the first image does not (about a minute):")
-            _run_task(manager, manager.precompile)
-        elif not manager.compile_state()["ready"] and manager.registry.available("transformer-convrot"):
-            print("ConvRot needs Triton: install and check it in the page's Models panel. That also compiles "
-                  "ConvRot for this GPU; or then run: python -m zimage_consumer models compile")
+    # After any of them, as the manager asks after every task (Manager.compile_blockers):
+    # the component installed last may be the compile's last need (the text encoder,
+    # 0.2.0's external review 6).
+    if manager.compile_ready():
+        # Always asked when it can run: this process has not initialised CUDA, so its
+        # reading of the record cannot see another GPU (precompile.device); the
+        # compile's subprocess can, and answers "already" when there is nothing to do
+        # (0.2.0's external review 5). The one the install queued is the same task.
+        print("Compiling ConvRot's blocks for this GPU, so that the first image does not (about a minute):")
+        _run_task(manager, manager.precompile)
+    elif performance and manager.registry.available("transformer-convrot"):
+        print("ConvRot is installed, not compiled yet: " + "; ".join(manager.compile_blockers()) + ". The page's "
+              "Models panel compiles it once it can; or then run: python -m zimage_consumer models compile")
 
 
 def _run_task(manager, ask, *arguments, already_ok=False):

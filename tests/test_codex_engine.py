@@ -128,8 +128,7 @@ class Malformed(TempDir):
         manager = Manager(root)
         (root / ".zic-compile").mkdir()
         shutil.copy(self.dir / precompile.GRAPHS, root / ".zic-compile" / precompile.GRAPHS)
-        with mock.patch.object(type(manager.registry), "available", lambda self, id_: True), \
-                mock.patch.object(type(manager.registry), "triton_ok", lambda self: True):
+        with mock.patch.object(Manager, "compile_blockers", return_value=[]):
             state = manager.compile_state()
         self.assertEqual((state["state"], state["needed"]), ("stale", True))
         self.assertIn("malformed", state["reason"])
@@ -137,7 +136,7 @@ class Malformed(TempDir):
     def test_the_engine_rewrites_it_at_its_next_image(self):
         self.write("[]", raw=True)
         self.entry("aotautograd/k/e")  # the image's graph, in the cache
-        engine = engine_at(self.dir, FakeBlocks())
+        engine = engine_at(self.dir, FakeBlocks(keys=["k"]))
         engine.blocks.spec = CALL
         engine._remember_compiled({GRAPH})
         self.assertEqual(self.read()["graphs"], [GRAPH])
@@ -157,7 +156,7 @@ class Unfinished(TempDir):
 
     def test_a_graph_an_image_compiled_is_not_the_install_time_compile(self):
         self.entry("aotautograd/k/e")  # the image's graph, in the cache
-        engine = engine_at(self.dir, FakeBlocks())
+        engine = engine_at(self.dir, FakeBlocks(keys=["k"]))
         engine.blocks.spec = CALL
         engine._remember_compiled({GRAPH})
         state, reason = precompile.state_reason(self.dir)
@@ -222,11 +221,14 @@ class CacheMoved(TempDir):
             self.assertEqual(precompile.state(self.dir), "compiled")
 
     def test_a_record_of_an_earlier_build_says_nothing_of_the_cache(self):
-        record = complete(self.dir)
-        del record["inductor"], record["entries"]
-        self.write(record)
-        self.assertEqual(precompile.state(self.dir), "stale")
-        self.assertEqual(precompile.cached_graphs(self.dir), set())
+        for missing in (("inductor", "entries", "keys"), ("keys",)):  # 0.2.0 before external reviews 5, 6
+            with self.subTest(missing=missing):
+                record = complete(self.dir)
+                for name in missing:
+                    del record[name]
+                self.write(record)
+                self.assertEqual(precompile.state(self.dir), "stale")
+                self.assertEqual(precompile.cached_graphs(self.dir), set())
 
     def test_a_write_without_cuda_keeps_the_gpu_recorded(self):
         with mock.patch.object(precompile, "device", return_value="GPU A sm_86"):
@@ -242,6 +244,7 @@ class Blocks:
     def __init__(self, check):
         self.check, self.keep_inputs, self.last_inputs = check, False, None
         self.compiles, self.seconds, self.spec = 0, 8.0, CALL
+        self.cache_keys = []
 
     def copy_kept_inputs(self):
         pass
@@ -286,12 +289,11 @@ class CompileRun(TempDir):
                     raise KeyboardInterrupt
                 images.append(request)
                 blocks.compiles += graphs
-                if graphs and cached:  # as the inductor's caches do: the key logged, the graph's file kept
+                if graphs:  # as the blocks' compile does: its key logged (CompiledBlocks.cache_keys) ...
                     key = "zicfakekey" + test.id().rsplit(".", 1)[-1][-10:]
-                    seen = (test.cache / "aotautograd" / key).is_dir()
-                    logging.getLogger(precompile.CACHE_LOGGERS[0]).info(
-                        "AOTAutograd cache %s for key %s", "hit" if seen else "miss", key)
-                    test.entry(f"aotautograd/{key}/entry")
+                    blocks.cache_keys.append(key)
+                    if cached:  # ... and the graph's file kept by the cache
+                        test.entry(f"aotautograd/{key}/entry")
                 # What the image does (Engine._remember_compiled): the graph and its call.
                 engine = engine_at(directory, blocks if record_call else FakeBlocks())
                 engine._remember_compiled({GRAPH})

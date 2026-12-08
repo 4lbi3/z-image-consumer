@@ -721,15 +721,25 @@ def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=
     print(f"z-image-consumer: {url}  (outputs in {app.out.resolve()}; Ctrl+C to stop)", flush=True)
     if open_browser:
         webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-        if manager is not None:
-            # Its task stopped and waited for: a compile left running kept the GPU and
-            # wrote the shared cache after the server exited (0.2.0's external review 5).
-            if manager.current is not None:
-                print("z-image-consumer: stopping the models' task", flush=True)
-            manager.shutdown()
+    stopping = threading.Lock()
+
+    def stop():
+        # The models' task stopped, every process it started with it, and waited for: a
+        # compile left running kept the GPU and wrote the shared cache after the server
+        # exited (0.2.0's external reviews 5 and 6). Once, from whichever exit comes first.
+        if manager is None or not stopping.acquire(blocking=False):
+            return
+        if manager.current is not None:
+            print("z-image-consumer: stopping the models' task", flush=True)
+        manager.shutdown()
+
+    # Every way out leads to stop(): the end of serve_forever, an error, Ctrl+C, SIGTERM
+    # and SIGHUP (POSIX), the console window closed (Windows): downloads.stopped_on_exit.
+    from .downloads import stopped_on_exit
+    with stopped_on_exit(stop):
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()

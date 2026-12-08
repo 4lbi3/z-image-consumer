@@ -358,9 +358,16 @@ class Engine:
     def _remember_compiled(self, keys):
         """After a ConvRot image: the graphs it compiled, and the compiled call it made
         (``CompiledBlocks.spec``, for the warm-up at start), written to ``graphs.json``
-        when either is new, with where the inductor's cache is (``precompile.environment``).
-        The install-time compile's mark (``validated``) is kept only while the record it
-        marked still holds here: an image never marks a graph as checked itself.
+        when either is new, with where the inductor's cache is and the graph's files in it
+        (``precompile.environment``). The install-time compile's mark (``validated``) is
+        kept only while the record it marked still holds here: an image never marks a
+        graph as checked itself.
+
+        The graph's files are those of the cache keys the blocks' own compile looked it up
+        under (``CompiledBlocks.cache_keys``), never the whole directory: an image that
+        compiled nothing (``TORCH_COMPILE_DISABLE``) beside another program's graphs left a
+        disk hit priced (0.2.0's external review 6). Without keys of its own, the record's
+        stay while they hold here; otherwise none, and the graph is priced cold.
 
         Read and written under the record's lock (``precompile.record_lock``), waited for
         ``precompile.RECORD_WAIT`` seconds at most: a compile in another process holds it
@@ -371,28 +378,32 @@ class Engine:
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
         call = (self.blocks.spec or None) if self.blocks is not None else None
+        cache_keys = list(getattr(self.blocks, "cache_keys", None) or ()) if self.blocks is not None else []
         try:
             with precompile.record_lock(self.compile_dir, timeout=precompile.RECORD_WAIT):
-                self._record_compiled(new, call)
+                self._record_compiled(new, call, cache_keys)
         except OSError:  # held by a compile, or not writable: the graph stays this process's
             pass
 
-    def _record_compiled(self, new, call):
-        """``_remember_compiled``'s read and write of the record, under its lock."""
+    def _record_compiled(self, new, call, cache_keys=()):
+        """``_remember_compiled``'s read and write of the record, under its lock. The record
+        is read once: its graphs, provenance and call are all that one's."""
         from . import precompile
-        recorded = precompile.recorded_call(self.compile_dir)
+        earlier, _ = precompile.load(self.compile_dir)  # None: nothing of it is trusted
+        recorded = precompile._call_of(earlier)
         if not new and (call is None or call == recorded):
             return
-        cached = self.compiled_cached()
+        cached = {budget.COMPILED_GRAPH} if earlier is not None else set()
         graphs = cached | self.compiled_keys
         torch_version, triton_version = versions()
         record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs, key=str)}
         if call is not None or recorded is not None:
             record["call"] = call if call is not None else recorded
-        earlier = precompile.read_record(self.compile_dir)
         if cached and precompile.validated(earlier):
             record["validated"] = earlier["validated"]
-        precompile.write_record(self.compile_dir, record)
+        if cached and not precompile.graph_entries(precompile.inductor_dir(self.compile_dir), cache_keys):
+            cache_keys = earlier["keys"]  # nothing of its own: the record's, which hold here
+        precompile.write_record(self.compile_dir, record, cache_keys)
 
     def warm_compiled(self, on_change=None):
         """The warm-up at start (docs/performance.md#the-warm-up-at-start): when ConvRot

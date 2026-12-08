@@ -609,8 +609,9 @@ class CompiledBlocks:
     eager: ``amax[name][group]`` holds the per-channel maxima of each Linear group's
     input).
 
-    ``compiles`` counts the graphs inductor compiled; ``seconds`` the time spent in
-    calls that compiled (dynamo and inductor, the first run included).
+    ``compiles`` counts the graphs inductor compiled; ``cache_keys`` lists the keys its
+    caches looked them up under (their files in the inductor's cache); ``seconds`` the
+    time spent in calls that compiled (dynamo and inductor, the first run included).
 
     ``spec``: what the process's first compiled call was given (``describe_input`` of
     each input, the block's heads and norms' eps; False when it could not be read).
@@ -644,6 +645,7 @@ class CompiledBlocks:
         self.function = None
         self.eager_function = None  # the context refiners' (w8a8)
         self.compiles = 0
+        self.cache_keys = []  # the inductor's cache keys its graphs were looked up under (precompile.cache_keys)
         self.seconds = 0.0
         self.calls = 0
         self.eager_calls = 0  # per-token modulation or no modulation: diffusers' own forward
@@ -699,8 +701,14 @@ class CompiledBlocks:
                                        act_group=self.act_group, rotate=self.rotate, kitchen=self.kitchen)
 
         def backend(graph, example_inputs):
+            from .precompile import cache_keys
             self.compiles += 1
-            return compile_fx(graph, example_inputs)
+            # The keys the inductor's caches look this graph up under: they name its files
+            # in the cache, and nothing else there stands for it (precompile.graph_entries).
+            with cache_keys() as keys:
+                compiled = compile_fx(graph, example_inputs)
+            self.cache_keys.extend(keys)
+            return compiled
 
         self.function = torch.compile(function, backend=backend, dynamic=False, fullgraph=False)
 
