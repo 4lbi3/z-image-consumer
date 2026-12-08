@@ -239,6 +239,13 @@ class LeastAtEverySize(unittest.TestCase):
         engine = test_least_preset.performance_pack_engine()
         self.addCleanup(shutil.rmtree, engine.root, True)
         self.assertEqual(engine.allowed["dit"], {"convrot"})
+        # Without a runtime the planner counts the process's RSS (external review 5, P1-1):
+        # a server starts at about 1 GiB, not at the RSS of this test process, which the
+        # suite's earlier tests can take to several GiB (a 6 GiB RSS fails these sizes at
+        # 8 GiB of RAM; found on the laptop's Windows run).
+        rss = mock.patch.object(engine_module, "_rss_gib", return_value=1.0)
+        rss.start()
+        self.addCleanup(rss.stop)
         app = server.App.__new__(server.App)
         app.engine = engine
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler)

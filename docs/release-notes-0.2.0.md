@@ -228,6 +228,13 @@ An external review of 3128fe4 by Codex found these in the web page; its other fi
 - **Two timing statements narrowed.** The README's 22.1 s first image after the install-time compile is labelled as a run from before the warm-up at start (now 18.0 s against 15.1 s). The VAST's −4% after the prompt fix is a median, with a range of −10% to +1%, not "within 4%".
 - **Tests and controls.** `tests/test_ui_page.py` now also runs the page's script in Node (`tests/page_harness.js`: a small fake DOM and a fake server whose answers are held and released): *Lightest* and *Fastest* answered late, the button and Ctrl+Enter tried at every step; the fix's rounding; a saved budget in setup mode and once measured. Without Node these are skipped, and the text checks of the same rules still run. Negative controls X5-U1–X5-U6 bring each fix back.
 
+## Checked on the laptop after external review 5
+
+- **The record's lock.** `models compile` from a terminal while the server's Compile now ran was refused with "another z-image-consumer is compiling" after its 10 s wait for the lock.
+- **Ctrl+C during Compile now.** The server said "stopping the models' task" and exited in 1.7 s, with nothing left of its process tree (the compile and its workers). The interrupted compile left the record *missing*, not *Compiled*. A full compile then took 33 s, and a second one said there was nothing to do.
+- **Tests.** `StopTheManager` (`taskkill`), and the negative controls X5 and CX-E4 (30/30), pass on Windows.
+- **A test that read the RSS of its own process.** Since review 5 the planner counts the process's RSS when there is no runtime yet. `LeastAtEverySize` planned with whatever the suite's earlier tests had left in the test process: on Windows, after the GPU tests, its minimum VRAM no longer fit at 8 GiB of RAM. It now plans with a 1 GiB process, as a server starts.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
