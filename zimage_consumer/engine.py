@@ -39,6 +39,7 @@ import numpy as np
 import torch
 
 from . import budget, models
+from .precompile import GRAPHS, versions
 
 STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
 GUIDANCE = 0.0
@@ -349,17 +350,10 @@ class Engine:
 
     def compiled_cached(self):
         """The graphs the inductor's cache on disk holds for this PyTorch and Triton."""
-        from . import triton_setup
-        try:
-            record = json.loads((self.compile_dir / "graphs.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return set()
-        if (record.get("torch"), record.get("triton")) != (triton_setup.torch_version(), _triton_version()):
-            return set()
-        return {tokens for tokens in record.get("graphs", []) if type(tokens) is int}
+        from .precompile import cached_graphs
+        return cached_graphs(self.compile_dir)
 
     def _remember_compiled(self, keys):
-        from . import triton_setup
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
@@ -368,9 +362,10 @@ class Engine:
         graphs = self.compiled_cached() | self.compiled_keys
         try:
             self.compile_dir.mkdir(parents=True, exist_ok=True)
-            path = self.compile_dir / "graphs.json"
+            path = self.compile_dir / GRAPHS
             temporary = path.with_name(path.name + ".tmp")
-            temporary.write_text(json.dumps({"torch": triton_setup.torch_version(), "triton": _triton_version(),
+            torch_version, triton_version = versions()
+            temporary.write_text(json.dumps({"torch": torch_version, "triton": triton_version,
                                              "graphs": sorted(graphs)}), encoding="utf-8")
             os.replace(temporary, path)
         except OSError:
@@ -845,12 +840,6 @@ class Engine:
         self.encoded.clear()
         gc.collect()
         torch.cuda.empty_cache()
-
-
-def _triton_version():
-    from . import triton_setup
-    found = triton_setup.triton_version()
-    return found[1] if found else None
 
 
 def _memory_report(report, rss):

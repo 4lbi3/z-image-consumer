@@ -9,9 +9,9 @@ runtime's hooks bind each block's parameters to views of a GPU slot (or a reside
 buffer) just before the block runs, and release the slot after. Only the block's
 computation changes. Its ``forward`` is replaced by a call of ONE compiled function,
 shared by all the blocks, that takes the block's weights as explicit arguments, so
-the compiled graph depends only on shapes and dtypes: one graph per token count
-(about two per image size: the layers, and the noise refiners that see only the image
-tokens), never one per block. The hooks, the loader thread and the slot events stay
+the compiled graph depends only on shapes and dtypes, never on the block. Its token
+dimension is dynamic (``mark_tokens``): one graph serves the layers and the noise
+refiners (which see only the image tokens) of every image size and caption length. The hooks, the loader thread and the slot events stay
 eager and unchanged: the compiled kernels run on the compute stream between the
 acquire (which waits for the slot's copy) and the release (which records when the
 compute is done with the slot).
@@ -48,6 +48,7 @@ CUDA graphs are off (the default mode, not ``reduce-overhead``): a graph would f
 the addresses of the weights, and they change with every slot.
 """
 
+import logging
 import time
 
 import torch
@@ -60,6 +61,11 @@ INT8_LINEARS = ("attention.to_q", "attention.to_k", "attention.to_v", "attention
 # Every tensor the block's computation reads, in the compiled function's argument order.
 NORMS = ("attention_norm1", "attention.norm_q", "attention.norm_k", "attention_norm2", "ffn_norm1", "ffn_norm2")
 MIN_ROWS = 32  # torch._int_mm needs more than 16 rows
+# The token counts one dynamic graph serves (``CompiledBlocks(dynamic=True)``): from
+# MIN_ROWS to MAX_TOKENS (2048² is 16384 image tokens, plus 512 caption tokens). The bound
+# lets inductor prove that every index fits in 32 bits (its widest tensor is the feed
+# forward's, MAX_TOKENS x 10240), as it does for a static graph.
+MAX_TOKENS = 32768
 
 
 def _owner(module, dotted):
@@ -514,6 +520,47 @@ def sage_attention():
     return attend
 
 
+# Inductor's warnings that say nothing wrong about these blocks, kept out of the server's
+# console (start.bat's window): on a GPU with fewer than 68 SMs (the laptop's has 30),
+# inductor warns at every graph that max_autotune_gemm is off. It keeps cuBLAS for the
+# bf16 GEMMs, and ConvRot's int8 products are torch._int_mm anyway.
+QUIET_WARNINGS = ("Not enough SMs to use max_autotune_gemm",)
+
+
+class _Quiet(logging.Filter):
+    """Drops the warnings of ``QUIET_WARNINGS``, each logged once at INFO instead."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen = set()
+
+    def filter(self, record):
+        message = record.getMessage()
+        for text in QUIET_WARNINGS:
+            if text in message:
+                if text not in self.seen:
+                    self.seen.add(text)
+                    logging.getLogger("zimage_consumer").info("inductor (harmless here): %s", message)
+                return False
+        return True
+
+
+def quiet_inductor():
+    """Installs the filter on inductor's logger (once)."""
+    logger = logging.getLogger("torch._inductor.utils")
+    if not any(isinstance(f, _Quiet) for f in logger.filters):
+        logger.addFilter(_Quiet())
+
+
+def mark_tokens(x, freqs):
+    """The token dimension of a block's inputs marked dynamic for dynamo, from MIN_ROWS
+    to MAX_TOKENS: the compiled graph then serves every token count in that range."""
+    import torch._dynamo
+    torch._dynamo.mark_dynamic(x, 1, min=MIN_ROWS, max=MAX_TOKENS)
+    if freqs is not None:
+        torch._dynamo.mark_dynamic(freqs, 1, min=MIN_ROWS, max=MAX_TOKENS)
+
+
 class CompiledBlocks:
     """One compiled block function for every modulated transformer block of a model.
 
@@ -543,7 +590,7 @@ class CompiledBlocks:
 
     def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
                  simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0,
-                 act_group=0, rotate=0, kitchen=False):
+                 act_group=0, rotate=0, kitchen=False, dynamic=True):
         if mode not in MODES:
             raise ValueError(mode)
         if (simulate or probe) and mode != "w8a8":
@@ -553,6 +600,9 @@ class CompiledBlocks:
         self.rotate = rotate  # the file's rotation (docs/convrot.md)
         self.kitchen = kitchen  # comfy-kitchen's fused ConvRot Linear (optional)
         self.recompile_limit = recompile_limit
+        # One graph for every token count (the token dimension marked dynamic), or one per
+        # token count (``dynamic=False``, 0.2.0 before its prompt fix).
+        self.dynamic = dynamic
         self.policy = policy or (lambda name, linear: mode == "w8a8")
         self.simulate, self.smoothing, self.probe, self.calibrate = simulate, smoothing or {}, probe, calibrate
         # Decomposed w2: block name -> outlier channels (simulate), or their count in the file.
@@ -572,6 +622,10 @@ class CompiledBlocks:
         self.amax = {}  # block name -> group -> per-channel maxima
         self._device_scales = {}
         self._current = None
+        # ``keep_inputs``: the last compiled call's inputs are kept (``last_inputs``), so
+        # that ``check_tokens`` can call the same graph at other token counts.
+        self.keep_inputs = False
+        self.last_inputs = None
 
     def prepare(self, blocks):
         if self.mode != "w8a8" or self.simulate:
@@ -597,6 +651,7 @@ class CompiledBlocks:
         import torch._dynamo
         from torch._inductor.compile_fx import compile_fx
 
+        quiet_inductor()
         torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, self.recompile_limit)
         torch._dynamo.config.accumulated_recompile_limit = max(
             torch._dynamo.config.accumulated_recompile_limit, 8 * self.recompile_limit)
@@ -694,8 +749,12 @@ class CompiledBlocks:
         started = time.perf_counter()
         if self.real_rope and freqs_cis is not None and freqs_cis.is_complex():
             freqs_cis = torch.view_as_real(freqs_cis)  # a view, outside the graph: no complex input
+        if self.dynamic:
+            mark_tokens(x, freqs_cis)
         tensors = self.tensors(block)
         self.patterns.add(tuple(t is None for t in tensors[9::2]))
+        if self.keep_inputs:
+            self.last_inputs = (x, attn_mask, freqs_cis, adaln_input, tensors)
         try:
             out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
         except torch.OutOfMemoryError:
@@ -718,6 +777,48 @@ class CompiledBlocks:
             torch.cuda.synchronize()
             self.seconds += time.perf_counter() - started
         return out
+
+    def copy_kept_inputs(self):
+        """The kept inputs replaced by copies of their own, so that the runtime's buffers
+        they are views of can be freed. Each copy keeps what dynamo guards besides the
+        shapes: its type (a weight bound as a Parameter stays one) and whether it is an
+        inference tensor (made in inference mode, as the pipeline's activations are)."""
+        def copy(t):
+            if t is None:
+                return None
+            with torch.inference_mode(t.is_inference()):
+                c = t.clone()
+                if isinstance(t, torch.nn.Parameter):
+                    c = torch.nn.Parameter(c, requires_grad=t.requires_grad)
+            return c
+
+        x, attn_mask, freqs, adaln_input, tensors = self.last_inputs
+        self.last_inputs = (copy(x), copy(attn_mask), copy(freqs), copy(adaln_input), [copy(t) for t in tensors])
+
+    def check_tokens(self, counts):
+        """Call the compiled function at each of ``counts`` tokens, with inputs laid out as
+        the last compiled call's (``keep_inputs``; zeros for the token dimension's inputs,
+        the same weights): a count the graph does not serve compiles here, not at an image.
+        Returns the graphs compiled (0 when one dynamic graph serves them all)."""
+        if self.last_inputs is None:
+            raise RuntimeError("no compiled call kept: set keep_inputs before an image")
+        x, attn_mask, freqs, adaln_input, tensors = self.last_inputs
+        if attn_mask is not None:
+            raise NotImplementedError("an attention mask follows the token count: not checked")
+        before = self.compiles
+        with torch.inference_mode():
+            for count in counts:
+                with torch.inference_mode(x.is_inference()):  # as the kept input was made
+                    x_new = x.new_zeros((x.shape[0], count, *x.shape[2:]))
+                with torch.inference_mode(freqs is not None and freqs.is_inference()):
+                    freqs_new = None if freqs is None else freqs.new_zeros((freqs.shape[0], count, *freqs.shape[2:]))
+                if self.dynamic:
+                    mark_tokens(x_new, freqs_new)
+                self.function(x_new, None, freqs_new, adaln_input, *tensors)
+                del x_new, freqs_new
+        if x.is_cuda:
+            torch.cuda.synchronize()
+        return self.compiles - before
 
     def _observe(self, group, x):
         amax = x.detach().abs().reshape(-1, x.shape[-1]).amax(dim=0).float()

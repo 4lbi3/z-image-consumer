@@ -29,8 +29,13 @@ Files on disk:
   before it will write (less what partial files already hold) and ``models.KEEP_FREE``
   more, or the task is refused; the check runs again when it starts.
 
-The conversions, the bf16 cast, the ConvRot import, the Triton test and the measure do
-not run beside an image: the server sets ``Manager.exclusive`` (``App.exclusive``). The
+Once Triton is checked, ConvRot's compiled blocks are compiled (``precompile``, in a
+subprocess, after the measure): the user's first image then loads the graph from the
+inductor's cache instead of compiling it. The same task runs alone from the page or the
+command line, after a failure or a cancel, or when PyTorch or Triton changed.
+
+The conversions, the bf16 cast, the ConvRot import, the Triton test, the measure and the
+compile do not run beside an image: the server sets ``Manager.exclusive`` (``App.exclusive``). The
 RAM-heavy steps (conversions, cast, import) and the GPU ones also drop the engine's
 runtime first: its pinned RAM cache cannot be paged out. The bf16 cast runs in a process
 of its own (tools/cast_bf16.py), one tensor at a time, so that Cancel stops it at once.
@@ -84,7 +89,7 @@ class Task:
 
     def __init__(self, kind, target, components=()):
         self.id = next(self.ids)
-        self.kind = kind  # install, verify, triton, calibrate
+        self.kind = kind  # install, verify, triton, calibrate, compile
         self.target = target
         self.components = list(components)
         self.status = "queued"  # running, done, failed, cancelled
@@ -96,6 +101,9 @@ class Task:
         self.file_done = self.file_total = 0
         self.started = self.finished = None
         self.error = None
+        self.estimate_s = None  # the compile's: its plan's seconds, once known
+        self.compile_started = None  # when its compile phase began
+        self.note = None  # what the page says of a task that ended well but not fully (a compile failed)
         self.checked = set()  # files whose bytes this task hashed (downloaded, cast, recorded)
         self.digests = {}  # path: SHA-256 of a file made here, hashed and checked in this task
         self.log = deque(maxlen=40)
@@ -137,6 +145,9 @@ class Task:
                 "done_bytes": self.done_bytes, "total_bytes": self.total_bytes, "file_done": self.file_done,
                 "file_total": self.file_total, "speed_Bps": round(speed) if speed else None,
                 "eta_s": round(left / speed) if speed and left > 0 else None, "error": self.error,
+                "estimate_s": self.estimate_s, "note": self.note,
+                "compile_elapsed": (round((self.finished or time.monotonic()) - self.compile_started, 1)
+                                    if self.compile_started else None),
                 "log": list(self.log)[-8:],
                 "elapsed": round((self.finished or time.monotonic()) - self.started, 1) if self.started else None}
 
@@ -202,7 +213,27 @@ class Manager:
                      "queue": [t.state() for t in self.queue], "recent": [t.state() for t in self.recent]}
         return {**self.summary(), **tasks, "version": self.version,
                 "triton": triton_setup.state(self.registry.records().get("triton")),
+                "compile": self.compile_state(),
                 "profile": self.profile.is_file(), "free_bytes": self.free_bytes()}
+
+    def compile_state(self):
+        """ConvRot's compiled blocks on this computer: ``compiled``, ``stale`` (PyTorch or
+        Triton changed since), ``missing``; ``needed`` when ConvRot and Triton are ready
+        and the graph is not compiled for them; ``error`` of the last compile that failed."""
+        from . import precompile
+        state = precompile.state(self.compile_dir)
+        try:
+            ready = self.registry.available("transformer-convrot") and self.registry.triton_ok()
+        except ValueError:  # a registry without ConvRot (the tests' own components)
+            ready = False
+        record = self.registry.records().get("compile") or {}
+        return {"state": state, "needed": bool(ready and state != "compiled"), "ready": bool(ready),
+                "error": record.get("error") if state != "compiled" else None,
+                "seconds": record.get("seconds") if state == "compiled" else None}
+
+    @property
+    def compile_dir(self):
+        return self.registry.root / COMPILE_DIR
 
     def free_bytes(self):
         path = self.registry.root.resolve()
@@ -269,6 +300,16 @@ class Manager:
         triton_setup.pin()  # ValueError: no pin for this PyTorch
         return self._enqueue(Task("triton", "triton"))
 
+    def precompile(self):
+        """Compile ConvRot's blocks for this GPU, PyTorch and Triton (``zimage_consumer.precompile``)."""
+        if not self.registry.available("transformer-convrot"):
+            raise Refused("ConvRot's transformer is not installed")
+        if not self.registry.triton_ok():
+            raise Refused("Triton is not checked with this PyTorch: install and check it first")
+        if not self.profile.is_file():
+            raise Refused("this computer is not measured yet: the compile plans an image")
+        return self._enqueue(Task("compile", "transformer-convrot"))
+
     def calibrate(self):
         if "base" not in self.registry.installed():
             raise Refused("the base files are not installed")
@@ -334,7 +375,7 @@ class Manager:
             status, error_text = "done", None
             try:
                 {"install": self._install_all, "verify": self._verify, "triton": self._triton,
-                 "calibrate": self._calibrate}[task.kind](task)
+                 "calibrate": self._calibrate, "compile": self._precompile}[task.kind](task)
             except (Cancelled, InterruptedError):
                 status = "cancelled"
             except (Refused, VerifyError) as error:
@@ -1018,9 +1059,9 @@ class Manager:
 
     # ---- subprocesses ----
 
-    def _run(self, task, command, timeout=None):
+    def _run(self, task, command, timeout=None, on_line=None):
         """A tool, its output in the task's log; stopped on cancel, and after ``timeout``
-        seconds (Refused)."""
+        seconds (Refused). ``on_line(line)``: each line of its output, as it comes."""
         task.log.append("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(command)))
         self.changed()
         environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
@@ -1035,12 +1076,18 @@ class Manager:
             with process.stdout:
                 for line in process.stdout:
                     task.log.append(line.rstrip())
+                    if on_line is not None:
+                        try:
+                            on_line(line)
+                        except Exception:
+                            pass
                     self.changed()
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         deadline = None if timeout is None else time.monotonic() + timeout
-        name = Path(command[1]).name if len(command) > 1 else command[0]
+        name = (command[2] if len(command) > 2 and command[1] == "-m" else
+                Path(command[1]).name if len(command) > 1 else command[0])
 
         def stop():
             _stop_tree(process)
@@ -1117,6 +1164,40 @@ class Manager:
                                      str(self.profile), "--convrot-only"], timeout=self.triton_seconds)
                 except Refused as error:  # Triton works: only the estimate stays
                     task.log.append(f"ConvRot's block not measured: {error}")
+        # Then the compile, so that the first image does not pay it. A failure leaves
+        # Triton checked and ConvRot usable: its first image compiles, as before.
+        if self.profile.is_file() and self.registry.available("transformer-convrot"):
+            try:
+                self._precompile(task)
+            except Refused as error:
+                task.note = (f"ConvRot is ready, but compiling it failed ({error}): its first image compiles it "
+                             "instead (about 10 s more). Compile again from Models.")
+
+    def _precompile(self, task):
+        """``python -m zimage_consumer.precompile``: one ConvRot image, then every size's
+        token counts checked. Its result is recorded (``compile``), its failure raised."""
+        task.phase = "compile"
+        task.compile_started = time.monotonic()
+        self.changed()
+
+        def line(text):
+            event = json.loads(text)
+            if "estimate_s" in event:
+                task.estimate_s = event["estimate_s"]
+            if event.get("done") or event.get("error"):
+                result.update(event)
+
+        result = {}
+        with self._exclusive(task, drop=True):
+            task.phase = "compile"
+            try:
+                self._run(task, [self.python, "-m", "zimage_consumer.precompile", str(self.registry.snapshot),
+                                 str(self.profile)], timeout=self.triton_seconds, on_line=line)
+            except Refused as error:
+                self.registry.record("compile", ok=False, error=result.get("error") or str(error),
+                                     checked=models._now())
+                raise Refused(result.get("error") or str(error)) from error
+        self.registry.record("compile", ok=True, error=None, seconds=result.get("seconds"), checked=models._now())
 
     def _calibration_weights(self):
         """A transformer to read for the disk's speed: the bf16 one, or any installed."""
@@ -1144,6 +1225,7 @@ class Manager:
 
 
 _try_lock, _unlock = models.try_lock, models.unlock
+COMPILE_DIR = ".zic-compile"  # beside the models, as the engine keeps it (Engine.compile_dir)
 
 
 def _unlink(path, tries=50):

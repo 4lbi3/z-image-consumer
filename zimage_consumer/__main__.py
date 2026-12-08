@@ -4,7 +4,7 @@
     generate PROMPT   plan and run images, save them as PNG (several prompts and seeds:
                       run in groups that read the weights once, docs/multi-image.md)
     serve             the local web UI (http://127.0.0.1:7860); it also downloads the models
-    models            the models: list, install, verify (docs/models.md)
+    models            the models: list, install, verify, compile (docs/models.md)
 
 ``generate`` needs the weights and a profile of this machine (``tools/calibrate.py``);
 ``serve`` starts without them and installs them from the page. Without ``--vram`` and
@@ -192,7 +192,7 @@ def serve(args):
 
 def models_command(args):
     from . import models
-    from .downloads import Manager, Refused
+    from .downloads import Manager
     manager = Manager(args.models)
     if args.action == "list":
         summary = manager.registry.summary()
@@ -204,15 +204,44 @@ def models_command(args):
             print(f"{name} mode: {'ready' if pack['ready'] else 'not ready'}; to install: {todo} "
                   f"({pack['download_bytes'] / models.GB:.1f} GB to download)")
         return
+    if args.action == "compile":
+        _run_task(manager, manager.precompile)
+        return
+    performance = args.action == "install" and args.target in ("pack:performance", "transformer-convrot")
+    # Installed already: the compile may still be missing (a cancel, an upgrade).
+    _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
+              already_ok=performance)
+    if performance:
+        state = manager.compile_state()
+        if state["needed"]:
+            print("Compiling ConvRot's blocks for this GPU, so that the first image does not (about a minute):")
+            _run_task(manager, manager.precompile)
+        elif not state["ready"] and manager.registry.available("transformer-convrot"):
+            print("ConvRot needs Triton: install and check it in the page's Models panel. That also compiles "
+                  "ConvRot for this GPU; or then run: python -m zimage_consumer models compile")
+
+
+def _run_task(manager, ask, *arguments, already_ok=False):
+    """Ask for a task, show its progress until it ends; exit with its error if it failed
+    (``already_ok``: not when it was refused as already installed)."""
+    from . import models
+    from .downloads import Refused
     try:
-        task = manager.install(args.target) if args.action == "install" else manager.verify(args.target)
+        task = ask(*arguments)
     except (Refused, ValueError) as error:
+        if already_ok and str(error) == "already installed":
+            print("already installed")
+            return
         sys.exit(str(error))
     try:
         while not manager.wait(task, timeout=1.0):
             state = task.state()
             done, total = state["done_bytes"], state["total_bytes"]
             speed = f"  {state['speed_Bps'] / 1e6:.0f} MB/s" if state["speed_Bps"] else ""
+            if state["phase"] == "compile":
+                estimate = f" of about {state['estimate_s']:.0f} s" if state["estimate_s"] else ""
+                print(f"\r  compiling {state['compile_elapsed'] or 0:.0f} s{estimate}   ", end="", flush=True)
+                continue
             print(f"\r  {state['component'] or ''} {state['phase'] or ''} "
                   f"{done / models.GB:.2f}/{total / models.GB:.2f} GB{speed}   ", end="", flush=True)
     except KeyboardInterrupt:
@@ -221,7 +250,7 @@ def models_command(args):
     print()
     if task.status != "done":
         sys.exit(f"{task.status}: {task.error or ''}")
-    print("done")
+    print(task.note or "done")
 
 
 def main(argv=None):
@@ -261,14 +290,14 @@ def main(argv=None):
     _common(s)
     s.set_defaults(run=serve)
 
-    m = commands.add_parser("models", help="the models: list, install or verify (docs/models.md)")
-    m.add_argument("action", choices=["list", "install", "verify"])
+    m = commands.add_parser("models", help="the models: list, install, verify or compile (docs/models.md)")
+    m.add_argument("action", choices=["list", "install", "verify", "compile"])
     m.add_argument("target", nargs="?", help="a component id, or pack:exact / pack:performance")
     m.add_argument("--models", type=Path, default=Path("models"), help="the models directory")
     m.set_defaults(run=models_command)
 
     args = parser.parse_args(argv)
-    if args.command == "models" and args.action != "list" and not args.target:
+    if args.command == "models" and args.action not in ("list", "compile") and not args.target:
         parser.error("install and verify need a target")
     args.run(args)
 

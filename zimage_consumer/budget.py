@@ -25,9 +25,10 @@ The performance mode also chooses a *profile*: the transformer in bf16, in FP8
 the text encoder in bf16 or FP8, the step cache (step 7 reuses the residual of step 6,
 docs/step-cache.md), the VAE decode full frame or in tiles. These change the image. A
 profile that loses more is taken only when it saves enough time (``LOSS_PRICE``) or
-when nothing else fits. ConvRot's compiled blocks are compiled once per token count in
-a process (``Machine.compile_s``, or ``compile_cached_s`` from the inductor's cache on
-disk): the first image of a size pays for it (docs/performance.md).
+when nothing else fits. ConvRot's compiled blocks are one graph for every token count
+(``compile_keys``), compiled once in a process (``Machine.compile_s``, or
+``compile_cached_s`` from the inductor's cache on disk): the first ConvRot image of a
+process pays for it, whatever its size and prompt (docs/performance.md).
 
 Both modes also choose between the bf16 weights and their compressed copy
 (``tools/convert_lossless.py``, docs/compression.md) when it is there: exact, so the
@@ -110,10 +111,15 @@ CONVROT_BLOCK_RATIO = 0.48
 # reserved but unallocated, and the second 1024² image after a wide one ran out of
 # memory with the eager activation reserve alone (docs/performance.md#memory).
 COMPILED_RESERVE_MIB_PER_TOKEN = 0.06
-# A compile serves every later image of its size in the process (and in later processes,
+# The compile serves every later ConvRot image in the process (and in later processes,
 # from the inductor's cache on disk): the ranking charges this share of it to the image
 # that pays it; the predicted time counts all of it.
 COMPILE_SHARE = 0.25
+# The one graph of ConvRot's compiled blocks: its token dimension is dynamic
+# (compiled.CompiledBlocks, ``dynamic=True``), so every size and caption length runs it.
+# 0.2.0 before its prompt fix compiled one graph per token count, keyed by that count;
+# such integer keys in a record of compiled graphs are no longer this graph.
+COMPILED_GRAPH = "blocks-dynamic"
 
 
 def _round_up(value, multiple):
@@ -139,12 +145,12 @@ def compiled_reserve(tokens, compiled):
 
 
 def compile_keys(width, height, caption_tokens=CAPTION_TOKENS):
-    """The graphs ConvRot's compiled blocks need for one image, by token count: the noise
-    refiners run on the image tokens, the main layers on the image and caption tokens.
-    All blocks share one compiled function, so a token count is one graph whichever
-    blocks run it (the wide 1344x768's layers, 4096 tokens, reuse 1024²'s noise graph)."""
-    image = _round_up((height // 16) * (width // 16), SEQ_MULTI_OF)
-    return {image, dit_tokens(width, height, caption_tokens)}
+    """The graphs ConvRot's compiled blocks need for one image: the same one for every
+    size and caption length. All blocks share one compiled function, and its token
+    dimension is dynamic (from ``compiled.MIN_ROWS`` to ``compiled.MAX_TOKENS``): the noise
+    refiners on the image tokens and the main layers on the image and caption tokens run
+    the same graph. The arguments stay for the callers (and to say what does not matter)."""
+    return {COMPILED_GRAPH}
 
 
 TEXT_RESERVE = 192 * MiB  # text encoder activations and its 36 kept hidden states, prompts up to 512 tokens
@@ -439,8 +445,9 @@ class Machine:
     rebuild_s: float = 3.0  # performance mode: building the runtime again with other weights
     # ConvRot's compiled block (docs/convrot.md): a*tokens + b*tokens^2 seconds, measured by
     # tools/calibrate.py with Triton and the ConvRot weights; 0: CONVROT_BLOCK_RATIO times
-    # the bf16 block. One compile per token count and process: compile_s with an empty
-    # inductor cache, compile_cached_s when the cache on disk already has the graph.
+    # the bf16 block. One compile per process, one graph for every token count
+    # (``compile_keys``): compile_s with an empty inductor cache, compile_cached_s when the
+    # cache on disk already has the graph.
     convrot_block_a: float = 0.0
     convrot_block_b: float = 0.0
     compile_s: float = 12.0
@@ -823,9 +830,9 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
     Performance mode only:
     - ``convrot``: an inventory whose transformer is ConvRot's int8 (``compiled``), run
       by compiled blocks. Its block time is ``Machine.convrot_block_seconds``. The
-      graphs an image needs (``compile_keys``) that are not in ``compiled`` (this
-      process's) cost ``Machine.compile_s`` each, or ``compile_cached_s`` when in
-      ``compiled_cached`` (the inductor's cache on disk): ``seconds["compile"]``.
+      graph an image needs (``compile_keys``: one for every size and prompt), when not in
+      ``compiled`` (this process's), costs ``Machine.compile_s``, or ``compile_cached_s``
+      when in ``compiled_cached`` (the inductor's cache on disk): ``seconds["compile"]``.
     - ``step_cache``: also plan each profile with the step cache (``STEP_CACHE_STEPS``),
       for one image only (a group refuses it).
     - ConvRot, like the step cache, is planned for one image only: a group of images

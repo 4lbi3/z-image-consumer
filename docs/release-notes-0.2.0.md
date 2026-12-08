@@ -7,7 +7,7 @@ December 2026. What changed since [0.1.0](../README.md#roadmap). The exact mode 
 - **The planner chooses the streaming slots.** The transformer used to stream through 3 slots. The planner now tries 3, 2 and 1 under the same VRAM budget and takes fewer only when they are predicted faster by more than 2% + 0.2 s. On the laptop's profile that is up to 7.1% faster, where the disk is the limit ([budget.md](budget.md#streaming-slots)).
 - **Groups of images.** Several images of one request run together, and each streamed block is read once per step for the whole group. Every image keeps its exact bits. On the laptop, eight 512² images with 4 GiB of RAM are estimated at 60 s instead of 289 s. `--group` sets the size, or the planner chooses it, up to 8 ([multi-image.md](multi-image.md)).
 - **DF11 lossless weights.** This is an optional copy of the transformer, 12.31 GB → 8.27 GB, that the GPU decodes into the same bytes. The planner plans each image with both copies and takes the faster. Both are exact. It is up to 32% faster at 512² on the VAST, and level at 1024² ([compression.md](compression.md)). The model manager makes the copy locally (`--lossless-dir`, `--no-lossless`).
-- **ConvRot's int8 transformer** in the performance mode. This is Comfy-Org's W8A8 file with 256-channel Hadamard rotations, imported into our layout. All of its blocks run through one `torch.compile` function, and it needs Triton. It gives 26.7 dB / SSIM 0.930 against exact on 8 items, where FP8 gives 23.7 / 0.870 ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). The first image of each size pays its compile. The inductor's cache on disk serves later processes.
+- **ConvRot's int8 transformer** in the performance mode. This is Comfy-Org's W8A8 file with 256-channel Hadamard rotations, imported into our layout. All of its blocks run through one `torch.compile` function, and it needs Triton. It gives 26.7 dB / SSIM 0.930 against exact on 8 items, where FP8 gives 23.7 / 0.870 ([convrot.md](convrot.md), [performance.md](performance.md#profiles)). One compiled graph serves every size and prompt, and the Models panel compiles it at install time, so no image waits for a compile ([a new prompt never compiles](#a-new-prompt-never-compiles)). The inductor's cache on disk serves every later process.
 - **The step cache** in the performance mode. Step 7 skips the 30 main layers and reuses step 6's residual: 33.7 dB alone, 25.5 dB with ConvRot. The planner takes it only when the time it saves pays its loss ([step-cache.md](step-cache.md), [convrot-step-cache.md](convrot-step-cache.md)).
 - **The model manager.** The page's Models panel downloads, checks and converts the models per mode:
   - the exact pack is 32.8 GB to download;
@@ -114,6 +114,26 @@ The page's request panel was long: on the laptop's screen Generate was below the
 
 `/api` is unchanged. `tests/test_ui_page.py` checks that the page shows the profile's name only as a tooltip, that every element the script reads is in the page, that the details are inside Advanced settings, and that the preview plans without CUDA and refuses images; three negative controls (UI1–UI3) put each regression back.
 
+## A new prompt never compiles
+
+After the third re-review, the user's first test of the candidate on the laptop found 1024² images of 23.8 and 42.3 s where 15 s was expected. The cause was ConvRot's compile: one graph per token count. Captions are padded to 32 tokens, so each new caption-length bucket compiled a graph for about 10 s, and a process's first image compiled two. Dynamo's logs on the old code showed no other cause: the only guard that failed was the token count, and there was no graph break ([evidence](evidence/prompt-graphs/README.md)).
+
+- **One graph for every size and prompt.** The compiled blocks mark their token dimension dynamic, from 32 to 32768 tokens. That range covers 2048² with a 512-token prompt and keeps 32-bit indices. The planner prices one graph (`budget.COMPILED_GRAPH`), compiled or loaded once per process.
+  - On the VAST, 40 images over 3 sizes and caption buckets from 32 to 512 tokens compiled once in all.
+  - Warm, the dynamic graph is 0.6–1.1% slower than the static one on the laptop (A/B/A, same prompts) and 1.4% per block on the VAST.
+  - The 8-item quality is unchanged within noise: 24.21 dB / 0.879 against 23.79 / 0.876 with the old code under the same conditions.
+  - Fixed caption padding was rejected: it needs an attention mask that moves attention off flash, and 9% more tokens at 1024² ([performance.md](performance.md#before-the-prompt-fix-one-graph-per-token-count)).
+- **Compiled at install time.** After Triton's check, the Models panel compiles the graph in a subprocess, with progress and its own estimate: 46.8 s on the laptop, 28.2 s on the VAST. The subprocess makes one 512² image, then calls the graph at the token counts of all 11 preset sizes and of the custom extremes; none may compile another graph.
+  - "Compiled for this GPU" in the panel offers it again when it was cancelled, failed or is out of date after a PyTorch or Triton upgrade.
+  - `python -m zimage_consumer models compile` runs it from the command line, and `models install pack:performance` runs it too once Triton is checked.
+  - If it fails, ConvRot still works: its first image compiles instead.
+  - After it, a new server's first 1024² image at 4 / 6 GiB took 22.1 s on the laptop, of which 2.9 s loaded the graph; no later image compiled ([models.md](models.md#the-compile)).
+- **Triton's FP fusion pinned.** `TRITON_DEFAULT_FP_FUSION=1` is set, unless the user set it, before Triton is imported. Triton 3.10 will change the default and with it ConvRot's pixels ([performance.md](performance.md#tritons-fp-fusion)).
+- **A quieter console.** Inductor's "Not enough SMs to use max_autotune_gemm mode", harmless on the laptop's 30-SM GPU, no longer reaches start.bat's window. It is logged once at INFO.
+- **Determinism as before.** One compile cache gives the same pixels in every process: 6 of 6 images in two processes on the laptop. Two cold compiles may still differ.
+- **Upgrading from the candidate.** Its `graphs.json` listed token counts. They are ignored, and the panel shows the compile as out of date until it runs again.
+- **Tests and controls.** CPU tests, with inductor stubbed, check that a new caption length needs no new graph and that the planner prices what the blocks compile. The manager's compile task, its record, the command line and the warning filter have tests too. Negative controls PG1–PG6 and PC1–PC9 bring each of these back.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
@@ -121,7 +141,7 @@ The page's request panel was long: on the laptop's screen Generate was below the
   - It stays outside `pyproject.toml` and `uv.lock`: use `uv sync --inexact`, which keeps it. A plain `uv sync` removes it, and the page then offers to install it again.
   - A Triton installed from the page is used after a server restart. The page says so.
 - **ConvRot's pixels depend on its compile.** Two cold compiles of the same code and weights gave two different images of hanfu-1024-s42 (`7bcd2fc2…` and `be127e1e…`). Inductor likely chooses some kernels by timing them. One compile cache always gives the same pixels, in every process. The performance mode does not promise bits ([release-fixes](evidence/release-fixes/README.md)).
-- **Compile times.** The first image of each size pays its compile: about 10 s per graph cold, 0.6 s from the disk cache. The process's start cost (2.5 s) is a default, not yet measured by `tools/calibrate.py`.
+- **Compile times.** The first ConvRot image of a process loads its graph from the disk, about 3 s on the laptop, once the install-time compile has run. Without it (skipped, failed, or out of date after an upgrade), that image compiles, about 10 s more. The process's start cost (2.5 s) is a default, not yet measured by `tools/calibrate.py`.
 - **The decode's time on a 6 GB card.** The measure fits the full-frame decode on the sizes that fit 60% of the free VRAM: on the laptop, 512² and 768² only. In the re-review's GPU check the exact decode of 1024² took 2.2 s against 0.84 s planned; the totals stayed below the plan ([evidence](evidence/rereview-fixes/README.md#two-1024-images-the-plan-against-the-measure)).
 - **Where the performance profiles were measured.** They were measured on the laptop only. The VAST was not rerun with ConvRot and the step cache. The FP8 fallback without Triton ran on the laptop in r4 (one image, 31.3 s at 4.0 / 6 GiB), not in the release-perf matrix.
 - **The model manager's layout.** The manager installs into the default layout only: `models/Z-Image-Turbo` and its `-fp8`, `-lossless` and `-convrot` siblings. With other directories, `serve` turns its installs off.
@@ -133,7 +153,7 @@ The page's request panel was long: on the laptop's screen Generate was below the
 1. `git pull`, then `uv sync --inexact`. Running `install.bat` again does the same.
 2. **Weights.** The weights that 0.1.0's `tools/fetch_weights.py` and `tools/convert_fp8.py` made are recognized as installed: nothing is downloaded again. Their files are checked against their markers and pinned digests when you click Verify.
 3. **Machine profile.** 0.1.0's `profile.json` still works. Its new fields (the ConvRot block ratio and the compile times) take defaults. For ConvRot's measured times, install Triton from the Models panel: the panel measures them after its check. Or run `tools/calibrate.py ... --convrot-only`.
-4. **Performance mode.** For ConvRot, download it from the Models panel (6.2 GB), install Triton there, and restart the server. Without it, the performance mode plans FP8 (if converted) or the exact weights, with the step cache and the tiled decode.
+4. **Performance mode.** For ConvRot, download it from the Models panel (6.2 GB), install Triton there (which also compiles ConvRot for this GPU, about a minute), and restart the server. Without it, the performance mode plans FP8 (if converted) or the exact weights, with the step cache and the tiled decode.
 5. **Command line.** New options:
    - `--group`;
    - `--lossless-dir` and `--no-lossless`;

@@ -6,13 +6,13 @@ one regression at a time is put back (the code before the fix, or its essence), 
 modules that guard it run and must fail; then the file is restored. At the end the whole
 suite must pass again in the copy. Exit status 1 when a regression goes unnoticed.
 
-usage: python tools/negative_controls.py [--no-weights] [--only NAME ...]
+usage: python tools/negative_controls.py [--no-weights] [--only NAME[,NAME...] ...]
 
 --no-weights: as from a fresh clone, without the weights and the calibrated profiles; the
 tests that need them are skipped, and every regression must still be caught.
 
---only NAME ...: only the regressions whose names start with one of these (for example
---only UI), then the whole suite.
+--only NAME ...: only the regressions whose names start with one of these, given apart or
+with commas (``--only UI`` or ``--only PG,R3-1``); the whole suite still runs at the end.
 """
 
 import os
@@ -466,6 +466,49 @@ MUTATIONS = [
      '<div class="estimate waiting" id="estimate"', '<div class="estimate waiting" id="eta"', "tests.test_ui_page"),
     ("UI3 the preview asks CUDA for the GPU's name", "tools/ui_preview.py",
      "    def info(self):\n        common =", "    def _info(self):\n        common =", "tests.test_ui_page"),
+    # PG: 0.2.0's prompt fix, one ConvRot graph for every caption length and size.
+    ("PG1 the token dimension static: one graph per caption length", "zimage_consumer/compiled.py",
+     "        if self.dynamic:\n            mark_tokens(x, freqs_cis)\n", "", "tests.test_compiled"),
+    ("PG2 the blocks static by default", "zimage_consumer/compiled.py",
+     "act_group=0, rotate=0, kitchen=False, dynamic=True):", "act_group=0, rotate=0, kitchen=False, dynamic=False):",
+     "tests.test_compiled"),
+    ("PG3 the planner prices a graph per token count", "zimage_consumer/budget.py",
+     "    return {COMPILED_GRAPH}",
+     "    image = _round_up((height // 16) * (width // 16), SEQ_MULTI_OF)\n"
+     "    return {image, dit_tokens(width, height, caption_tokens)}",
+     "tests.test_performance_profiles tests.test_compiled"),
+    ("PG4 the record of 0.2.0's static graphs taken for the dynamic one", "zimage_consumer/precompile.py",
+     "if key == budget.COMPILED_GRAPH}", "if type(key) is int or key == budget.COMPILED_GRAPH}",
+     "tests.test_performance_profiles tests.test_precompile"),
+    ("PG5 the token range short of the largest image", "zimage_consumer/compiled.py",
+     "MAX_TOKENS = 32768", "MAX_TOKENS = 16384", "tests.test_compiled"),
+    ("PG6 the token range unbounded", "zimage_consumer/compiled.py",
+     "    torch._dynamo.mark_dynamic(x, 1, min=MIN_ROWS, max=MAX_TOKENS)",
+     "    torch._dynamo.mark_dynamic(x, 1)", "tests.test_compiled"),
+    # PC: the compile at install time (zimage_consumer.precompile), Triton's FP fusion and the console.
+    ("PC1 the install-time check skips the noise refiners' token counts", "zimage_consumer/precompile.py",
+     "        counts.add(budget.dit_tokens(width, height, 0))\n", "", "tests.test_precompile"),
+    ("PC2 the install-time check skips the custom sizes' extremes", "zimage_consumer/precompile.py",
+     "EXTREMES = ((256, 256), (256, 2048), (2048, 256))", "EXTREMES = ((256, 2048),)", "tests.test_precompile"),
+    ("PC3 Triton's check ends without the compile", "zimage_consumer/downloads.py",
+     "            try:\n                self._precompile(task)\n            except Refused as error:",
+     "            try:\n                pass\n            except Refused as error:", "tests.test_precompile"),
+    ("PC4 a failed compile fails Triton's check", "zimage_consumer/downloads.py",
+     "            try:\n                self._precompile(task)\n            except Refused as error:",
+     "            try:\n                self._precompile(task)\n            except KeyError as error:",
+     "tests.test_precompile"),
+    ("PC5 a compile for another PyTorch or Triton taken as this one's", "zimage_consumer/precompile.py",
+     "    if (record.get(\"torch\"), record.get(\"triton\")) != versions():\n        return set()\n", "",
+     "tests.test_precompile tests.test_performance_profiles"),
+    ("PC6 the check with one graph per token count not seen", "zimage_consumer/compiled.py",
+     "        return self.compiles - before\n", "        return 0\n", "tests.test_compiled"),
+    ("PC7 Triton's FP fusion left to Triton's default", "zimage_consumer/__init__.py",
+     'os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")', "", "tests.test_precompile"),
+    ("PC8 every inductor warning kept off the console", "zimage_consumer/compiled.py",
+     "        for text in QUIET_WARNINGS:\n            if text in message:\n",
+     "        for text in QUIET_WARNINGS:\n            if True:\n", "tests.test_precompile"),
+    ("PC9 the check's copies lose the weights' Parameter type", "zimage_consumer/compiled.py",
+     "                if isinstance(t, torch.nn.Parameter):\n", "                if False:\n", "tests.test_compiled"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
@@ -494,8 +537,15 @@ def unlink(link_path):
 
 def main():
     weights = "--no-weights" not in sys.argv[1:]
-    only = sys.argv[sys.argv.index("--only") + 1:] if "--only" in sys.argv else None
-    mutations = [m for m in MUTATIONS if only is None or m[0].startswith(tuple(only))]
+    only = None
+    if "--only" in sys.argv[1:]:
+        names = []
+        for arg in sys.argv[sys.argv.index("--only") + 1:]:
+            if arg.startswith("--"):
+                break
+            names += [name for name in arg.split(",") if name]
+        only = tuple(names)
+    mutations = [m for m in MUTATIONS if only is None or m[0].startswith(only)]
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
         for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
