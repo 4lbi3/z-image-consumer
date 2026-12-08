@@ -641,11 +641,15 @@ MUTATIONS = [
      "  else if (settings.vram === null || settings.ram === null)\n",
      "  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)\n",
      "tests.test_ui_page"),
+    # CX-U3 and U4 retargeted by external review 6 (the page's one rule): the preset still
+    # chosen is what keeps a late free memory from a newer budget.
     ("CX-U3 a preset's late answer applied over a newer budget", "zimage_consumer/ui/index.html",
-     "    if (seq !== presetSeq) return;  // the budget was changed meanwhile: the newer limit stands\n", "",
-     "tests.test_ui_page"),
+     "  const mine = () => read === presetRead && settings.preset === name;",
+     "  const mine = () => read === presetRead;", "tests.test_ui_page.PageScript"),
     ("CX-U4 a budget edit leaves a pending preset valid", "zimage_consumer/ui/index.html",
-     '  if ("vram" in patch || "ram" in patch || "preset" in patch) presetSeq++;', "", "tests.test_ui_page"),
+     '$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));',
+     '$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));',
+     "tests.test_ui_page.PageScript"),
     ("CX-U5 the plan of the warm-up kept after it", "zimage_consumer/ui/index.html",
      "  if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();\n", "",
      "tests.test_ui_page"),
@@ -728,15 +732,17 @@ MUTATIONS = [
     ("X5-C14 python -m precompile runs a second copy of the module, with its own lock", "zimage_consumer/precompile.py",
      "    from zimage_consumer.precompile import main as package_main\n    sys.exit(package_main())\n",
      "    sys.exit(main())\n", "tests.test_ext5_compile.RunAsAModule"),
-    # X5-U: external review 5 (Codex, 3128fe4), the page: P1-2, P2-7, P3-1.
+    # X5-U: external review 5 (Codex, 3128fe4), the page: P1-2, P2-7, P3-1. X5-U1 to U3 were
+    # rewritten for review 6's one rule (canGenerate): PageScript runs the page and must see
+    # each in the requests sent.
     ("X5-U1 Generate enabled by a plan of other settings", "zimage_consumer/ui/index.html",
-     "  return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;\n",
-     "  return Boolean(plan);\n", "tests.test_ui_page"),
+     "  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;\n",
+     "  return Boolean(plan) && asking === 0;\n", "tests.test_ui_page.PageScript"),
     ("X5-U2 a preset's budget not waited for from its click", "zimage_consumer/ui/index.html",
-     "  presetBusy = seq; renderEstimate();\n", "", "tests.test_ui_page"),
+     '  try { defaults = await ask("/api/defaults"); }\n', '  try { defaults = await api("/api/defaults"); }\n',
+     "tests.test_ui_page.PageScript"),
     ("X5-U3 Ctrl+Enter sends what the button would not", "zimage_consumer/ui/index.html",
-     '  if ($("generate").disabled || !planCurrent()) return;', '  if ($("generate").disabled) return;',
-     "tests.test_ui_page"),
+     "  if (!canGenerate()) return;", "  if (false) return;", "tests.test_ui_page.PageScript"),
     ("X5-U4 setup mode saves the budget at start", "zimage_consumer/ui/index.html",
      "  if (!info.setup) save();\n", "  save();\n", "tests.test_ui_page"),
     ("X5-U5 setup mode lowers a saved budget to the placeholder totals", "zimage_consumer/ui/index.html",
@@ -811,6 +817,41 @@ MUTATIONS = [
     ("X6-C28 the server's stop dies with its terminal", "zimage_consumer/server.py",
      "            with contextlib.suppress(OSError):  # its terminal closed", "            with contextlib.nullcontext():  # its terminal closed",
      "tests.test_ext6_compile.StoppedOnExit"),
+    # X6-U: external review 6 (Codex, f51aaa5), the page: P1-2, P2-1, P3-1, P3-3. Each brings
+    # back a way to send what the plan on screen does not answer (or the old reason line);
+    # PageScript's table of inputs (tests/page_harness.js) must see it in the requests sent.
+    ("X6-U1 the same preset chosen again keeps the plan on screen", "zimage_consumer/ui/index.html",
+     "function change(patch, replan = true, delay = 120) {\n  Object.assign(settings, patch); save();\n",
+     "function change(patch, replan = true, delay = 120) {\n"
+     "  if (Object.keys(patch).every((k) => settings[k] === patch[k])) replan = false;\n"
+     "  Object.assign(settings, patch); save();\n", "tests.test_ui_page.PageScript"),
+    ("X6-U2 an answer for older inputs applied", "zimage_consumer/ui/index.html",
+     "  if (seq !== planSeq || rev !== inputsRev) return;", "  if (seq !== planSeq) return;",
+     "tests.test_ui_page.PageScript"),
+    ("X6-U3 the prompt is not an input of the plan", "zimage_consumer/ui/index.html",
+     '$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));',
+     '$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }, false));',
+     "tests.test_ui_page.PageScript"),
+    ("X6-U4 Generate enabled while a plan of the same inputs is on its way", "zimage_consumer/ui/index.html",
+     "  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;\n",
+     "  return Boolean(plan) && plan.rev === inputsRev && planTimer === null;\n", "tests.test_ui_page.PageScript"),
+    ("X6-U5 Generate left disabled once the last answer is in", "zimage_consumer/ui/index.html",
+     "  finally { asking--; renderEstimate(); }", "  finally { asking--; }", "tests.test_ui_page.PageScript"),
+    ("X6-U6 a stale compile always blamed on PyTorch or Triton", "zimage_consumer/ui/index.html",
+     '    const why = typeof k.reason === "string" && k.reason ?', "    const why = false ?",
+     "tests.test_ui_page.PageScript"),
+    ("X6-U7 an older read of the free memory applied after a newer one", "zimage_consumer/ui/index.html",
+     "  const mine = () => read === presetRead && settings.preset === name;",
+     "  const mine = () => settings.preset === name;", "tests.test_ui_page.PageScript"),
+    ("X6-U8 a width typed and not left sent as the one before", "zimage_consumer/ui/index.html",
+     "  commitFields();\n  if (!canGenerate()) return;", "  if (!canGenerate()) return;", "tests.test_ui_page.PageScript"),
+    ("X6-U9 an image's run-time refusal leaves the plan that fitted", "zimage_consumer/ui/index.html",
+     "    // ConvRot failure, the run's own refusal): planned again.\n    schedulePlan();\n",
+     "    // ConvRot failure, the run's own refusal): planned again.\n", "tests.test_ui_page.PageScript"),
+    ("X6-U10 a Models task over leaves the plan of the engine before", "zimage_consumer/ui/index.html",
+     "    if (modelsKey !== null && key !== modelsKey) schedulePlan();\n", "", "tests.test_ui_page.PageScript"),
+    ("X6-U11 the events back after a restart with the page kept as it was", "zimage_consumer/ui/index.html",
+     "  events.onopen = () => { if (lost) location.reload(); };", "", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

@@ -398,10 +398,14 @@ const PRESETS = {
 const DEFAULT_PRESET = "balanced";
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
-let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null, fasterSeq = 0, presetSeq = 0;
-// The choice of a preset whose budget is still coming (/api/defaults, or Lightest's plans):
-// Generate waits for it. It is pending while presetBusy === presetSeq (a later edit drops it).
-let presetBusy = -1;
+let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
+// Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
+// plan applied last answers exactly them and nothing is on its way (asking: plans and the
+// presets' free memory). Every input (the prompt, the size, the mode, a preset, chosen again
+// too, a budget, and a budget Lightest follows) goes through change(), a new revision
+// (inputsRev); a plan asked for an older revision is dropped before it touches anything, its
+// minimum included.
+let inputsRev = 0, asking = 0, presetRead = 0;
 const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
 // The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
 // as it is (Custom), never raised to a preset's.
@@ -456,23 +460,25 @@ function presetOf(vram, ram) {
   return "custom";
 }
 
+// A preset chosen, the one on already too: an input. Custom keeps the budget on screen,
+// Lightest takes the plan's minimum (followLightest), Fastest and Balanced the memory free now:
+// read while Generate waits (ask), and taken only if it is the last preset chosen and still on
+// (a slider, Custom or another preset since: that budget stands; the same one again: its read).
 async function choosePreset(name) {
-  const seq = ++presetSeq;  // a later budget edit (change) makes this choice stale
-  if (name === "custom") { openAdvanced(true); $("vram").focus(); return; }
-  // From the click on, the budget on screen is the previous preset's: Generate waits until
-  // the plan shown is the one of this preset's budget (planCurrent).
-  presetBusy = seq; renderEstimate();
-  if (name !== "lightest") {
-    let defaults;
-    try { defaults = await api("/api/defaults"); }
-    catch (error) {
-      if (seq === presetSeq) { presetBusy = -1; renderEstimate(); toast(`Cannot read the free memory: ${error.message}`); }
-      return;
-    }
-    if (seq !== presetSeq) return;  // the budget was changed meanwhile: the newer limit stands
-    info.defaults = defaults;
-    change({ preset: name, ...presetBudget(name) });
-  } else change({ preset: name });  // the plan's minimum sets it (followLightest)
+  const before = settings.preset, read = ++presetRead;
+  change({ preset: name });
+  if (name === "custom") { openAdvanced(true); $("vram").focus(); }
+  if (name === "custom" || name === "lightest") return;
+  let defaults;
+  const mine = () => read === presetRead && settings.preset === name;  // no preset chosen, no budget set since
+  try { defaults = await ask("/api/defaults"); }
+  catch (error) {
+    if (mine()) { change({ preset: before }); toast(`Cannot read the free memory: ${error.message}`); }
+    return;
+  }
+  if (!mine()) return;
+  info.defaults = defaults;
+  change(presetBudget(name));
 }
 
 function render() {
@@ -554,48 +560,54 @@ function paintTrack(input, least) {
     `linear-gradient(90deg, rgba(239,93,93,.45) 0 ${red}, var(--accent) ${red} ${at(value)}, var(--line-2) ${at(value)} 100%)`);
 }
 
-function change(patch, replan = true) {
-  if ("vram" in patch || "ram" in patch || "preset" in patch) presetSeq++;  // a preset still reading the free memory is dropped
+// The one way in for every input: a planned one (replan) is a new revision, planned again
+// after a short pause (typing). The seed is not one: it changes no plan.
+function change(patch, replan = true, delay = 120) {
   Object.assign(settings, patch); save();
-  lightestRounds = 0;
-  if (replan) { faster = null; fasterSeq++; }
+  // Every input, even one that sets what was already set (a preset chosen again): the plan on
+  // screen no longer answers the inputs.
+  if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
   render();
-  if (replan) { renderEstimate(); schedulePlan(); }  // Generate waits for the new plan when the budget, size or mode changed
+  if (replan) schedulePlan(delay);
 }
 
-// What a plan is for: the preset, the size, the mode and the budgets (the prompt and the
-// seed do not change which budget Generate sends).
-function planKey() {
-  return JSON.stringify([settings.preset, settings.width, settings.height, settings.mode, settings.vram, settings.ram]);
-}
-
-// The plan on screen is the one of the current settings, and no preset is still setting its
-// budget: only then may Generate send them.
+// The plan on screen answers the inputs as they are, and nothing is still to come (the
+// pause before a plan, a plan or the free memory asked): only then may Generate send them.
 function planCurrent() {
-  return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;
+  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;
+}
+function canGenerate() { return planCurrent() && plan.ok; }
+
+function schedulePlan(delay = 120) {
+  clearTimeout(planTimer);
+  planTimer = setTimeout(() => { planTimer = null; updatePlan(); }, delay);
+  renderEstimate();
 }
 
-function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(updatePlan, 120); }
+// A request Generate waits for: counted while on its way, the estimate drawn again after.
+async function ask(path, body) {
+  asking++; renderEstimate();
+  try { return await api(path, body); }
+  finally { asking--; renderEstimate(); }
+}
 
 async function updatePlan() {
   if (!info) return;
-  const seq = ++planSeq, key = planKey();
+  const seq = ++planSeq, rev = inputsRev;
   let answer;
-  try { answer = await api("/api/plan", request()); }
-  catch (error) { if (seq === planSeq) showPlanError(error.message); return; }
-  if (seq !== planSeq) return;
+  try { answer = await ask("/api/plan", request()); }
+  catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message); return; }
+  if (seq !== planSeq || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
   minimum = answer.minimum || {}; planError = null;
-  // Lightest is set once its minimum moves the budget no more: until then the plan is not
-  // the one Generate would run.
-  if (settings.preset === "lightest" && followLightest()) { render(); renderEstimate(); return; }  // a new plan is on its way
-  plan = answer; plan.key = key;
+  plan = answer; plan.rev = rev;
+  followLightest();  // a minimum that moves Lightest's budget is a new input: planned again
   render(); renderPlan(); renderEstimate(); compareFastest();
 }
 
 // Lightest: the least VRAM on the slider's step (0.1 GiB), a new plan, then the least RAM
 // with that VRAM (0.5 GiB steps): what the Least preset did before, so it always fits.
 function followLightest() {
-  if (lightestRounds >= 4) return false;
+  if (settings.preset !== "lightest" || lightestRounds >= 4) return;
   let patch = null;
   if (minimum.vram) {
     const vram = +fmt(Math.ceil(minimum.vram * 10) / 10);
@@ -605,24 +617,23 @@ function followLightest() {
     const ram = +fmt(Math.ceil(minimum.ram * 2) / 2);
     if (ram !== settings.ram) patch = { ram };
   }
-  if (!patch) return false;
-  lightestRounds++;
-  Object.assign(settings, patch); save();
-  updatePlan();
-  return true;
+  if (!patch) return;
+  const rounds = lightestRounds + 1;
+  change(patch, true, 0);
+  lightestRounds = rounds;
 }
 
 // When the preset leaves memory unused, what the Fastest preset would save: a second plan,
 // shown in the main panel only when it saves 10% and at least 3 s.
 async function compareFastest() {
-  const seq = ++fasterSeq;
+  const rev = inputsRev;
   faster = null;
-  if (!plan || !plan.ok || settings.preset === "fastest" || !info || info.setup) { renderBudgetLine(); return; }
+  if (!planCurrent() || !plan.ok || settings.preset === "fastest" || !info || info.setup) { renderBudgetLine(); return; }
   const best = presetBudget("fastest");
   if (best.vram <= settings.vram && best.ram <= settings.ram) { renderBudgetLine(); return; }
   let answer;
   try { answer = await api("/api/plan", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); } catch (error) { return; }
-  if (seq !== fasterSeq || !plan || !plan.ok) return;
+  if (rev !== inputsRev || !plan || !plan.ok) return;
   const saves = plan.total - answer.total;
   if (answer.ok && saves >= Math.max(3, plan.total * 0.1)) faster = { seconds: answer.total, saves, ...best };
   renderBudgetLine();
@@ -640,19 +651,17 @@ function showPlanError(text) {
 function renderEstimate() {
   const box = $("estimate");
   box.replaceChildren();
-  const generate = $("generate");
+  $("generate").disabled = !canGenerate();  // the button's state, from the rule generate() keeps
   if (planError !== null) {
     box.className = "estimate refused";
     box.append(el("div", "refusal", planError));
-    generate.disabled = true;
     return;
   }
   const current = planCurrent();
   $("plan").classList.toggle("stale", Boolean(plan) && !current);
-  if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; generate.disabled = true; return; }
+  if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; return; }
   if (!plan.ok) {
     box.className = "estimate refused";
-    generate.disabled = true;
     if (plan.needs && plan.needs.models) {
       const div = el("div", "setup-note", `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.`);
       const b = el("button", "small-btn", "Open Models"); b.onclick = openModels;
@@ -670,7 +679,6 @@ function renderEstimate() {
     box.append(div);
     return;
   }
-  generate.disabled = false;
   box.className = "estimate";
   const left = el("div");
   const eta = el("div", "eta num", `≈ ${secs(plan.total)}`);
@@ -795,8 +803,26 @@ function openAdvanced(open) {
 }
 
 // ---- jobs ----------------------------------------------------------------------
+// The width, the height and the seed are taken when their field is left (change): one typed
+// and not left yet is taken here first, so Ctrl+Enter never sends the value before it. A new
+// size is a new input: Generate then waits for its plan.
+function commitSize(id) {
+  const v = Math.max(256, Math.min(2048, Math.round(+$(id).value / 16) * 16 || 1024));
+  change({ [id]: v });
+}
+function commitSeed() {
+  const seed = seedText($("seed").value);
+  if (seed === null) { toast("The seed is a whole number from 0 to 9223372036854775807."); $("seed").value = settings.seed; return; }
+  change({ seed }, false);
+}
+function commitFields() {
+  for (const id of ["width", "height"]) if (+$(id).value !== settings[id]) commitSize(id);
+  if ($("seed").value !== settings.seed) commitSeed();
+}
+
 async function generate() {
-  if ($("generate").disabled || !planCurrent()) return;  // the button and Ctrl+Enter: only the budget of the plan shown
+  commitFields();
+  if (!canGenerate()) return;  // the button and Ctrl+Enter: only the inputs the plan on screen answers
   if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
   if (settings.newSeed) change({ seed: randomSeed() }, false);
   try { await api("/api/generate", request()); }
@@ -828,9 +854,12 @@ function onState(state) {
   const seen = new Set((previous ? previous.recent : []).map((j) => `${j.id}:${j.status}`));
   for (const job of state.recent) {
     if (seen.has(`${job.id}:${job.status}`) || !previous) continue;
-    if (job.status === "done") { loadHistory(job.result.file); schedulePlan(); }
+    if (job.status === "done") loadHistory(job.result.file);
     else if (job.status === "failed") toast(`Image ${job.id} failed: ${job.error}`);
     else if (job.status === "refused") toast(`Image ${job.id} does not fit: ${job.error}`);
+    // What the server answers for the same inputs may have changed (the memory free, a
+    // ConvRot failure, the run's own refusal): planned again.
+    schedulePlan();
   }
 }
 
@@ -914,7 +943,7 @@ function showImage(file) {
 
 // ---- models --------------------------------------------------------------------
 // The page polls /api/models: every second while a task runs or the panel is open.
-let models = null, modelsTimer = null, modelsLost = null;
+let models = null, modelsTimer = null, modelsLost = null, modelsKey = null;
 const GB = 1e9;
 const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
 const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed", damaged: "Damaged" };
@@ -927,7 +956,15 @@ async function pollModels() {
   clearTimeout(modelsTimer);
   // A failed poll keeps the last state on screen, and says it may be out of date.
   try { models = await api("/api/models"); modelsLost = null; } catch (error) { modelsLost = error.message || "no answer"; }
-  if (models) renderModels();
+  if (models) {
+    renderModels();
+    // A task of Models over, or the engine refreshed (weights, profile, compile): the server's
+    // answer for the same inputs may have changed.
+    const key = JSON.stringify([models.current && models.current.id, models.queue.length, models.engine, models.profile,
+                                models.compile && models.compile.state]);
+    if (modelsKey !== null && key !== modelsKey) schedulePlan();
+    modelsKey = key;
+  }
   else if (modelsLost) $("modelsFree").textContent = `Lost contact with the server: ${modelsLost}`;
   const busy = models && (models.current || models.queue.length);
   modelsTimer = setTimeout(pollModels, busy || !$("models").hidden ? 1000 : 5000);
@@ -1075,10 +1112,7 @@ function renderModels() {
     const krow = el("div", "comp");
     const ktitle = el("div", "title", "Compiled for this GPU"); ktitle.append(el("span", "tag", "performance"));
     const kbusy = running && (running.kind === "compile" || running.phase === "compile");
-    const ksub = el("div", "sub", k.state === "compiled"
-      ? `ConvRot's blocks are compiled for this GPU, PyTorch and Triton${k.seconds ? ` (in ${secs(k.seconds)})` : ""}: every image size and prompt uses them, and the first image only loads them from the disk.`
-      : k.state === "stale" ? "PyTorch or Triton changed since the last compile: compile again (about a minute on the GPU), or the first image compiles them, about 10 s more."
-      : "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.");
+    const ksub = el("div", "sub", compileNote(k));
     const kact = el("div", "act");
     kact.append(el("span", `state ${kbusy ? "running" : k.state === "compiled" ? "available" : "missing"}`,
                    kbusy ? "Compiling" : k.state === "compiled" ? "Compiled" : k.state === "stale" ? "Out of date" : "Not compiled"));
@@ -1106,6 +1140,19 @@ function renderModels() {
 function titleOf(id) {
   const c = models && models.components.find((x) => x.id === id);
   return c ? c.title : id;
+}
+
+// The compiled blocks' line in Models. Out of date: the server's reason (another PyTorch or
+// Triton, a cleared cache, a check that did not finish, an earlier build's record); the
+// generic one only when the server gives none.
+function compileNote(k) {
+  if (k.state === "compiled")
+    return `ConvRot's blocks are compiled for this GPU, PyTorch and Triton${k.seconds ? ` (in ${secs(k.seconds)})` : ""}: every image size and prompt uses them, and the first image only loads them from the disk.`;
+  if (k.state === "stale") {
+    const why = typeof k.reason === "string" && k.reason ? `${k.reason[0].toUpperCase()}${k.reason.slice(1)}` : "PyTorch or Triton changed since the last compile";
+    return `${why}: compile again (about a minute on the GPU), or the first image compiles them, about 10 s more.`;
+  }
+  return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
 }
 
 // ---- start ---------------------------------------------------------------------
@@ -1145,6 +1192,11 @@ async function start() {
   if (info.models) { await pollModels(); if (info.setup) openModels(); }
   const events = new EventSource("/api/events");
   events.onmessage = (e) => onState(JSON.parse(e.data));
+  // The events back after they were lost: the server may have restarted (another engine,
+  // other totals and modes). The page starts again from /api/info, with the settings saved.
+  let lost = false;
+  events.onerror = () => { lost = true; };
+  events.onopen = () => { if (lost) location.reload(); };
 }
 
 openAdvanced(localStorage.getItem("zic.advanced") === "1");
@@ -1161,15 +1213,8 @@ $("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }))
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && $("models").hidden) { e.preventDefault(); generate(); }
 });
-for (const id of ["width", "height"]) $(id).addEventListener("change", (e) => {
-  const v = Math.max(256, Math.min(2048, Math.round(+e.target.value / 16) * 16 || 1024));
-  change({ [id]: v });
-});
-$("seed").addEventListener("change", (e) => {
-  const seed = seedText(e.target.value);
-  if (seed === null) { toast("The seed is a whole number from 0 to 9223372036854775807."); e.target.value = settings.seed; return; }
-  change({ seed }, false);
-});
+for (const id of ["width", "height"]) $(id).addEventListener("change", () => commitSize(id));
+$("seed").addEventListener("change", commitSeed);
 $("dice").onclick = () => change({ seed: randomSeed() }, false);
 $("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });

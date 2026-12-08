@@ -118,25 +118,22 @@ class Budgets(unittest.TestCase):
         self.assertEqual((server.SETUP_DEFAULTS["device_total_gib"], server.SETUP_DEFAULTS["ram_total_gib"]), (6.0, 16.0))
 
     def test_a_later_budget_edit_drops_a_pending_preset(self):
-        # Fastest, then the RAM slider lowered while /api/defaults answers: the answer must
-        # not put Fastest's larger budget back.
+        # Fastest, then the RAM slider lowered (Custom) while /api/defaults answers: the
+        # answer must not put Fastest's larger budget back.
         choose = function("choosePreset")
-        self.assertRegex(choose, r"^async function choosePreset\(name\) \{\s+const seq = \+\+presetSeq;")
-        asked = choose.index('await api("/api/defaults")')
-        stale = choose.index("if (seq !== presetSeq) return;")
+        asked = choose.index('await ask("/api/defaults")')
+        stale = choose.index("if (!mine()) return;")
         self.assertLess(asked, stale)
-        self.assertLess(stale, choose.index("info.defaults = defaults;"))
-        self.assertLess(stale, choose.index("change({ preset: name, ...presetBudget(name) });"))
-        change = function("change")
-        bump = change.index('if ("vram" in patch || "ram" in patch || "preset" in patch) presetSeq++;')
-        self.assertLess(bump, change.index("Object.assign(settings, patch)"))
-        # Every edit of the budget goes through change(): no other code writes the values,
-        # but the start and the Lightest preset's own rounding.
+        self.assertLess(stale, choose.index("change(presetBudget(name));"))
+        # Every edit of the settings goes through change(), but the start's, before the
+        # first plan: no other code writes them.
         text = script()
-        self.assertEqual(re.findall(r"settings\.(?:vram|ram) = (?!=)", text), [])
+        self.assertEqual(re.findall(r"settings\.(?:prompt|width|height|mode|preset|vram|ram) = (?!=)", text),
+                         ["settings.preset = "])  # the saved preset checked, before anything runs
+        self.assertIn("if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;", text)
         writers = {name for name in re.findall(r"^\s*(?:async )?function (\w+)\(", text, re.M)
                    if "Object.assign(settings" in function(name)}
-        self.assertEqual(writers, {"change", "followLightest", "start"})
+        self.assertEqual(writers, {"change", "start"})
         for slider in ("vram", "ram"):
             self.assertIn(f'$("{slider}").addEventListener("input", (e) => change({{ {slider}: ', text)
 
@@ -148,43 +145,48 @@ class Budgets(unittest.TestCase):
 
 
 class Submission(unittest.TestCase):
-    """External review 5, P1-2: Lightest chosen and Generate pressed at once sent the previous
-    budget (the preset's name changes at the click, its limits come with later plans). Generate
-    sends only the settings of the plan on screen, once no preset is still setting them. Read
-    from the script's text here; run by Node in ``PageScript``."""
+    """Generate's one rule (external reviews 5 and 6): the button and Ctrl+Enter send the
+    inputs only when the plan applied last answers exactly them and nothing is on its way.
+    Every input is a new revision (change); an answer asked for an older one is dropped before
+    it touches anything. Read from the script's text here; run by Node in ``PageScript``."""
 
-    def test_a_plan_is_for_the_preset_size_mode_and_budgets(self):
-        key = function("planKey")
-        for name in ("preset", "width", "height", "mode", "vram", "ram"):
-            self.assertIn(f"settings.{name}", key)
-        self.assertIn("return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;",
+    def test_one_rule_for_both_ways(self):
+        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;",
                       function("planCurrent"))
-
-    def test_generate_sends_only_the_current_plan(self):
-        # The button and Ctrl+Enter both call generate().
-        self.assertRegex(function("generate"), r'^async function generate\(\) \{\s+'
-                                               r'if \(\$\("generate"\)\.disabled \|\| !planCurrent\(\)\) return;')
+        self.assertIn("return planCurrent() && plan.ok;", function("canGenerate"))
+        self.assertRegex(function("generate"),
+                         r'^async function generate\(\) \{\s+commitFields\(\);\s+if \(!canGenerate\(\)\) return;')
         self.assertIn('$("generate").onclick = generate;', script())
         self.assertIn("if (e.key === \"Enter\" && (e.ctrlKey || e.metaKey) && $(\"models\").hidden) "
                       "{ e.preventDefault(); generate(); }", script())
-        estimate = function("renderEstimate")
-        self.assertIn('if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; '
-                      "generate.disabled = true; return; }", estimate)
-        self.assertLess(estimate.index("const current = planCurrent();"), estimate.index("generate.disabled = false;"))
+        self.assertIn('$("generate").disabled = !canGenerate();', function("renderEstimate"))
+        # The old special cases are gone, not layered under the rule.
+        for old in ("planKey", "presetSeq", "presetBusy", "planAfter", "fasterSeq"):
+            self.assertNotIn(old, script())
 
-    def test_a_preset_waits_from_its_click(self):
+    def test_every_input_is_a_revision(self):
+        change = function("change")
+        self.assertIn("if (replan) { inputsRev++; lightestRounds = 0; faster = null; }", change)
+        self.assertIn("if (replan) schedulePlan(delay);", change)
+        self.assertEqual(script().count("inputsRev++"), 1)
+        # The only inputs that do not replan: the seed and its checkbox (no plan depends on them).
+        unplanned = re.findall(r"change\(([^;]*), false\)", script())
+        self.assertTrue(unplanned)
+        for patch in unplanned:
+            self.assertRegex(patch, r"^\{ (seed|newSeed)\b[^,]*\}$")
+        self.assertIn('$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));', script())
         choose = function("choosePreset")
-        busy = choose.index("presetBusy = seq; renderEstimate();")
-        self.assertLess(choose.index('if (name === "custom")'), busy)
-        self.assertLess(busy, choose.index('await api("/api/defaults")'))
-        self.assertLess(busy, choose.index('} else change({ preset: name });'))
-        self.assertIn("if (replan) { renderEstimate(); schedulePlan(); }", function("change"))
+        self.assertLess(choose.index("change({ preset: name });"), choose.index('if (name === "custom"'))
+        self.assertIn("change(patch, true, 0);", function("followLightest"))
 
-    def test_lightest_is_planned_once_it_has_set_both_limits(self):
+    def test_an_older_answer_touches_nothing(self):
         update = re.sub(r"\s+", " ", function("updatePlan"))
-        self.assertIn("const seq = ++planSeq, key = planKey();", update)
-        follow = update.index('if (settings.preset === "lightest" && followLightest()) { render(); renderEstimate(); return; }')
-        self.assertLess(follow, update.index("plan = answer; plan.key = key;"))
+        self.assertIn("const seq = ++planSeq, rev = inputsRev;", update)
+        drop = update.index("if (seq !== planSeq || rev !== inputsRev) return;")
+        self.assertLess(drop, update.index("minimum = answer.minimum"))
+        self.assertIn('answer = await ask("/api/plan", request());', update)
+        self.assertIn("asking++; renderEstimate();", function("ask"))
+        self.assertIn("finally { asking--; renderEstimate(); }", function("ask"))
 
     def test_a_ceiling_is_rounded_down(self):
         # P3-1: 4.03 GiB free offered "Use 4.1 GiB of VRAM", refused again.
@@ -193,6 +195,11 @@ class Submission(unittest.TestCase):
         self.assertIn("(ceiling ? Math.floor(need / step + 1e-9) : Math.ceil(need / step))", fix)
         self.assertIn("if (ceiling && value > need) value = +fmt(value - step);", fix)
         self.assertIn("fixFor(plan, settings)", function("renderEstimate"))
+
+    def test_the_compile_line_says_why(self):
+        # External review 6, P3-3: every stale compile read "PyTorch or Triton changed".
+        self.assertIn('const ksub = el("div", "sub", compileNote(k));', script())
+        self.assertIn('typeof k.reason === "string" && k.reason ?', function("compileNote"))
 
 
 def node():
@@ -221,38 +228,53 @@ class PageScript(unittest.TestCase):
     def scenario(self, name):
         done = subprocess.run([self.node, str(ROOT / "tests" / "page_harness.js"),
                                str(ROOT / "zimage_consumer" / "ui" / "index.html"), name],
-                              capture_output=True, text=True, timeout=60, encoding="utf-8")
+                              capture_output=True, text=True, timeout=300, encoding="utf-8")
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         return json.loads(done.stdout)
 
-    def assertWaited(self, steps):
-        for step in steps:
-            self.assertTrue(step["disabled"], step)
-            self.assertEqual(step["estimate"], "Planning…", step)
+    def test_every_input_answered_late_or_crossed(self):
+        # Every input of the page (tests/page_harness.js, INPUT_ROWS) x its answers late, or
+        # crossed (an answer for older inputs inside the pause before the next plan, the rest
+        # newest first) x both ways of generating, tried at every step. Every request sent
+        # must be what the plan on screen answered, with nothing on its way; an older answer
+        # may move nothing; once every answer has come, both ways send the input's request.
+        seen = self.scenario("inputs")
+        self.assertEqual(len(seen["cases"]), 2 * len(seen["wants"]))
+        for case in seen["cases"]:
+            want = dict(seen["wants"][case["row"]])
+            with self.subTest(row=case["row"], timing=case["timing"]):
+                for post in case["during"] + case["sent"]:
+                    self.assertEqual(post["wrong"], [], post)
+                self.assertEqual([s for s in case["steps"] if s.get("wrong")], [])
+                if not want.pop("sent", True):
+                    self.assertEqual(case["sent"], [])
+                    continue
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"], case["steps"])
+                prompt, preset = want.pop("prompt", None), want.pop("preset", None)
+                if preset:
+                    self.assertEqual(case["budget"]["preset"], preset)
+                if prompt and case["timing"] == "late":  # crossed: the prompt typed again after it
+                    self.assertEqual(case["prompt"], prompt)
+                for post in case["sent"]:
+                    self.assertEqual(post["prompt"], case["prompt"])
+                    for key, value in want.items():
+                        self.assertEqual(post[key], value, (key, post))
 
-    def test_lightest_answered_late(self):
-        # From Custom 5.5 / 14 GiB. Lightest's minimum here: 2.03 GiB of VRAM, 3.2 of RAM, so
-        # 2.1 (its first plan), then 3.5 (its second), then a third plan that moves nothing.
-        seen = self.scenario("lightest")
-        loaded, *waiting, ready = seen["steps"]
-        self.assertFalse(loaded["disabled"])
-        self.assertEqual((loaded["vram"], loaded["ram"]), (5.5, 14))
-        self.assertEqual([s["label"] for s in waiting], ["clicked", "asked", "answer 1", "answer 2"])
-        self.assertWaited(waiting)
-        self.assertEqual((waiting[2]["vram"], waiting[2]["ram"]), (2.1, 14))  # one limit set, not both
-        self.assertFalse(ready["disabled"])
-        self.assertEqual(seen["early"], [])  # the button and Ctrl+Enter, at every step: nothing sent
-        self.assertEqual([(p["vram_gib"], p["ram_gib"]) for p in seen["sent"]], [(2.1, 3.5)])
+    def test_a_models_task_plans_again(self):
+        # Polls: busy, busy, idle (+1), idle, the engine's modes (+1), the compile (+1).
+        counts = self.scenario("models")["counts"]
+        self.assertEqual([b - a for a, b in zip(counts, counts[1:])], [0, 1, 0, 1, 1])
 
-    def test_fastest_answered_late(self):
-        seen = self.scenario("fastest")
-        loaded, *waiting, ready = seen["steps"]
-        self.assertEqual([s["label"] for s in waiting], ["clicked", "defaults"])
-        self.assertWaited(waiting)
-        self.assertEqual((waiting[0]["vram"], waiting[0]["ram"]), (3, 4))  # the free memory not read yet
-        self.assertFalse(ready["disabled"])
-        self.assertEqual(seen["early"], [])
-        self.assertEqual([(p["vram_gib"], p["ram_gib"]) for p in seen["sent"]], [(5.5, 7.5)])
+    def test_a_restarted_server_loads_the_page_again(self):
+        self.assertEqual(self.scenario("restart"), {"before": 0, "after": 1})
+
+    def test_the_compile_reason(self):
+        seen = self.scenario("compile")
+        self.assertTrue(seen["cleared"].startswith("The inductor's cache was cleared since the compile: compile again"))
+        self.assertTrue(seen["unchecked"].startswith("The compile's check of every size did not finish: compile again"))
+        self.assertTrue(seen["none"].startswith("PyTorch or Triton changed since the last compile: compile again"))
+        self.assertTrue(seen["missing"].startswith("Not compiled yet"))
+        self.assertTrue(seen["compiled"].startswith("ConvRot's blocks are compiled for this GPU"))
 
     def test_the_vram_fix(self):
         seen = self.scenario("fix")
