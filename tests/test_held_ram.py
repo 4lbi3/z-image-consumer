@@ -85,6 +85,19 @@ class Held(unittest.TestCase):
             self.assertEqual(engine.held_extra(), (0, ""))
             self.assertEqual(engine.start_rss, 3 * GiB)
 
+    def test_measuring_the_start_does_not_start_cuda(self):
+        # The planner's preview plans with no CUDA context and must stay without one.
+        engine = make_engine()
+        engine.start_rss = None
+        cuda = engine_module.torch.cuda
+        untouched = mock.Mock(side_effect=AssertionError("CUDA touched"))
+        with rss_at(3.0), mock.patch.object(engine_module, "release_host_memory", lambda: None), \
+                mock.patch.object(cuda, "mem_get_info", untouched), mock.patch.object(cuda, "init", untouched), \
+                mock.patch.object(cuda, "synchronize", untouched), \
+                mock.patch.object(cuda, "current_device", untouched):
+            engine.held_extra()
+        self.assertEqual(engine.start_rss, 3 * GiB)
+
 
 def first_plan(engine, rss, width=512, ram=6.0, mode="exact", count=1):
     requests = [Request(f"prompt {i}", width, width, 7, 5.5, ram, mode) for i in range(count)]

@@ -692,11 +692,10 @@ class Engine:
     def _baseline_rss():
         """The RSS of this process with its CUDA context and no runtime, after what it can
         give back (``release_host_memory``): the state the calibration's ``base_rss``
-        starts from. ``__init__`` measures it, before any runtime and the warm-up."""
-        try:
-            torch.cuda.mem_get_info()  # the CUDA context exists from here (none without CUDA)
-        except Exception:
-            pass
+        starts from. ``__init__`` measures it, before any runtime and the warm-up, after
+        ``DeviceView`` made the CUDA context. Measured later (an engine made without
+        ``__init__``: the planner's preview, tests) it does not touch CUDA: a process that
+        has none stays without one, and its start is lower (the plan counts more)."""
         release_host_memory()
         return int(_rss_gib() * 2**30)
 

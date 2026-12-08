@@ -824,6 +824,13 @@ MUTATIONS = [
     ("X6-E24 a new machine profile leaves the credit above its cap", "zimage_consumer/engine.py",
      "                self.credit = min(self.credit, self._credit_cap())\n", "                pass\n",
      "tests.test_held_ram.Credit"),
+    ("X6-E25 the start measured later starts CUDA in the planner's preview", "zimage_consumer/engine.py",
+     "        has none stays without one, and its start is lower (the plan counts more).\"\"\"\n"
+     "        release_host_memory()\n",
+     "        has none stays without one, and its start is lower (the plan counts more).\"\"\"\n"
+     "        torch.cuda.mem_get_info()\n"
+     "        release_host_memory()\n",
+     "tests.test_held_ram.Held"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
