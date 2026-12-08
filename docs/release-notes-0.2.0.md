@@ -134,6 +134,18 @@ After the third re-review, the user's first test of the candidate on the laptop 
 - **Upgrading from the candidate.** Its `graphs.json` listed token counts. They are ignored, and the panel shows the compile as out of date until it runs again.
 - **Tests and controls.** CPU tests, with inductor stubbed, check that a new caption length needs no new graph and that the planner prices what the blocks compile. The manager's compile task, its record, the command line and the warning filter have tests too. Negative controls PG1–PG6 and PC1–PC9 bring each of these back.
 
+## The first image after a start
+
+After the prompt fix, a new server's first ConvRot image still took about 7 s more than a warm one on the laptop: 2.9 s to load the graph and about 2.9 s for its kernels' first launches in step 1.
+
+- **Warmed up at start.** Once the planner has run, the server calls the compiled graph once in the background, when ConvRot may run and its graph is compiled for the PyTorch and Triton installed now ([performance.md](performance.md#the-warm-up-at-start)).
+  - Its inputs are zeros laid out as the first image's call, which the engine records in `graphs.json`: shapes, strides, dtypes, the Parameter type and the inference flag that dynamo guards.
+  - An image asked for meanwhile waits for it: the page says "warming up ConvRot…".
+  - The planner then prices no start for the graph. A failed warm-up leaves the first image to load it, as before.
+  - On the VAST at 4 / 6 GiB, the first 1024² image of a new process took 16.5 s instead of 19.3 s, with 0 graphs at it and the same pixels. The warm-up took 2.8 s ([evidence](evidence/warm-up/README.md)).
+  - What remains is the first image's runtime build and the first fill of its RAM cache, which its plan includes.
+- **Tests and controls.** CPU tests check that a recorded call leaves the next images nothing to compile, that a record without the Parameter type or the inference flag would, and the engine's and the server's warm-up. Negative controls WU1–WU10 bring each of these back.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.
