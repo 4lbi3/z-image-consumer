@@ -522,17 +522,37 @@ class Engine:
         ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
         request = requests[0]
         fresh = self._fresh(request)
-        held = self.held_extra()
-        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine
+        machine, held, cold = self._held()
         result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
-                             request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
-        result["memory"]["held_MiB"] = held // budget.MiB
+                             request.ram_gib, images=len(requests), **self._plan_options(requests, fresh), **cold)
+        if not cold:  # without a runtime the planner reports what it reserved (budget.evaluate)
+            result["memory"]["held_MiB"] = held // budget.MiB
         if fresh:  # building the runtime: its first build, or a rebuild after lossy weights
             cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s
             result["seconds"]["rebuild"] = cost
             budget._add_seconds(result, cost)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
+
+    def _held(self):
+        """``(machine, held, options)``: what the planner is given for the RAM this process
+        holds now. ``plan_budgets`` and ``group_size`` both plan with it, so the group the
+        command line chooses is one its plan accepts (0.2.0's external review 5: the
+        choice ignored held RAM, and the group it chose was then refused).
+
+        With a runtime: ``Machine.base_rss`` raised by ``held_extra``. Without one (at
+        start, after ``drop_runtime``) there is no cache and no prompt in RAM, but the
+        runtime's pinned staging buffers, which ``base_rss`` includes, are not allocated
+        yet: the planner gets the RSS now (``cold_rss``) and reserves the chosen weights'
+        staging on top of it (``budget.evaluate``). Until external review 5 the whole
+        ``base_rss`` was subtracted from that RSS, staging included, and a process at
+        5.6 GiB could start a 6 GiB image that its staging alone took to 6.27 GiB; until
+        the Codex review before it, nothing was counted there at all."""
+        if self.runtime is None:
+            return self.machine, 0, {"cold_rss": int(_rss_gib() * 2**30)}
+        held = self.held_extra()
+        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine
+        return machine, held, {}
 
     def held_extra(self):
         """The RAM this process holds now beyond what the planner counts as held between
@@ -541,19 +561,17 @@ class Engine:
         not given back (a tool run in the same process, the CPU allocator) shows here;
         the plan counts it as part of the process, so the next image's peak stays within
         the budget (the RAM cache gets smaller, or the request is refused). Below
-        ``HELD_SLACK`` it is noise and is not counted. Without a runtime (at start, after
-        ``drop_runtime``) there is no cache and no prompt in RAM: all the RSS beyond
-        ``base_rss`` counts (0.2.0's Codex review: it returned 0 there, so a process
-        holding 7 GiB could start a 6 GiB image). A runtime that reports no cache (none
-        does; a test's stand-in) counts 0 (docs/performance.md#host-ram-what-the-figures-measure)."""
+        ``HELD_SLACK`` it is noise and is not counted. Without a runtime it is 0: the
+        planner counts that process's RSS itself (``_held``). A runtime that reports no
+        cache (none does; a test's stand-in) counts 0
+        (docs/performance.md#host-ram-what-the-figures-measure)."""
         if self.runtime is None:
-            cache = prompts = 0
-        else:
-            try:
-                cache = int(self.runtime.engine.cache_bytes)
-            except Exception:
-                return 0
-            prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
+            return 0
+        try:
+            cache = int(self.runtime.engine.cache_bytes)
+        except Exception:
+            return 0
+        prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
         extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache - prompts
         return extra if extra > HELD_SLACK else 0
 
@@ -590,17 +608,19 @@ class Engine:
 
     def group_size(self, requests, max_group=budget.MAX_GROUP):
         """How many of ``requests`` (same size, mode and budgets) to run together: the
-        planner's choice (``budget.plan_group``). Raises ``budget.Infeasible`` when not
-        even one fits."""
+        planner's choice (``budget.plan_group``), with the RAM the process holds now
+        counted as ``plan_group`` counts it (``_held``). Raises ``budget.Infeasible`` when
+        not even one fits."""
         request = self._same_kind(requests)
         if not self.mode_ready(request.mode):
             raise self.missing(request.mode)
         if len(requests) == 1 or max_group <= 1:
             return 1
         fresh = self._fresh(request)
-        chosen = budget.plan_group(self.inventory, self.machine, request.width, request.height, request.vram_gib,
+        machine, _, cold = self._held()
+        chosen = budget.plan_group(self.inventory, machine, request.width, request.height, request.vram_gib,
                                    request.ram_gib, len(requests), max_group=max_group,
-                                   **self._plan_options(requests, fresh))
+                                   **self._plan_options(requests, fresh), **cold)
         return chosen["group"]
 
     def vram_others_bytes(self):

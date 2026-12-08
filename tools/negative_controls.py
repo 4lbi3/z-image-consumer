@@ -245,8 +245,8 @@ MUTATIONS = [
      "            sync = not first and index == len(inventory.refiners) - 1",
      "            sync = False", "tests.test_slots"),
     ("S7 one staging buffer counted as two", "zimage_consumer/budget.py",
-     '"ram_peak_MiB": (machine.base_rss + (staging - STAGING) * inventory.staging_unit',
-     '"ram_peak_MiB": (machine.base_rss', "tests.test_slots"),
+     "    base = machine.base_rss + (staging - STAGING) * inventory.staging_unit\n",
+     "    base = machine.base_rss\n", "tests.test_slots"),
     # groups of images (docs/multi-image.md)
     ("M1 no turn before a unit: one image runs ahead", "zimage_consumer/runtime.py",
      "                group.current().pass_turn()\n", "", "tests.test_group"),
@@ -477,8 +477,13 @@ MUTATIONS = [
      "    image = _round_up((height // 16) * (width // 16), SEQ_MULTI_OF)\n"
      "    return {image, dit_tokens(width, height, caption_tokens)}",
      "tests.test_performance_profiles tests.test_compiled"),
+    # External review 5: the mutant returned the integers themselves, which the planner
+    # never looks up, so the plan stayed right; now a legacy record counts as the dynamic
+    # graph in the cache, the bug a user would see (a cached compile priced, not a cold one).
     ("PG4 the record of 0.2.0's static graphs taken for the dynamic one", "zimage_consumer/precompile.py",
-     "if key == budget.COMPILED_GRAPH}", "if type(key) is int or key == budget.COMPILED_GRAPH}",
+     "    return {key for key in record[\"graphs\"] if key == budget.COMPILED_GRAPH}\n",
+     "    return {budget.COMPILED_GRAPH if type(key) is int else key for key in record[\"graphs\"]\n"
+     "            if type(key) is int or key == budget.COMPILED_GRAPH}\n",
      "tests.test_performance_profiles tests.test_precompile"),
     ("PG5 the token range short of the largest image", "zimage_consumer/compiled.py",
      "MAX_TOKENS = 32768", "MAX_TOKENS = 16384", "tests.test_compiled"),
@@ -572,8 +577,8 @@ MUTATIONS = [
      "tests.test_held_ram"),
     # 0.2.0's Codex review of 8052d6a, the engine's findings (tests/test_codex_engine.py).
     ("CX-E2 no runtime: the RSS above the base not counted", "zimage_consumer/engine.py",
-     "        if self.runtime is None:\n            cache = prompts = 0\n",
-     "        if self.runtime is None:\n            return 0\n", "tests.test_held_ram tests.test_codex_engine"),
+     "            return self.machine, 0, {\"cold_rss\": int(_rss_gib() * 2**30)}\n",
+     "            return self.machine, 0, {}\n", "tests.test_held_ram tests.test_codex_engine"),
     ("CX-E3 a switch of weights keeps the outgoing runtime into the measure", "zimage_consumer/engine.py",
      "            self.drop_runtime()\n            release_host_memory()\n            return\n",
      "            return\n", "tests.test_held_ram"),
@@ -650,6 +655,22 @@ MUTATIONS = [
     # The laptop's check of the Codex fixes (2026-12-08).
     ("CX-L1 a compile with nothing to do recorded as a compile", "zimage_consumer/downloads.py",
      "        if result.get(\"already\"):\n", "        if False:\n", "tests.test_precompile"),
+    # External review 5 of 3128fe4, the plan (tests/test_held_ram.py).
+    ("X5-P1a no runtime: its staging buffers taken as allocated", "zimage_consumer/budget.py",
+     "max(0, int(cold_rss) + staging * inventory.staging_unit - base)", "max(0, int(cold_rss) - base)",
+     "tests.test_held_ram"),
+    ("X5-P1b no runtime: the performance profiles planned without the RSS", "zimage_consumer/budget.py",
+     "                                               images, steps, cold_rss=cold_rss)",
+     "                                               images, steps)", "tests.test_held_ram"),
+    ("X5-P1c no runtime: the RAM refusal checked without the RSS", "zimage_consumer/budget.py",
+     "                     staging=staging, images=images, step_cache=step_cache, cold_rss=cold_rss)\n    need = probe",
+     "                     staging=staging, images=images, step_cache=step_cache)\n    need = probe",
+     "tests.test_held_ram"),
+    ("X5-P2 the group chosen without the RAM held", "zimage_consumer/engine.py",
+     "        machine, _, cold = self._held()\n", "        machine, cold = self.machine, {}\n", "tests.test_held_ram"),
+    ("X5-P3 a group refused at its start ends the command", "zimage_consumer/__main__.py",
+     "            if len(chunk) == 1:\n                sys.exit(f\"does not fit: {error.reason}\")\n",
+     "            if True:\n                sys.exit(f\"does not fit: {error.reason}\")\n", "tests.test_held_ram"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

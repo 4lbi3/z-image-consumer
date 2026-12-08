@@ -1,7 +1,8 @@
 """0.2.0's Codex review of experimental 8052d6a, the engine's findings (2-8, 15) and the
 CUDA-less run of the compiled blocks (16). On the CPU.
 
-2. ``held_extra`` counts the RSS beyond ``base_rss`` without a runtime too.
+2. The RSS of a process without a runtime counts in its plan too (with the runtime's
+   staging buffers on top of it since external review 5: tests/test_held_ram.py).
 3. A switch of weights closes the outgoing runtime before the image's measure.
 4, 7. The install-time compile is finished only once its check passed (``validated``);
    a record without the warm-up's call, or never checked, is ``stale`` (Compile now).
@@ -74,7 +75,9 @@ class HeldWithoutARuntime(unittest.TestCase):
         base = engine.machine.base_rss / GiB
         with rss_at(base + 1.0):
             plan = engine.plan(Request("a cat", 1024, 1024, 7, 5.5, 8.0))
-        self.assertAlmostEqual(plan["memory"]["held_MiB"], 1024, delta=1)
+        # The GiB above base_rss, and the staging buffers the runtime has not allocated yet.
+        staging = engine.inventory.staging_bytes // 2**20
+        self.assertAlmostEqual(plan["memory"]["held_MiB"], 1024 + staging, delta=1)
         self.assertLessEqual(plan["memory"]["ram_peak_MiB"] * 2**20 + budget.RAM_MARGIN, 8 * GiB)
 
     def test_a_process_holding_7_gib_cannot_start_a_6_gib_image(self):
@@ -87,8 +90,10 @@ class HeldWithoutARuntime(unittest.TestCase):
         base = engine.machine.base_rss / GiB
         engine.drop_runtime()
         self.assertIsNone(engine.runtime)
+        staging = engine.inventory.staging_bytes // 2**20
         with rss_at(base + 2.0):
-            self.assertAlmostEqual(engine.held_extra() / GiB, 2.0, places=3)
+            plan = engine.plan(Request("a cat", 1024, 1024, 7, 5.5, 14.0))
+        self.assertAlmostEqual(plan["memory"]["held_MiB"], 2048 + staging, delta=1)
 
 
 # ---- 4, 7, 6, 8: the record ------------------------------------------------------------
