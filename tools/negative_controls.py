@@ -547,7 +547,7 @@ MUTATIONS = [
      "    from . import budget\n    if not force and budget.COMPILED_GRAPH in engine.compiled_cached():\n",
      "tests.test_warmup"),
     ("WU12 the runtime's first build priced as a rebuild", "zimage_consumer/engine.py",
-     "            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s\n",
+     "            cost = self.machine.build_s if self.runtime is None and not replacing else self.machine.rebuild_s\n",
      "            cost = self.machine.rebuild_s\n", "tests.test_warmup"),
     # The RAM measure (docs/performance.md#memory, docs/evidence/ram-peak).
     ("RP1 the private peak not sampled", "zimage_consumer/engine.py",
@@ -567,7 +567,7 @@ MUTATIONS = [
      "        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine\n",
      "        machine = self.machine\n", "tests.test_held_ram"),
     ("RP7 nothing released before an image", "zimage_consumer/engine.py",
-     "        release_host_memory()\n        plan = self.plan(request)\n", "        plan = self.plan(request)\n",
+     "        release_host_memory()\n        one = len(requests) == 1\n", "        one = len(requests) == 1\n",
      "tests.test_held_ram"),
     ("RP8 the RAM cache counted as held", "zimage_consumer/engine.py",
      "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache - prompts\n",
@@ -580,8 +580,8 @@ MUTATIONS = [
      "            return self.machine, 0, {\"cold_rss\": int(_rss_gib() * 2**30)}\n",
      "            return self.machine, 0, {}\n", "tests.test_held_ram tests.test_codex_engine"),
     ("CX-E3 a switch of weights keeps the outgoing runtime into the measure", "zimage_consumer/engine.py",
-     "            self.drop_runtime()\n            release_host_memory()\n            return\n",
-     "            return\n", "tests.test_held_ram"),
+     "            self.drop_runtime()\n            release_host_memory()\n            return True\n",
+     "            return True\n", "tests.test_held_ram"),
     ("CX-E4a a compile run again keeps the earlier run's mark", "zimage_consumer/precompile.py",
      "    set_validated(engine.compile_dir, None)\n", "", "tests.test_codex_engine"),
     ("CX-E4b the compile marked before its check's outcome", "zimage_consumer/precompile.py",
@@ -745,6 +745,39 @@ MUTATIONS = [
      "  else  // Custom (and Lightest) keep their values", "tests.test_ui_page"),
     ("X5-U6 the VRAM fix rounds a ceiling up", "zimage_consumer/ui/index.html",
      "  const ceiling = need < asked[which];\n", "  const ceiling = false;\n", "tests.test_ui_page"),
+    # X6-E: external review 6 (Codex, f51aaa5), the admission gate (P1-1) and the VRAM
+    # evidence tool's GPU (P2-6), tests/test_held_ram.py.
+    ("X6-E1 a runtime swap built on the plan made with the old runtime there", "zimage_consumer/engine.py",
+     "            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n",
+     "            pass\n", "tests.test_held_ram"),
+    ("X6-E2 the admission made before the old runtime is closed", "zimage_consumer/engine.py",
+     "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
+     "            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n",
+     "        again = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n"
+     "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
+     "            plan = again\n", "tests.test_held_ram"),
+    ("X6-E3 the rebuild after a swap priced as a first build", "zimage_consumer/engine.py",
+     "self.machine.build_s if self.runtime is None and not replacing else", "self.machine.build_s if self.runtime is None else",
+     "tests.test_held_ram.ReviewersCase"),
+    ("X6-E4 the build closes a runtime of other weights itself and builds over it", "zimage_consumer/engine.py",
+     "        if self.runtime is not None and weights != self.loaded:\n            raise RuntimeError(",
+     "        if self.runtime is not None and weights != self.loaded:\n            self.runtime.close()\n"
+     "            self.runtime = None\n        if False:\n            raise RuntimeError(",
+     "tests.test_held_ram.ReviewersCase"),
+    ("X6-E5 the warm-up allocates with no check", "zimage_consumer/engine.py",
+     "                self._admit_warm_up(call)\n", "                pass\n", "tests.test_held_ram.WarmUpGate"),
+    ("X6-E6 the warm-up's RAM not checked", "zimage_consumer/engine.py",
+     "        if budget.WARM_UP_RAM + budget.RAM_MARGIN > available:\n", "        if False:\n",
+     "tests.test_held_ram.WarmUpGate"),
+    ("X6-E7 the evidence tool reads NVML's first GPU", "docs/evidence/ram-peak/held_check.py",
+     "        return self.nvml.used(self.handle)\n", "        return self.nvml.used(self.nvml.handle(0))\n",
+     "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E8 the evidence tool gives a verdict after a failed sample", "docs/evidence/ram-peak/held_check.py",
+     "        if self.error is not None:\n            self.peak = None\n", "",
+     "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E9 the evidence tool trusts the UUID without the PCI bus id", "docs/evidence/ram-peak/held_check.py",
+     "        if tuple(self.nvml.pci(handle)) != cuda_pci:\n", "        if False:\n",
+     "tests.test_held_ram.DeviceIdentity"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
@@ -801,7 +834,8 @@ def main():
         return 2
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
-        for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
+        # The VRAM evidence tool too: tests/test_held_ram.py tests it (X6-E7 to E9).
+        for name in ("zimage_consumer", "tools", "tests", "benchmarks", "docs/evidence/ram-peak"):
             shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
         (copy / "logs").mkdir()
         for name in ("laptop-calibrated3.json",) if weights else ():

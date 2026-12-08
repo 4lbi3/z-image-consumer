@@ -49,6 +49,7 @@ def engine_at(directory, blocks=None, convrot=True, allowed=("bf16", "convrot"))
     engine.blocks = blocks
     engine.compiled_blocks = lambda: engine.blocks
     engine.lock = threading.Lock()
+    engine._admit_warm_up = lambda call: None  # admitted: its check is tests.test_held_ram.WarmUpGate
     return engine
 
 

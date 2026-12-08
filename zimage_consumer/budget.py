@@ -75,6 +75,9 @@ PROMPT_CACHE_BYTES = 3 * MiB  # one entry of the prompt cache (layer-34 output, 
 PROMPT_CACHE_ENTRIES = 16  # the runtime's default; every entry is counted in the RAM peak
 SEQ_MULTI_OF = 32  # diffusers pads the image and the caption tokens to a multiple of this
 RAM_MARGIN = 256 * MiB  # transient host memory: image post-processing, PNG, Python
+# RAM the warm-up of ConvRot's graph keeps (inductor, Triton and the graph's kernels
+# loaded): 410 MiB on the VAST (2026-12-08), rounded up (Engine._admit_warm_up).
+WARM_UP_RAM = 512 * MiB
 # Performance mode: how much each deviation from the original changes the image
 # (docs/performance.md). The tiled decode changes only the borders between tiles
 # (about 42 dB); FP8 weights, of the transformer or of the text encoder alike, make a

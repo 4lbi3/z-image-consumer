@@ -418,6 +418,11 @@ class Engine:
             if budget.COMPILED_GRAPH in self.compiled_keys:  # an image took the lock first
                 self.warm_state = {"state": "warm", "reason": "compiled in this process"}
                 return self.warm_state
+            try:
+                self._admit_warm_up(call)
+            except budget.Infeasible as refused:  # the first image loads the graph, within its own plan
+                self.warm_state = {"state": "off", "reason": refused.reason}
+                return self.warm_state
             self.warm_state = {"state": "warming"}
             if on_change is not None:
                 on_change()
@@ -434,6 +439,32 @@ class Engine:
                 gc.collect()
                 torch.cuda.empty_cache()
         return self.warm_state
+
+    def _admit_warm_up(self, call):
+        """The warm-up's admission, checked as ``_build`` checks an image's: against the
+        state measured now. The warm-up has no budget of its own (no image asked for it;
+        the page keeps the budgets), so it is checked against what the machine has free:
+        the recorded call's inputs on the GPU (one block's weights as zeros, and its
+        activations), with the activations and the compiled reserve for its tokens, must
+        fit in the VRAM the GPU has free for this process, and the RAM the graph's load
+        keeps (``budget.WARM_UP_RAM``) with the margin must be available. What it keeps
+        afterwards (the graph's RAM) is in the RSS that the next image's plan measures.
+        Raises ``budget.Infeasible`` (0.2.0's external review 6: on the VAST it took
+        742 MiB of VRAM and kept 410 MiB of RAM, with no check)."""
+        import psutil
+        inputs = [spec for spec in call.get("inputs", ()) if spec and spec.get("device") == "cuda"]
+        tokens = call["inputs"][0]["shape"][1]
+        device = (sum(_storage_bytes(spec) for spec in inputs) + budget.activation_reserve(tokens)
+                  + budget.compiled_reserve(tokens, True))
+        others, total = self.vram_others_bytes()
+        free = total - others - torch.cuda.memory_reserved() - self.machine.context_bytes
+        available = psutil.virtual_memory().available
+        if device > free:
+            raise budget.Infeasible(f"the warm-up needs {device / 2**30:.2f} GiB of VRAM, {max(0, free) / 2**30:.2f} "
+                                    f"GiB are free now", {"vram_GiB": device / 2**30})
+        if budget.WARM_UP_RAM + budget.RAM_MARGIN > available:
+            raise budget.Infeasible(f"the warm-up needs {(budget.WARM_UP_RAM + budget.RAM_MARGIN) / 2**30:.2f} GiB of "
+                                    f"RAM, {available / 2**30:.2f} GiB are available now", {"ram_GiB": 0.0})
 
     def _compile_failed(self, plan, error):
         """A ConvRot image failed in its compiled blocks (torch.compile, or a Triton kernel
@@ -502,10 +533,11 @@ class Engine:
         from .runtime import caption_tokens
         return caption_tokens(self.tokenizer, prompt)
 
-    def plan(self, request):
+    def plan(self, request, replacing=False):
         """The plan for ``request`` from the runtime's state now (weights, caches).
-        Raises ``budget.Infeasible`` when it does not fit."""
-        return self.plan_group([request])
+        Raises ``budget.Infeasible`` when it does not fit. ``replacing``: see
+        ``plan_budgets``."""
+        return self.plan_group([request], replacing=replacing)
 
     def _same_kind(self, requests):
         """The requests' common size, mode and budgets; ValueError when they differ."""
@@ -518,9 +550,10 @@ class Engine:
             raise ValueError("the images of a group must have the same size, mode and budgets")
         return requests[0]
 
-    def plan_group(self, requests):
+    def plan_group(self, requests, replacing=False):
         """The plan of ``requests`` run as one group (one request: the plan of one image).
-        They must share size, mode and budgets; prompts and seeds may differ."""
+        They must share size, mode and budgets; prompts and seeds may differ.
+        ``replacing``: see ``plan_budgets``."""
         request = self._same_kind(requests)
         if not self.mode_ready(request.mode):
             raise self.missing(request.mode)
@@ -528,12 +561,14 @@ class Engine:
         if request.vram_gib > free_now:
             raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
                                     f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
-        return self.plan_budgets(requests)
+        return self.plan_budgets(requests, replacing=replacing)
 
-    def plan_budgets(self, requests):
+    def plan_budgets(self, requests, replacing=False):
         """``plan_group`` without the check of the VRAM free now: the planner's answer for
         these budgets, with the same inventories and constraints (installed weights,
-        ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
+        ConvRot, caches, compiles). ``App.minimum`` probes budgets with it.
+        ``replacing``: the runtime was closed a moment ago for other weights
+        (``_build``): building the new one is priced as a rebuild."""
         request = requests[0]
         fresh = self._fresh(request)
         machine, held, cold = self._held()
@@ -542,7 +577,7 @@ class Engine:
         if not cold:  # without a runtime the planner reports what it reserved (budget.evaluate)
             result["memory"]["held_MiB"] = held // budget.MiB
         if fresh:  # building the runtime: its first build, or a rebuild after lossy weights
-            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s
+            cost = self.machine.build_s if self.runtime is None and not replacing else self.machine.rebuild_s
             result["seconds"]["rebuild"] = cost
             budget._add_seconds(result, cost)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
@@ -678,44 +713,86 @@ class Engine:
         directory = getattr(self, {"fp8": "fp8_dir", "lossless": "lossless_dir", "convrot": "convrot_dir"}[kind])
         return directory / component
 
+    def _build(self, requests, progress):
+        """The admission gate: the one way to a runtime for an image or a group. No runtime,
+        weights or staging buffer is allocated unless a plan made from the state measured
+        at that moment accepts it (RAM: the process's RSS, VRAM: what the GPU has free).
+
+        The planner chooses with the runtime there (its RAM cache, its prompts). When the
+        plan keeps it, nothing is allocated between that plan and the build (a smaller
+        cache is given back first: ``_shrink_cache``). When the plan switches weights, the
+        old runtime is closed, and the image is planned again from the RSS and the VRAM
+        measured without it: the new runtime's staging is reserved on top of what the
+        process still holds (``_held``'s ``cold_rss``), and a plan that no longer fits
+        chooses a smaller cache or other weights, or is refused (``budget.Infeasible``)
+        before anything is allocated. Every image passes here: one image, a group, the
+        retry without ConvRot, the command line, the server and the install-time compile.
+
+        Emits the ``plan`` and ``load`` events and starts the measure window (before the
+        build). Returns ``(plan, rss, load)``: the plan run, the RSS sampler, the seconds
+        of the build.
+
+        0.2.0's external review 6: with a ConvRot/FP8 runtime at 5.69 GiB (354.77 MiB of
+        staging), 512² exact at 6 GiB was admitted with 5,874 MiB planned (``base_rss``
+        has the old staging's size in it), the runtime was closed after the plan and the
+        exact one built with no check: its 690.13 MiB of staging alone took the process
+        to 6.02 GiB."""
+        release_host_memory()
+        one = len(requests) == 1
+        plan = self.plan(requests[0]) if one else self.plan_group(requests)
+        if self._shrink_cache(plan):  # closed for other weights: admitted again without it
+            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)
+        progress({"phase": "plan", "plan": plan})
+        progress({"phase": "load"})
+        rss = self._start_measure()
+        try:
+            load = self._runtime_for(plan, requests[0])
+        except BaseException:
+            rss.stop()
+            raise
+        return plan, rss, load
+
     def _shrink_cache(self, plan):
         """Before the image's measure starts: when the runtime stays and the plan keeps a
         smaller RAM cache than it holds now (RAM held elsewhere, ``held_extra``, or a
         smaller budget), the cache gives the difference back now, so that the image
         starts within its plan rather than during its load (``_runtime_for`` sets the
         same cache again: nothing more is evicted). When the plan switches weights, the
-        outgoing runtime is closed here, its RAM cache and its GPU weights with it, as
-        ``_runtime_for`` would close it at the start of the load: the plan does not count
+        outgoing runtime is closed here, its RAM cache and its GPU weights with it, before
+        the image is admitted again and its measure starts: the plan does not count
         them (``held_extra`` subtracts the cache), so the image's measure must not start
         with them (0.2.0's Codex review: 9.84 GiB held after a 14 GiB exact image, at the
-        start of an 8 GiB ConvRot one)."""
+        start of an 8 GiB ConvRot one). Returns whether it closed the runtime: the image
+        is then admitted again without it (``_build``)."""
         runtime = self.runtime
         if runtime is None:
-            return
+            return False
         profile = plan["profile"]
         if {"dit": profile["dit"], "text": profile["text"]} != self.loaded:
             self.drop_runtime()
             release_host_memory()
-            return
+            return True
         held = getattr(runtime, "ram_cache_bytes", None)
         if held is None:
-            return
+            return False
         target = int(plan["runtime"]["ram_cache_gib"] * 2**30)
         if target < held:
             runtime.configure_cache(target, plan["runtime"]["dit_cache_blocks"])
             self.cached_now = set(runtime.cached_units())
+        return False
 
     def _runtime_for(self, plan, request):
-        """The runtime with the plan's weights, budget and cache; seconds spent building it."""
+        """The runtime with the plan's weights, budget and cache; seconds spent building it.
+        Only ``_build`` calls it, with the plan it admitted: a runtime of other weights is
+        closed there, before that plan, and is not here."""
         from .runtime import ConsumerRuntime
         profile = plan["profile"]
         weights = {"dit": profile["dit"], "text": profile["text"]}
         started = time.monotonic()
-        if self.runtime is None or weights != self.loaded:
-            if self.runtime is not None:
-                self.runtime.close()
-                self.runtime = None
-                gc.collect()
+        if self.runtime is not None and weights != self.loaded:
+            raise RuntimeError("a runtime of other weights is still there: _build closes it and admits the image "
+                               "again before a new one is built")
+        if self.runtime is None:
             self.cached_now = set()
             self.encoded.clear()
             entries, directory = self.prompt_cache
@@ -770,17 +847,7 @@ class Engine:
 
     def _generate(self, request, progress, cancel):
         started = time.monotonic()
-        release_host_memory()
-        plan = self.plan(request)
-        progress({"phase": "plan", "plan": plan})
-        progress({"phase": "load"})
-        self._shrink_cache(plan)
-        rss = self._start_measure()
-        try:
-            load = self._runtime_for(plan, request)
-        except BaseException:
-            rss.stop()
-            raise
+        plan, rss, load = self._build([request], progress)
         runtime = self.runtime
         pipe = runtime.pipeline
         marks = {"start": started, "loaded": time.monotonic()}
@@ -873,17 +940,7 @@ class Engine:
 
     def _generate_group(self, requests, progress, cancel):
         started = time.monotonic()
-        release_host_memory()
-        plan = self.plan_group(requests)
-        progress({"phase": "plan", "plan": plan})
-        progress({"phase": "load"})
-        self._shrink_cache(plan)
-        rss = self._start_measure()
-        try:
-            load = self._runtime_for(plan, requests[0])
-        except BaseException:
-            rss.stop()
-            raise
+        plan, rss, load = self._build(requests, progress)
         runtime = self.runtime
         count = len(requests)
         marks = {"start": started, "loaded": time.monotonic(), "done": [None] * count}
@@ -1053,6 +1110,14 @@ def _whole_request(result, failed, seconds):
                                "was made again without it)")
     memory.update({"attempts": 2, "failed_attempt": failed_memory, "last_attempt": last_memory})
     result.memory = memory
+
+
+def _storage_bytes(spec):
+    """Bytes of the storage a ``compiled.describe_input`` spec's tensor takes."""
+    if any(size == 0 for size in spec["shape"]):
+        return 0
+    elements = 1 + sum((size - 1) * stride for size, stride in zip(spec["shape"], spec["stride"]))
+    return elements * getattr(torch, spec["dtype"]).itemsize
 
 
 def _rss_gib():

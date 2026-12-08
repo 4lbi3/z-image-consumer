@@ -14,11 +14,17 @@ image started, its peak, the private peak, after the image; and its VRAM, three 
 - ``device_peak_gib``: the device's used memory as the driver counts it (NVML), sampled
   every 2 ms during the image, less what was used before this process made its CUDA
   context: VRAM only, this process's context included, as the VRAM budget counts it.
-  ``within_vram`` compares it with the budget.
+  ``within_vram`` compares it with the budget. The NVML device is the one the engine
+  runs on: PyTorch's CUDA device matched to NVML by its UUID, with its PCI bus id
+  checked (``device_identity``). When they do not match, or a sample fails, the line has
+  no device figure and no ``within_vram`` (null): no verdict rather than one about
+  another GPU (0.2.0's external review 6: NVML's first GPU was read whatever
+  ``CUDA_VISIBLE_DEVICES`` chose).
 
 The first line (``"step": "check"``) shows the two apart: 256 MiB allocated in the
 overflow pool with no VRAM allowed, as PyTorch and as the driver count it. Linux or
-Windows with NVIDIA's driver (NVML). No prompt or path written."""
+Windows with NVIDIA's driver (NVML: ``libnvidia-ml.so.1``, ``nvml.dll``). No prompt, path
+or device identifier written."""
 import ctypes
 import gc
 import json
@@ -41,46 +47,163 @@ class _NvmlMemory(ctypes.Structure):
     _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
 
 
-class DeviceMemory:
-    """The GPU's used memory as its driver counts it (NVML): device memory only, every
-    process's. Mapped host memory is not in it."""
+class _NvmlPci(ctypes.Structure):  # nvmlPciInfo_t
+    _fields_ = [("busIdLegacy", ctypes.c_char * 16), ("domain", ctypes.c_uint), ("bus", ctypes.c_uint),
+                ("device", ctypes.c_uint), ("pciDeviceId", ctypes.c_uint), ("pciSubSystemId", ctypes.c_uint),
+                ("busId", ctypes.c_char * 32)]
 
-    def __init__(self, index=0):
-        self.lib = ctypes.CDLL("nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1")
-        if self.lib.nvmlInit_v2() != 0:
-            raise RuntimeError("NVML did not start")
-        self.handle = ctypes.c_void_p()
-        if self.lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(self.handle)) != 0:
-            raise RuntimeError(f"NVML: no GPU {index}")
 
-    def used(self):
+def _nvml_library():
+    if os.name != "nt":
+        return ctypes.CDLL("libnvidia-ml.so.1")
+    try:  # the driver puts it in System32
+        return ctypes.CDLL("nvml.dll")
+    except OSError:  # older drivers: beside nvidia-smi
+        root = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles", r"C:\Program Files")
+        return ctypes.CDLL(os.path.join(root, "NVIDIA Corporation", "NVSMI", "nvml.dll"))
+
+
+class Nvml:
+    """The few NVML calls the tool makes (ctypes, no extra package). Each raises
+    RuntimeError when NVML returns an error."""
+
+    def __init__(self):
+        self.lib = _nvml_library()
+        self._check(self.lib.nvmlInit_v2(), "init")
+
+    @staticmethod
+    def _check(code, what):
+        if code != 0:
+            raise RuntimeError(f"NVML: {what} failed ({code})")
+
+    def count(self):
+        count = ctypes.c_uint()
+        self._check(self.lib.nvmlDeviceGetCount_v2(ctypes.byref(count)), "device count")
+        return count.value
+
+    def handle(self, index):
+        handle = ctypes.c_void_p()
+        self._check(self.lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(handle)), f"device {index}")
+        return handle
+
+    def handle_by_uuid(self, uuid):
+        handle = ctypes.c_void_p()
+        self._check(self.lib.nvmlDeviceGetHandleByUUID(uuid.encode(), ctypes.byref(handle)), "device by UUID")
+        return handle
+
+    def uuid(self, handle):
+        buffer = ctypes.create_string_buffer(96)
+        self._check(self.lib.nvmlDeviceGetUUID(handle, buffer, len(buffer)), "UUID")
+        return buffer.value.decode()
+
+    def pci(self, handle):
+        """(domain, bus, device) of the device's PCI bus id."""
+        info = _NvmlPci()
+        self._check(self.lib.nvmlDeviceGetPciInfo_v3(handle, ctypes.byref(info)), "PCI information")
+        return info.domain, info.bus, info.device
+
+    def used(self, handle):
         info = _NvmlMemory()
-        if self.lib.nvmlDeviceGetMemoryInfo(self.handle, ctypes.byref(info)) != 0:
-            raise RuntimeError("NVML: no memory information")
+        self._check(self.lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(info)), "memory information")
         return info.used
 
 
+class DeviceMemory:
+    """The used memory of the GPU the engine runs on, as its driver counts it (NVML):
+    device memory only, every process's. Mapped host memory is not in it.
+
+    Made before this process's CUDA context: it reads every GPU's used memory then (by
+    UUID), as the CUDA devices' order need not be NVML's (``CUDA_VISIBLE_DEVICES``,
+    ``CUDA_DEVICE_ORDER``). ``bind`` then matches PyTorch's device to its NVML device by
+    UUID and checks their PCI bus ids: it returns what that GPU used before, or raises."""
+
+    def __init__(self, nvml=None):
+        self.nvml = nvml or Nvml()
+        self.before = {}
+        for index in range(self.nvml.count()):
+            handle = self.nvml.handle(index)
+            self.before[self.nvml.uuid(handle)] = self.nvml.used(handle)
+        self.handle = None
+
+    def bind(self, props):
+        """``props``: ``torch.cuda.get_device_properties`` of the engine's device."""
+        uuid = str(props.uuid)
+        uuid = uuid if uuid.startswith(("GPU-", "MIG-")) else "GPU-" + uuid
+        handle = self.nvml.handle_by_uuid(uuid)
+        if self.nvml.uuid(handle) != uuid:
+            raise RuntimeError("NVML returned another GPU for the CUDA device's UUID")
+        cuda_pci = (props.pci_domain_id, props.pci_bus_id, props.pci_device_id)
+        if tuple(self.nvml.pci(handle)) != cuda_pci:
+            raise RuntimeError("the CUDA device and the NVML device have the same UUID and other PCI bus ids")
+        if uuid not in self.before:
+            raise RuntimeError("the CUDA device was not among NVML's GPUs before the CUDA context")
+        self.handle = handle
+        return self.before[uuid]
+
+    def used(self):
+        if self.handle is None:
+            raise RuntimeError("no GPU matched (bind)")
+        return self.nvml.used(self.handle)
+
+
+def bind_device(memory):
+    """``(memory, others, identity)``: the bound ``DeviceMemory``, what its GPU used before
+    this process's context, and how it was matched; ``(None, None, why)`` when it was not."""
+    import torch
+    try:
+        if memory is None:
+            raise RuntimeError("NVML did not start")
+        others = memory.bind(torch.cuda.get_device_properties(torch.cuda.current_device()))
+        return memory, others, "matched by UUID and PCI bus id"
+    except Exception as error:  # no verdict about a GPU that may not be the engine's
+        return None, None, f"not matched: {error}"
+
+
 class DevicePeak:
-    """The highest ``DeviceMemory.used`` while it runs, sampled every ``period`` seconds."""
+    """The highest ``DeviceMemory.used`` while it runs, sampled every ``period`` seconds.
+    ``peak`` is None when there is no matched GPU or a sample failed (``error``)."""
 
     def __init__(self, memory, period=0.002):
         self.memory, self.period = memory, period
         self.stop = threading.Event()
+        self.peak, self.error = None, None if memory is not None else "no matched GPU"
+
+    def _take(self):
+        try:
+            used = self.memory.used()
+        except Exception as error:
+            self.error = str(error)
+            return
+        self.peak = used if self.peak is None else max(self.peak, used)
 
     def __enter__(self):
-        self.peak = self.memory.used()
-        self.thread = threading.Thread(target=self._sample, daemon=True)
-        self.thread.start()
+        if self.memory is not None:
+            self._take()
+            self.thread = threading.Thread(target=self._sample, daemon=True)
+            self.thread.start()
         return self
 
     def _sample(self):
-        while not self.stop.wait(self.period):
-            self.peak = max(self.peak, self.memory.used())
+        while self.error is None and not self.stop.wait(self.period):
+            self._take()
 
     def __exit__(self, *exc):
+        if self.memory is None:
+            return
         self.stop.set()
         self.thread.join()
-        self.peak = max(self.peak, self.memory.used())
+        self._take()
+        if self.error is not None:
+            self.peak = None
+
+
+def device_verdict(device, others, vram_gib):
+    """``(device_peak_gib, within_vram)``: both None without a whole sampling of the
+    matched GPU."""
+    if device.peak is None or others is None:
+        return None, None
+    peak = device.peak - others
+    return round(peak / GiB, 2), peak <= vram_gib * GiB
 
 
 MAPPED = {"peak": 0}  # the overflow pool's most mapped host RAM in one run, this image
@@ -111,13 +234,14 @@ def mapped_check(memory):
     pool, seen = overflow.OverflowPool(), {}
 
     def allocate():
-        used, reserved = memory.used(), torch.cuda.memory_reserved()
+        used = memory.used() if memory is not None else None
+        reserved = torch.cuda.memory_reserved()
         block = torch.empty(256 * MiB, dtype=torch.uint8, device="cuda")
         block.fill_(1)
         torch.cuda.synchronize()
         seen.update(allocated_mib=256, mapped_host_mib=pool.host_bytes // MiB,
                     allocator_reserved_mib=(torch.cuda.memory_reserved() - reserved) // MiB,
-                    device_used_mib=(memory.used() - used) // MiB)
+                    device_used_mib=(memory.used() - used) // MiB if memory is not None else None)
         del block
 
     pool.run(0, allocate)
@@ -126,15 +250,20 @@ def mapped_check(memory):
 
 def main():
     snapshot, profile, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-    memory = DeviceMemory()
-    others = memory.used()  # before this process's CUDA context: the other processes'
+    try:  # before this process's CUDA context: what each GPU used then
+        memory = DeviceMemory()
+    except Exception as error:
+        print(f"NVML: {error}: no device figures", file=sys.stderr)
+        memory = None
     engine = Engine(snapshot, profile)
+    memory, others, identity = bind_device(memory)
     track_mapped()
     items = corpus()
     import psutil
     process = psutil.Process()
     with open(out, "a", encoding="utf-8") as f:
-        record = {"step": "check", "others_mib": others // MiB, **mapped_check(memory)}
+        record = {"step": "check", "device_identity": identity,
+                  "others_mib": others // MiB if others is not None else None, **mapped_check(memory)}
         f.write(json.dumps(record) + "\n")
         print(json.dumps(record), flush=True)
         kept = []
@@ -184,6 +313,7 @@ def main():
                 continue
             r = results[-1]
             m = r.memory
+            device_peak, within_vram = device_verdict(device, others, vram)
             info = process.memory_info()
             record = {"index": index, "step": step, "profile": r.plan["profile"],
                       "planned_ram_peak_gib": round(r.plan["memory"]["ram_peak_MiB"] / 1024, 2),
@@ -196,11 +326,11 @@ def main():
                       "private_after_gib": round(info.private / 2**30, 2) if hasattr(info, "private") else None,
                       "allocator_peak_gib": m.get("gpu_peak_GiB"),
                       "mapped_host_peak_gib": round(MAPPED["peak"] / GiB, 2),
-                      "device_peak_gib": round((device.peak - others) / GiB, 2),
+                      "device_peak_gib": device_peak, "device_error": device.error,
                       "planned_vram_peak_gib": round(r.plan["memory"]["vram_peak_MiB"] / 1024, 2),
                       "seconds": r.seconds.get("total"),
                       "within_ram": (m.get("process_rss_peak_GiB") or 0) <= ram,
-                      "within_vram": device.peak - others <= vram * GiB}
+                      "within_vram": within_vram}
             del results, r
             f.write(json.dumps(record) + "\n")
             f.flush()

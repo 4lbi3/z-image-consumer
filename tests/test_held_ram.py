@@ -300,7 +300,7 @@ class ShrunkFirst(unittest.TestCase):
 
     def test_given_back_before_the_measure(self):
         engine = self.engine(5 * GiB)
-        engine.plan = lambda request: self.PLAN
+        engine.plan = lambda request, **kwargs: self.PLAN
 
         def start():
             self.events.append("measure")
@@ -322,7 +322,7 @@ class ShrunkFirst(unittest.TestCase):
         # 0.2.0's Codex review: on a switch of weights the outgoing cache stayed resident
         # into the next image's measure (9.84 GiB at the start of an 8 GiB image).
         engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
-        engine.plan = lambda request: self.PLAN
+        engine.plan = lambda request, **kwargs: self.PLAN
 
         def start():
             self.events.append("measure")
@@ -339,7 +339,7 @@ class ShrunkFirst(unittest.TestCase):
 
     def test_a_group_closes_it_too(self):
         engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
-        engine.plan_group = lambda requests: self.PLAN
+        engine.plan_group = lambda requests, **kwargs: self.PLAN
 
         def start():
             self.events.append("measure")
@@ -351,6 +351,479 @@ class ShrunkFirst(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 engine._generate_group(requests, lambda event: None, None)
         self.assertEqual(self.events, ["close", "measure"])
+
+
+# ---- The admission gate (external review 6, P1-1) ---------------------------------------
+#
+# The invariant: no runtime, weights or staging buffer is allocated unless a RAM and VRAM
+# check against the state measured at that moment passes. ``Engine._build`` is the one
+# gate: every image (one, a group, the retry without ConvRot, the command line, the
+# server, the install-time compile) reaches ``_runtime_for`` through it. The warm-up at
+# start has its own check against what the machine has free (``_admit_warm_up``).
+
+# The reviewer's figure: the installed ConvRot/FP8 weights' two staging buffers.
+CONVROT_FP8_STAGING = int(354.77 * MiB)
+WEIGHTS = {"bf16": synthetic.inventory, "convrot": synthetic.convrot, "lossless": synthetic.lossless}
+
+
+def staging(dit, text="bf16"):
+    """The staging buffers of a runtime with these weights (synthetic inventories)."""
+    base = synthetic.inventory()
+    return budget.STAGING * base.mixed(WEIGHTS[dit](), WEIGHTS[text]()).staging_unit
+
+
+class Built(Exception):
+    """Raised by the stand-in for ``_runtime_for``: the gate let the build start."""
+
+
+class OldRuntime:
+    """A runtime of earlier weights: closing it gives back its staging and its RAM cache."""
+
+    def __init__(self, rss, frees, cache=0):
+        self.rss, self.frees = rss, frees
+        self.engine = SimpleNamespace(cache_bytes=cache)
+        self.ram_cache_bytes = cache
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        self.rss[0] -= self.frees / GiB
+
+    def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
+        self.rss[0] -= max(0, self.ram_cache_bytes - ram_cache_bytes) / GiB
+        self.ram_cache_bytes = self.engine.cache_bytes = ram_cache_bytes
+
+    def cached_units(self):
+        return set()
+
+
+class GateCase(unittest.TestCase):
+    def setUp(self):
+        self.rss = [0.0]
+        for patch in (mock.patch.object(engine_module, "_rss_gib", lambda: self.rss[0]),
+                      mock.patch.object(engine_module, "release_host_memory", lambda: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def engine(self, rss, loaded=None, old_staging=0, cache=0, performance=False, lossless=False):
+        """An engine at ``rss`` GiB, with a runtime of ``loaded`` weights (None: none)."""
+        engine = make_engine()
+        self.rss[0] = rss
+        if loaded is not None:
+            engine.runtime = OldRuntime(self.rss, old_staging + cache, cache)
+            engine.loaded = dict(loaded)
+        if performance:
+            engine.convrot = synthetic.convrot()
+            engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
+            engine.compiled_cached = lambda: set()
+        if lossless:  # the compressed weights are installed, and their decoder does not compile here
+            from zimage_consumer import compress
+            engine.lossless = synthetic.lossless()
+
+            def refused():
+                raise compress.CodecUnavailable("no decoder here (test)")
+
+            patch = mock.patch.object(compress, "kernel", refused)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.builds = []
+
+        def build(plan, request):
+            self.builds.append({"plan": plan, "rss": self.rss[0], "runtime": engine.runtime})
+            raise Built()
+
+        engine._runtime_for = build
+        engine._start_measure = lambda: SimpleNamespace(stop=lambda: None)
+        return engine
+
+    def run_gate(self, engine, requests):
+        """``_generate`` or ``_generate_group`` up to the build: "built" or "refused"."""
+        events = []
+        call = engine._generate if len(requests) == 1 else engine._generate_group
+        try:
+            call(requests[0] if len(requests) == 1 else requests, events.append, None)
+        except Built:
+            return "built", events
+        except budget.Infeasible as refused:
+            self.refused = refused
+            return "refused", events
+        self.fail("neither built nor refused")
+
+    def assert_admitted(self, engine, request):
+        """The build was given a plan that fits the state measured when it started."""
+        self.assertEqual(len(self.builds), 1)
+        build = self.builds[0]
+        plan, rss = build["plan"], build["rss"]
+        memory = plan["memory"]
+        self.assertLessEqual(memory["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, request.ram_gib * GiB)
+        self.assertLessEqual(memory["vram_peak_MiB"], request.vram_gib * 1024)
+        profile = plan["profile"]
+        if build["runtime"] is None:  # a new runtime: its staging on top of the RSS measured now
+            self.assertGreaterEqual(memory["ram_peak_MiB"] * MiB + MiB, rss * GiB + staging(profile["dit"],
+                                                                                             profile["text"]))
+        else:  # the runtime stays: its own weights
+            self.assertEqual({"dit": profile["dit"], "text": profile["text"]}, engine.loaded)
+
+
+def rows():
+    """(name, engine options, request mode, RSS GiB, RAM budget, expected for one image and
+    for a group of two, whether the plan made with the old runtime there admits it). A
+    swap to a larger staging has a row where that plan admits the image and the state
+    after closing the old runtime does not: the gap of external review 6."""
+    convrot_fp8 = {"loaded": {"dit": "convrot", "text": "fp8"}, "old_staging": CONVROT_FP8_STAGING}
+    convrot_bf16 = {"loaded": {"dit": "convrot", "text": "bf16"}, "old_staging": staging("convrot")}
+    fp8_text = {"loaded": {"dit": "bf16", "text": "fp8"}, "old_staging": staging("bf16")}
+    df11 = {"loaded": {"dit": "lossless", "text": "bf16"}, "old_staging": staging("lossless"), "lossless": True}
+    same = {"loaded": {"dit": "bf16", "text": "bf16"}, "old_staging": staging("bf16")}
+    return [
+        ("first build, too full", {}, "exact", 5.60, 6.0, "refused", False),
+        ("first build", {}, "exact", 3.0, 6.0, "built", False),
+        ("ConvRot/FP8 to exact, the reviewer's case", convrot_fp8, "exact", 5.69, 6.0, "refused", True),
+        ("ConvRot/FP8 to exact, room", convrot_fp8, "exact", 5.69, 8.0, "built", False),
+        ("ConvRot/bf16 to exact", convrot_bf16, "exact", 5.69, 6.0, "refused", True),
+        ("ConvRot/bf16 to exact, room", convrot_bf16, "exact", 5.69, 8.0, "built", False),
+        ("FP8 text to bf16 text, too full", fp8_text, "performance", 5.95, 6.0, "refused", False),
+        ("FP8 text to bf16 text, room", fp8_text, "performance", 5.69, 8.0, "built", False),
+        ("DF11 refused here, to bf16", df11, "exact", 5.69, 6.0, "refused", True),
+        ("DF11 refused here, to bf16, room", df11, "exact", 5.69, 8.0, "built", False),
+        ("the same weights kept", same, "exact", 3.5, 6.0, "built", False),
+    ]
+
+
+class Gate(GateCase):
+    def check(self, count):
+        for name, options, mode, rss, ram, expected, _ in rows():
+            with self.subTest(name, images=count):
+                engine = self.engine(rss, **options)
+                requests = [Request(f"prompt {i}", 512, 512, 7, 5.5, ram, mode) for i in range(count)]
+                outcome, events = self.run_gate(engine, requests)
+                self.assertEqual(outcome, expected)
+                if outcome == "built":
+                    self.assert_admitted(engine, requests[0])
+                    self.assertEqual(events, [{"phase": "plan", "plan": self.builds[0]["plan"]}, {"phase": "load"}])
+                else:  # refused before anything was built, with what it needs
+                    self.assertEqual(self.builds, [])
+                    self.assertEqual(events, [])
+                    self.assertGreater(self.refused.needs["ram_GiB"], ram)
+
+    def test_one_image(self):
+        self.check(1)
+
+    def test_a_group(self):
+        self.check(2)
+
+    def test_the_rows_cross_the_gap(self):
+        # Each swap refused above is admitted by the plan made with the old runtime there:
+        # the row tests the state after closing it, not a budget that never fitted.
+        for name, options, mode, rss, ram, expected, gap in rows():
+            if not gap:
+                continue
+            with self.subTest(name):
+                engine = self.engine(rss, **options)
+                plan = engine.plan(Request("prompt 0", 512, 512, 7, 5.5, ram, mode))
+                self.assertLessEqual(plan["memory"]["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, ram * GiB)
+
+
+class ReviewersCase(GateCase):
+    """External review 6, P1-1, with its figures: the laptop's profile, a ConvRot/FP8
+    runtime with an empty cache, 5.69 GiB, 512² exact at 6 GiB."""
+
+    def test_admitted_with_the_runtime_there_refused_after_it(self):
+        engine = self.engine(5.69, loaded={"dit": "convrot", "text": "fp8"}, old_staging=CONVROT_FP8_STAGING)
+        request = Request("a cat", 512, 512, 7, 5.5, 6.0)
+        self.assertAlmostEqual(engine.plan(request)["memory"]["ram_peak_MiB"], 5874, delta=2)
+        new = engine.inventory.staging_bytes
+        self.assertAlmostEqual(new / MiB, 690.13, delta=0.01)
+        outcome, _ = self.run_gate(engine, [request])
+        self.assertEqual(outcome, "refused")
+        self.assertIsNone(engine.runtime)  # closed: the next plan starts from the RSS without it
+        after = 5.69 * GiB - CONVROT_FP8_STAGING
+        self.assertGreater(after + new, 6 * GiB)  # the new staging alone: 6.0175 GiB
+        self.assertGreaterEqual(self.refused.needs["ram_GiB"] * GiB, after + new + budget.RAM_MARGIN)
+
+    def test_admitted_again_with_a_smaller_cache_priced_as_a_rebuild(self):
+        engine = self.engine(5.69, loaded={"dit": "convrot", "text": "fp8"}, old_staging=CONVROT_FP8_STAGING)
+        request = Request("a cat", 512, 512, 7, 5.5, 8.0)
+        before = engine.plan(request)
+        outcome, _ = self.run_gate(engine, [request])
+        self.assertEqual(outcome, "built")
+        after = self.builds[0]["plan"]
+        self.assertLess(after["runtime"]["ram_cache_gib"], before["runtime"]["ram_cache_gib"])
+        self.assertEqual(after["seconds"]["rebuild"], engine.machine.rebuild_s)
+        self.assert_admitted(engine, request)
+
+    def test_a_runtime_of_other_weights_is_not_built_over(self):
+        # _runtime_for builds only what _build admitted: with the old runtime still there
+        # (a path around the gate), it refuses rather than closing it and building.
+        engine = make_engine()
+        engine.snapshot = Path("snap")
+        engine.runtime, engine.loaded = OldRuntime([5.0], 0), {"dit": "convrot", "text": "fp8"}
+        old = engine.runtime
+        plan = {"profile": {"dit": "bf16", "text": "bf16", "decode": "exact"},
+                "runtime": {"ram_cache_gib": 1.0, "dit_cache_blocks": 2, "slots": 3}}
+        with mock.patch("zimage_consumer.runtime.ConsumerRuntime") as built:
+            with self.assertRaises(RuntimeError):
+                Engine._runtime_for(engine, plan, Request("a cat", 512, 512, 7, 5.5, 6.0))
+        built.assert_not_called()
+        self.assertFalse(old.closed)
+
+
+class RetryWithoutConvRot(GateCase):
+    """ConvRot fails in its compiled blocks: the image is made again without it, and that
+    runtime passes the gate too, from the RSS measured after the failed one is closed."""
+
+    def run_retry(self, rss, ram):
+        engine = self.engine(rss, performance=True)
+        rss_now = self.rss
+        builds = self.builds
+
+        class Failing:  # ConvRot's runtime: its compiled block fails at the first call
+            text_encoder = transformer = mock.Mock()
+
+            def __init__(self):
+                self.pipeline = self
+
+            def __call__(self, **kwargs):
+                error = RuntimeError("triton: launch failed (test)")
+                error.zic_compiled_block = True
+                raise error
+
+            def close(self):
+                rss_now[0] -= staging("convrot") / GiB
+
+        def build(plan, request):
+            builds.append({"plan": plan, "rss": rss_now[0], "runtime": engine.runtime})
+            if plan["profile"]["dit"] != "convrot":
+                raise Built()
+            engine.runtime, engine.loaded = Failing(), {"dit": "convrot", "text": "bf16"}
+            rss_now[0] += staging("convrot") / GiB
+            return 0.0
+
+        engine._runtime_for = build
+        engine._start_measure = lambda: SimpleNamespace(stop=lambda: None, peak=0, start=0, private_peak=0)
+        import contextlib
+        import torch
+        with mock.patch.object(torch.cuda, "max_memory_reserved", return_value=0), \
+                mock.patch.object(torch.cuda, "max_memory_allocated", return_value=0), \
+                mock.patch.object(torch.cuda, "empty_cache", lambda: None), \
+                mock.patch.object(torch, "inference_mode", contextlib.nullcontext), \
+                mock.patch.object(engine_module, "generator", lambda seed: None):
+            request = Request("a cat", 1024, 1024, 7, 5.5, ram, "performance")
+            try:
+                engine.generate(request)
+            except Built:
+                return engine, request, "built"
+            except budget.Infeasible as refused:
+                self.refused = refused
+                return engine, request, "refused"
+
+    def test_the_retry_is_admitted_from_the_rss_after_the_failure(self):
+        engine, request, outcome = self.run_retry(3.0, 14.0)
+        self.assertEqual(outcome, "built")
+        self.assertEqual([b["plan"]["profile"]["dit"] for b in self.builds], ["convrot", "bf16"])
+        self.builds = self.builds[1:]
+        self.assert_admitted(engine, request)
+
+    def test_the_retry_is_refused_when_the_bf16_staging_no_longer_fits(self):
+        # ConvRot's staging fits at this RSS and budget; the bf16 transformer's does not.
+        engine, request, outcome = self.run_retry(5.2, 6.0)
+        self.assertEqual([b["plan"]["profile"]["dit"] for b in self.builds], ["convrot"])
+        self.assertEqual(outcome, "refused")
+
+
+class CommandLineGate(GateCase):
+    """The command line's images go through the gate: the reviewer's case ends the
+    command with the refusal, and nothing is built."""
+
+    def test_the_reviewers_case_from_the_command_line(self):
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        import io
+        from zimage_consumer import __main__ as cli
+        engine = self.engine(5.69, loaded={"dit": "convrot", "text": "fp8"}, old_staging=CONVROT_FP8_STAGING)
+        engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
+        args = Namespace(prompt=["a cat"], prompt_file=None, vram=5.5, ram=6.0, mode="exact",
+                         size=(512, 512), seed=[1], group=None, plan_only=False, out=Path("."))
+        with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as stopped:
+                cli.generate(args)
+        self.assertIn("does not fit", str(stopped.exception))
+        self.assertEqual(self.builds, [])
+
+
+class WarmUpGate(unittest.TestCase):
+    """The warm-up at start allocates the recorded call's inputs on the GPU (742 MiB
+    reserved on the VAST) and keeps the graph's RAM (410 MiB): it runs only when what the
+    machine has free now holds them."""
+
+    CALL = {"mode": "w8a8", "dynamic": True, "inputs": [
+        {"shape": [1, 4096, 3840], "stride": [4096 * 3840, 3840, 1], "dtype": "bfloat16", "device": "cuda",
+         "parameter": False, "requires_grad": False, "inference": True},
+        None,
+        {"shape": [3840, 3840], "stride": [3840, 1], "dtype": "int8", "device": "cuda",
+         "parameter": False, "requires_grad": False, "inference": True}]}
+
+    def engine(self, free_gib, available_gib):
+        engine = make_engine()
+        engine.convrot, engine.allowed = synthetic.convrot(), {"dit": {"convrot"}, "text": {"bf16"}}
+        engine.compiled_keys = set()
+        warmed = self.warmed = []
+        engine.compiled_blocks = lambda: SimpleNamespace(warm=lambda call: warmed.append(call) or 1)
+        total = 6 * GiB
+        engine.vram_others_bytes = lambda: (total - int(free_gib * GiB) - engine.machine.context_bytes, total)
+        self.available = int(available_gib * GiB)
+        return engine
+
+    def warm(self, engine):
+        import torch
+        from zimage_consumer import precompile
+        memory = SimpleNamespace(available=self.available)
+        with mock.patch.object(precompile, "recorded_call", lambda directory: self.CALL), \
+                mock.patch.object(torch.cuda, "memory_reserved", lambda *a: 0), \
+                mock.patch.object(torch.cuda, "empty_cache", lambda: None), \
+                mock.patch("psutil.virtual_memory", lambda: memory):
+            engine.compile_dir = Path(".")
+            return engine.warm_compiled()
+
+    def need(self):
+        tokens = 4096
+        return (4096 * 3840 * 2 + 3840 * 3840 + budget.activation_reserve(tokens)
+                + budget.compiled_reserve(tokens, True))
+
+    def test_it_runs_when_it_fits(self):
+        state = self.warm(self.engine(4.0, 8.0))
+        self.assertEqual(state["state"], "warm")
+        self.assertEqual(len(self.warmed), 1)
+
+    def test_not_without_the_vram(self):
+        engine = self.engine(self.need() / GiB - 0.01, 8.0)
+        state = self.warm(engine)
+        self.assertEqual(state["state"], "off")
+        self.assertIn("VRAM", state["reason"])
+        self.assertEqual(self.warmed, [])
+        self.assertEqual(self.warm(self.engine(self.need() / GiB + 0.01, 8.0))["state"], "warm")
+
+    def test_not_without_the_ram(self):
+        state = self.warm(self.engine(4.0, (budget.WARM_UP_RAM + budget.RAM_MARGIN) / GiB - 0.01))
+        self.assertEqual(state["state"], "off")
+        self.assertIn("RAM", state["reason"])
+        self.assertEqual(self.warmed, [])
+
+
+# ---- The VRAM evidence tool's GPU (external review 6, P2-6) -----------------------------
+
+def held_check():
+    """docs/evidence/ram-peak/held_check.py as a module (run from the repo root)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent.parent / "docs" / "evidence" / "ram-peak" / "held_check.py"
+    spec = importlib.util.spec_from_file_location("held_check", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeNvml:
+    """NVML with ``gpus``: (UUID, PCI (domain, bus, device), used bytes), in NVML's order."""
+
+    def __init__(self, gpus):
+        self.gpus = [list(gpu) for gpu in gpus]
+        self.calls, self.fail_after = 0, None  # used() fails after that many calls
+
+    def count(self):
+        return len(self.gpus)
+
+    def handle(self, index):
+        return index
+
+    def handle_by_uuid(self, uuid):
+        for index, gpu in enumerate(self.gpus):
+            if gpu[0] == uuid:
+                return index
+        raise RuntimeError("NVML: device by UUID failed (13)")
+
+    def uuid(self, handle):
+        return self.gpus[handle][0]
+
+    def pci(self, handle):
+        return self.gpus[handle][1]
+
+    def used(self, handle):
+        self.calls += 1
+        if self.fail_after is not None and self.calls > self.fail_after:
+            raise RuntimeError("NVML: memory information failed (15)")
+        return self.gpus[handle][2]
+
+
+def cuda_device(uuid, pci):
+    """``torch.cuda.get_device_properties``'s fields the tool reads (UUID without "GPU-")."""
+    return SimpleNamespace(uuid=uuid.removeprefix("GPU-"), pci_domain_id=pci[0], pci_bus_id=pci[1],
+                           pci_device_id=pci[2])
+
+
+class DeviceIdentity(unittest.TestCase):
+    """``held_check.py`` reads the GPU the engine runs on, or gives no VRAM verdict: two
+    GPUs, the engine on the second (``CUDA_VISIBLE_DEVICES=1``), the first idle."""
+
+    A, B = ("GPU-aaaa", (0, 0x01, 0), 100 * MiB), ("GPU-bbbb", (0, 0x41, 0), 400 * MiB)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = held_check()
+
+    def bound(self, nvml, device):
+        import torch
+        memory = self.tool.DeviceMemory(nvml)
+        with mock.patch.object(torch.cuda, "get_device_properties", lambda index: device), \
+                mock.patch.object(torch.cuda, "current_device", lambda: 0):
+            return self.tool.bind_device(memory)
+
+    def peak(self, memory, others, vram_gib):
+        with self.tool.DevicePeak(memory, period=0.001) as device:
+            pass
+        return device, self.tool.device_verdict(device, others, vram_gib)
+
+    def test_the_engines_gpu_not_nvmls_first(self):
+        nvml = FakeNvml([self.A, self.B])
+        memory, others, identity = self.bound(nvml, cuda_device(*self.B[:2]))
+        self.assertEqual(identity, "matched by UUID and PCI bus id")
+        self.assertEqual(others, 400 * MiB)  # the second GPU's use before the context
+        nvml.gpus[1][2] = 400 * MiB + 5 * GiB  # the engine's GPU over a 4 GiB budget, the first idle
+        device, (peak, within) = self.peak(memory, others, 4.0)
+        self.assertEqual(peak, 5.0)
+        self.assertFalse(within)
+
+    def test_no_verdict_when_the_pci_bus_ids_differ(self):
+        nvml = FakeNvml([self.A, self.B])
+        memory, others, identity = self.bound(nvml, cuda_device(self.B[0], (0, 0x02, 0)))
+        self.assertIsNone(memory)
+        self.assertIn("PCI", identity)
+        self.assertEqual(self.peak(memory, others, 4.0)[1], (None, None))
+
+    def test_no_verdict_when_nvml_does_not_know_the_uuid(self):
+        nvml = FakeNvml([self.A])
+        memory, others, identity = self.bound(nvml, cuda_device(*self.B[:2]))
+        self.assertIsNone(memory)
+        self.assertTrue(identity.startswith("not matched"))
+        self.assertEqual(self.peak(memory, others, 4.0)[1], (None, None))
+
+    def test_no_verdict_without_nvml(self):
+        memory, others, identity = self.bound_without_nvml()
+        self.assertIsNone(memory)
+        self.assertEqual(self.peak(memory, others, 4.0)[1], (None, None))
+
+    def bound_without_nvml(self):
+        import torch
+        with mock.patch.object(torch.cuda, "get_device_properties", lambda index: cuda_device(*self.B[:2])), \
+                mock.patch.object(torch.cuda, "current_device", lambda: 0):
+            return self.tool.bind_device(None)
+
+    def test_no_verdict_when_a_sample_fails(self):
+        nvml = FakeNvml([self.A, self.B])
+        memory, others, _ = self.bound(nvml, cuda_device(*self.B[:2]))
+        nvml.fail_after = nvml.calls + 1  # the first sample, then failures
+        device, verdict = self.peak(memory, others, 4.0)
+        self.assertEqual(verdict, (None, None))
+        self.assertIn("memory information", device.error)
 
 
 if __name__ == "__main__":
