@@ -184,7 +184,7 @@ RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack dow
 | 1344×768 | 4.0 / 6 GiB | ConvRot + skip 7 | 12.8 (12.3) | 12.4 (12.3) | 5 | 3.32 GiB | 5.67 GiB |
 | 1344×768 | 5.5 / 4 GiB | ConvRot + skip 7 | 13.4 (13.2) | 13.2 (13.2) | 14 | 4.83 GiB | 3.78 GiB |
 
-- **Time:** in the 15 images without a compile, the median error against the plan is 2.5%. 512² is overestimated by 10–14%, 1024² and wide are within 9%. The three cold first images are overestimated by 9–18%: the real model's compiles took about 8 s each at 1024², the calibrated block 9.8 s.
+- **Time:** in the 15 images without a compile, the median error against the plan is 2.5%. That is this matrix's, with its static graphs and three prompts; the runs after the prompt fix are [below](#how-close-the-planned-time-comes). 512² is overestimated by 10–14%, 1024² and wide are within 9%. The three cold first images are overestimated by 9–18%: the real model's compiles took about 8 s each at 1024², the calibrated block 9.8 s.
 - **Compiles:** 0 once a size is compiled, in all 15 later images (`torch._dynamo` counters). The wide size compiled one graph only (above).
 - **Memory:** within the budgets: peak VRAM at most 4.83 of 5.5 GiB and 3.35 of 4.0; the process's RSS, read after each image (`process_rss_GiB`), at most 7.74 of 8. That is not a peak: a transient freed before the end of the image is not seen. From 0.2.0 the engine also samples the RSS every 50 ms during the image and records its highest value (`process_rss_peak_GiB`); the laptop's clean-clone acceptance sampled it every 0.5 s from outside, at most 7.68 GiB at 5.5 / 8 GiB ([r4-laptop](evidence/acceptance/r4-laptop/README.md#images)). The GPU figure that the engine reports (`gpu_peak_GiB`, also `torch_max_reserved_GiB`) is the PyTorch allocator's reserved peak, `torch.cuda.max_memory_reserved`: without the CUDA context and other processes, which `nvidia-smi` counts. Before the external review of 0.2.0, the engine reset that peak and started the RSS sampler after building the runtime, so a cold request's loads were outside the window. Since then both start before the runtime is built, for one image and for a group (`measured_from` in the result's memory).
 - **Choices:** ConvRot everywhere; the step cache except at 512² with 5.5 GiB, where the time skipping step 7 saves does not pay its loss.
@@ -203,7 +203,21 @@ The laptop and the VAST, the same day as the fix ([evidence/prompt-graphs](evide
 | Warm 1024², old against new code, same prompts | 18.4–18.5 s against 18.6 s (+0.6–1.1%) | block 35.6 against 36.1 ms (+1.4%) |
 | 8-item quality against exact, old against new | 23.79 / 0.876 against 24.21 / 0.879 | |
 
-The laptop's warm times are above this section's 12.7–12.9 s for both codes. The laptop has had the FP8 text encoder installed since, and earlier the same day it gave 14.6–15.3 s with the same packs; in these runs the early images matched that and the later ones slowed down, in old and new code alike, with slower disk reads for the streamed blocks ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The fix does not change that. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
+The laptop's warm times are above this section's 12.7–12.9 s for both codes. The laptop has had the FP8 text encoder installed since, and earlier the same day it gave 14.6–15.3 s with the same packs; in these runs the early images matched that and the later ones slowed down, in old and new code alike, with slower disk reads for the streamed blocks ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The fix does not change that. The same cache gave the same pixels in two processes (6 of 6 images); every peak of the timing runs stayed within its budget, and every image compiled exactly when its plan said so. The quality run did not: one of its images started at 8.56 GiB with an 8 GiB budget, memory the quality tool's own comparison held between images ([below](#host-ram-what-the-figures-measure)).
+
+### How close the planned time comes
+
+Images without a compile or a graph to load, the time from the request to the image against the plan's (positive: slower than planned):
+
+| Runs | Prompts | Images | Taken against planned: median (range) |
+|---|---|---:|---|
+| The release's matrix on the laptop, static graphs, before the prompt fix ([above](#measured-on-the-laptop)) | 2 corpus prompts at 3 sizes | 15 | median error 2.5% |
+| The prompt fix, laptop: after-precompile, restart-4-6, restart-5.5-8, ab-new, quality ([evidence](evidence/prompt-graphs/README.md)) | 17 to 499 tokens, and the 8 quality items | 41 | +18% (−12% to +53%) |
+| The prompt fix, VAST: after-precompile, dynamic-cold, dynamic-restart | 15 to 500 tokens | 58 | −4% (−10% to +1%) |
+| The server with the warm-up, laptop and VAST, 1024² at 4 / 6 ([evidence](evidence/warm-up/README.md)) | 3 corpus prompts | 7 | −2% to +1% |
+
+- **The laptop's runs of the prompt fix** slowed down as they went, in old and new code alike: steps 2–6 from ~1.6 s to ~2.0 s, with the disk's time per image unchanged ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The largest gap, +53%, is a 1536² image that waited 37 s for the disk. The profile does not see this slowdown: the plan is then optimistic.
+- **The first image of a server** was planned 8–15% slower than it ran after the warm-up (laptop 18.0 and 18.3 s against 21.1; VAST 17.2 against 18.6), 11% without it (22.8 against 25.6).
 
 ### The inductor's cache on disk
 

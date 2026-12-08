@@ -397,10 +397,13 @@ const PRESETS = {
 const DEFAULT_PRESET = "balanced";
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
-let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null, fasterSeq = 0;
+let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null, fasterSeq = 0, presetSeq = 0;
+const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
+// The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
+// as it is (Custom), never raised to a preset's.
+if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) stored.preset = "custom";
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
-                                 preset: DEFAULT_PRESET, vram: null, ram: null },
-                               JSON.parse(localStorage.getItem("zic.settings") || "{}"));
+                                 preset: DEFAULT_PRESET, vram: null, ram: null }, stored);
 if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
@@ -450,9 +453,14 @@ function presetOf(vram, ram) {
 }
 
 async function choosePreset(name) {
+  const seq = ++presetSeq;  // a later budget edit (change) makes this choice stale
   if (name === "custom") { openAdvanced(true); $("vram").focus(); return; }
   if (name !== "lightest") {
-    try { info.defaults = await api("/api/defaults"); } catch (error) { toast(`Cannot read the free memory: ${error.message}`); return; }
+    let defaults;
+    try { defaults = await api("/api/defaults"); }
+    catch (error) { if (seq === presetSeq) toast(`Cannot read the free memory: ${error.message}`); return; }
+    if (seq !== presetSeq) return;  // the budget was changed meanwhile: the newer limit stands
+    info.defaults = defaults;
     change({ preset: name, ...presetBudget(name) });
   } else change({ preset: name });  // the plan's minimum sets it (followLightest)
 }
@@ -537,6 +545,7 @@ function paintTrack(input, least) {
 }
 
 function change(patch, replan = true) {
+  if ("vram" in patch || "ram" in patch || "preset" in patch) presetSeq++;  // a preset still reading the free memory is dropped
   Object.assign(settings, patch); save();
   lightestRounds = 0;
   if (replan) { faster = null; fasterSeq++; }
@@ -772,6 +781,10 @@ function onState(state) {
   lastState.received = performance.now();
   if (previous && previous.engine === false && state.engine) { location.reload(); return; }
   $("warming").textContent = !state.ready ? "warming up the planner…" : state.warming ? "warming up ConvRot…" : "";
+  // The warm-up over: a plan made during it priced the graph's start (or chose without
+  // ConvRot to avoid it). Plan again, so the estimate is what Generate will run. The first
+  // event too: the page's first plan may have been made while it warmed up.
+  if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();
   const current = state.current;
   $("progress").hidden = !current;
   const queued = state.queue.length;
@@ -1078,8 +1091,10 @@ async function start() {
   vram.min = 1.5; vram.max = d.device_total_gib.toFixed(1);
   ram.min = 0.5; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
   if (settings.preset === "fastest" || settings.preset === "balanced") Object.assign(settings, presetBudget(settings.preset));
-  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)
-    Object.assign(settings, presetBudget(DEFAULT_PRESET));  // Lightest moves on from here; Custom keeps it
+  else if (settings.vram === null || settings.ram === null)
+    Object.assign(settings, presetBudget(DEFAULT_PRESET));  // Lightest moves on from here
+  else  // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised
+    Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), ram: Math.min(settings.ram, +ram.max) });
   save();
   for (const size of info.sizes) {
     const chip = el("button", "chip", size.label);

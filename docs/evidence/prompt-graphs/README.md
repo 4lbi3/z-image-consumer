@@ -135,6 +135,7 @@ Not from this change: cat-1024-s7's RSS peaked at 8.56 GiB with an 8 GiB budget,
 
 ## No personal data
 
-- The files hold token counts, sizes, times, memory peaks and pixel digests: no prompt, no path, no host name, no GPU UUID.
+- The JSON files hold token counts, sizes, times, memory peaks and pixel digests: no prompt, no path, no host name, no GPU UUID.
+- The VAST's three logs (`vast/*.log`) keep the absolute paths PyTorch and the tools printed, under `/workspace/` (the rented machine's checkouts, its virtual environment and its `bin`): no user name and no home directory, nothing that names a person or a computer.
 - The recompile log's file path was shortened to `zimage_consumer/compiled.py`.
 - The laptop's `profile.json` is not copied.

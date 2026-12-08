@@ -4,7 +4,7 @@ These checks ran on 2026-12-07 on the laptop: an RTX 3060 Laptop 6 GB with Windo
 
 The code is the fixes' branch, after commit 73a0f5e. Each fix has a regression test that fails on the candidate (e59ed15) and passes after its commit.
 
-**Paths and names.** The logs show no path. In [unittest.txt](unittest.txt), `SCRATCH` stands for a temporary directory and `user` for the Windows user name. The machine profiles are not published, because their `name` is the host name.
+**Paths and names.** The JSON logs show no path. [unittest.txt](unittest.txt) keeps the paths of its tracebacks and warnings (the checkout under `C:\dev\tools`, Python's install), with `SCRATCH` for a temporary directory and `user` for the Windows user name. The machine profiles are not published, because their `name` is the host name.
 
 ## Results
 
