@@ -19,6 +19,17 @@ Each run is a new process; the inductor's cache on disk was filled once before (
 - **An image asked for during the warm-up waits for it** (the engine's lock): one graph loaded once, never a second compile, and the same pixels.
 - [warm2-4-6](vast/warm2-4-6.jsonl): an experiment that also ran the context refiner's eager path in the warm-up. The first image took the same 16.51 s, so it was dropped.
 
+## A fresh install on the VAST
+
+The inductor's cache moved aside (an empty `.zic-compile`, as after installing the performance mode), then the install-time compile as `models compile` runs it ([compile](vast/fresh/compile.jsonl)): 24.5 s, the graph compiled in 6.3 s, 28 token counts checked with 0 more compiles, and the call recorded in `graphs.json`. Then two server starts ([server_check.py](server_check.py), the GPU not capped, budgets 4 / 6 GiB), two 1024² images each:
+
+| Start | Warm-up (page events) | First image | Second image |
+|---|---|---|---|
+| [the first after the compile](vast/fresh/start1.jsonl) | 5.25 → 8.23 s after the start | 17.2 s (planned 18.6, no graph start priced) | 13.1 s |
+| [a restart](vast/fresh/start2.jsonl) | 5.26 → 8.23 s | 17.2 s | 13.2 s |
+
+The first start after installing warms up: the compile's own image records the call. Both starts gave the same pixels. The cache was put back after.
+
 ## On the laptop (RTX 3060 Laptop 6 GB, Windows 11)
 
 [server_check.py](server_check.py) starts the real server (`python -m zimage_consumer serve`, on a spare port), follows its page events (ready, warming up), asks for 1024² images at 4 / 6 GiB in the performance mode through `/api/generate`, and reads each PNG's own record. With `--during` it asks for the first while the page shows the warm-up.

@@ -88,7 +88,7 @@ Measured on the VAST at 4 / 6 GiB, 1024², 6 prompts of 32 to 512 tokens in a ne
 
 The pixels were the same with and without the warm-up, image for image.
 
-The install-time compile records the call (it makes its image through the engine), so the first start after installing warms up. After an upgrade from a build that recorded none, `models compile` runs its image again and records it; until then the first image does. On the laptop, through the real server at 4 / 6 GiB: without the warm-up the first 1024² image took 22.8 s against 15.3–15.4 s for the next ones; after `models compile`, the first start warmed up in 4.3 s and its first image took 18.0 s against 15.1 s, a restart 18.3 s against 15.3 s, with the same pixels ([evidence](evidence/warm-up/README.md#on-the-laptop-rtx-3060-laptop-6-gb-windows-11)).
+The install-time compile records the call (it makes its image through the engine), so the first start after installing warms up: on the VAST from an empty cache, the compile took 24.5 s, and the first server start warmed up in 3.0 s and made its first 1024² image in 17.2 s against 13.1 s for the next. After an upgrade from a build that recorded none, `models compile` runs its image again and records it; until then the first image does. On the laptop, through the real server at 4 / 6 GiB: without the warm-up the first 1024² image took 22.8 s against 15.3–15.4 s for the next ones; after `models compile`, the first start warmed up in 4.3 s and its first image took 18.0 s against 15.1 s, a restart 18.3 s against 15.3 s, with the same pixels ([evidence](evidence/warm-up/README.md#on-the-laptop-rtx-3060-laptop-6-gb-windows-11)).
 
 #### Triton's FP fusion
 
