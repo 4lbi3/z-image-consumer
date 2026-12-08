@@ -101,6 +101,19 @@ The third external re-review of the candidate (`4d8fa60`) asked for these change
 - **Negative controls.** MM7's fragment, and two others the fixes moved (MR11b, RR3b), match the source again; new controls cover each fix of this round.
 - **Where a retry's figures are.** Every figure is in the PNG's metadata; the page and its API show the request's total time and the retry's planned time only ([performance.md](performance.md#triton-and-without-it), [ui.md](ui.md)).
 
+## The request panel, redesigned
+
+The page's request panel was long: on the laptop's screen Generate was below the fold. It is now short, and the technical part is under **Advanced settings**, closed by default ([ui.md](ui.md#web-ui)):
+
+- **The main panel** holds the prompt, the mode, the size (presets, and *Custom*), one line for the budget, the estimated time, and a full-width Generate button. The estimate and Generate are pinned at the bottom of the panel. All of it fits at 1280×600 and above (the laptop's 1920×1080 at 150%, less the browser's bars) without scrolling. On narrow windows the panel goes above the image, with the estimate and Generate pinned to the bottom of the window.
+- **Budget presets.** *All free*, *Light* and *Least* are now *Fastest*, *Balanced* and *Lightest*, and a budget set by hand is *Custom*. *Balanced* is the default: up to two thirds of the GPU (at least 4 GiB) and a third of the RAM (at least 6 GiB), never more than is free now; on the laptop, 4.0 GiB of VRAM and 6.0 of RAM. Before, the page started with everything free. On the laptop's profile *Balanced* costs about 1 s at 1024² in the exact mode, but up to half more time at 2048² in the performance mode, so when *Fastest* would save at least 10% and 3 s, a button beside the budget line says how much and switches to it. *Lightest* now follows the size and the mode, with the same rounding as *Least*. The page remembers the preset by name, so *Fastest* and *Balanced* take the memory free when the page opens; the old stored budgets become *Balanced*.
+- **The estimate** says the time, its range when wide, and one tag: *Bit-exact* or *Approximate*, plus the one-time compile when the plan has one. A refusal says why, with its one-click fix. The full breakdown moved to Advanced settings, with the seed, any size, the presets and the sliders.
+- **No computer name on the page.** The header used to show `profile: <name>`, and the machine profile is named after the computer. The page now shows only the GPU's model, in Advanced settings; the profile's name is in that line's tooltip.
+- **Kept:** Ctrl+Enter (now from anywhere but the Models panel), the queue, Cancel and the progress, the history, *Use these settings* (which fills Advanced settings too, and names the preset the budgets match), labels and keyboard focus. Advanced settings stays open or closed across visits.
+- **Without a GPU.** `tools/ui_preview.py` serves the page on the planner alone, from the tests' inventories and the laptop's profile, beside a server that is making images. `tools/ui_screenshots.py` takes the docs' two screenshots through it. `tools/negative_controls.py --only NAME` runs some of the regressions.
+
+`/api` is unchanged. `tests/test_ui_page.py` checks that the page shows the profile's name only as a tooltip, that every element the script reads is in the page, that the details are inside Advanced settings, and that the preview plans without CUDA and refuses images; three negative controls (UI1–UI3) put each regression back.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.

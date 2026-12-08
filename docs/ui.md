@@ -34,23 +34,56 @@ uv run python -m zimage_consumer serve --open
 
 The page is at http://127.0.0.1:7860. It is one HTML file (`zimage_consumer/ui/index.html`) served by the Python standard library: there is no new dependency, and nothing is loaded from the internet.
 
-- **Prompt, size, seed.** The sizes are multiples of 16 from 256 to 2048, with presets for common aspect ratios. The seed can be drawn anew for each image.
-- **Mode.** Exact or performance.
-- **Budget.** Two sliders, VRAM and RAM. The part of each track below the minimum for the chosen size is red.
-  - *All free*: what is free now, less a margin, read again when the button is pressed.
-  - *Light*: at most 4 GiB of VRAM and 6 GiB of RAM.
-  - *Least*: the smallest budgets that fit this size. `/api/plan` gives the minimum VRAM and RAM unrounded (`minimum`, and a refusal's `needs`), and the page rounds them up to the sliders' steps (0.1 GiB of VRAM, then, after a new plan, 0.5 GiB of RAM), so the preset always fits. (Found in 0.2.0's external re-review: rounded to two decimals, a minimum of 2.3049 GiB at 1008² became 2.30, the slider took 2.3, and the plan then asked for 2.4; so at 1312² and 1648². `tests/test_runtime_rereview.py` applies the preset through `/api/plan` at those sizes and at 1024².)
-- **Plan.** The planner answers while the sliders move. It shows:
-  - the estimated time, split into phases;
-  - whether the image will be bit-exact;
-  - whether the steps are disk-bound or compute-bound;
-  - the VRAM and RAM peaks against the budgets, with the RAM cache share;
-  - in the performance mode, the chosen profile.
+The request panel on the left is short: everything needed for an image is visible at once on the laptop's screen (1920×1080 at 125% or 150%), with no scrolling. The technical details are under **Advanced settings**, closed by default.
 
-  When a request does not fit, the page says why, with a button that sets the budget it needs.
-- **Progress.** The current phase, the denoising steps, and elapsed time against the estimate. An image can be cancelled between two steps. Further requests wait in a queue. When ConvRot fails in its compiled blocks, ConvRot stays off until the server restarts. If another transformer is installed, the image says so ("ConvRot failed here: planning again without it") and starts over once without ConvRot. With the performance pack alone, the image is refused with ConvRot's error and what helps: another transformer from Models, or a restart to try ConvRot again ([performance.md](performance.md#triton-and-without-it)).
+![The page: the compact request panel](images/ui-page.png)
+
+The main panel:
+
+- **Prompt.** Ctrl+Enter generates, from anywhere on the page but the Models panel.
+- **Mode.** Exact or performance, with one line on what each gives. When a mode's models are missing, the line says what to install instead.
+- **Size.** Presets for common sizes and aspect ratios; *Custom* opens Advanced settings at the width and height. The size chosen is shown with its megapixels.
+- **Budget line.** The budget preset and its values, for example *Budget: Balanced · VRAM 4.0 · RAM 6.0 GiB*. Clicking it opens Advanced settings at the budget. When the preset leaves memory unused and the planner predicts that the *Fastest* preset saves at least 10% and 3 s, a small *Fastest: ≈ N s* button beside it switches to it.
+- **Estimated time** and **Generate**, pinned at the bottom of the panel, so they stay visible when Advanced settings is open or the window is short. The estimate is the planner's, before anything runs: the time, its range when it is wide, and one tag: *Bit-exact* or *Approximate* (the performance mode chose lossy weights, the step cache or the tiled decode), plus *incl. N s one-time compile* when the plan compiles or loads ConvRot's blocks (the first ConvRot image of a server start). When the request does not fit, the estimate says why, with a button that sets the budget it needs (that budget is then *Custom*); when the mode's models are missing, a button opens Models.
+
+**Advanced settings** (its open or closed state is remembered in the browser):
+
+![The request panel with Advanced settings open](images/ui-advanced.png)
+
+- **Seed**, with the dice for a random one, and *New random seed for each image*.
+- **Custom size**: any multiple of 16 from 256 to 2048.
+- **Budget.** The presets, and the two sliders, VRAM and RAM, for the whole process. Under each slider: the device's total, the RAM available now, and the least this size needs; the part of each track below that least is red. Moving a slider makes the budget *Custom*.
+  - *Fastest*: all the VRAM and RAM free now, less a margin (`/api/defaults`, read again when the preset is chosen and when the page loads): the fastest plan.
+  - *Balanced*, the default: leaves room for other programs. Up to two thirds of the GPU (at least 4 GiB) and a third of the RAM (at least 6 GiB), never more than *Fastest* gives. On the laptop (6 GB GPU, 16 GB RAM) that is 4.0 GiB of VRAM and 6.0 GiB of RAM.
+  - *Lightest*: the smallest budgets that fit this size and mode, which it follows when they change. `/api/plan` gives the minimum VRAM and RAM unrounded (`minimum`, and a refusal's `needs`), and the page rounds them up to the sliders' steps (0.1 GiB of VRAM, then, after a new plan, 0.5 GiB of RAM), so the preset always fits. (Found in 0.2.0's external re-review, when this preset was called *Least*: rounded to two decimals, a minimum of 2.3049 GiB at 1008² became 2.30, the slider took 2.3, and the plan then asked for 2.4; so at 1312² and 1648². `tests/test_runtime_rereview.py` applies the preset through `/api/plan` at those sizes and at 1024².)
+  - *Custom*: set by hand, kept as it is.
+
+  The page remembers the preset by its name, so *Fastest* and *Balanced* follow the memory free when the page opens. *Use these settings* on an image sets its budgets, under the preset they match now or as *Custom*.
+- **Plan.** The planner's whole answer, updated as the settings change:
+  - the estimated time, split into phases (runtime, compile, prompt, resident blocks, the 8 steps, decode);
+  - *Bit-exact* or *Approximate*, and whether the steps are compute-bound or disk-bound;
+  - the VRAM and RAM peaks against the budgets, with the RAM cache's share;
+  - what stays where: transformer blocks resident on the GPU, streaming slots, the RAM cache;
+  - in the performance mode, the chosen profile (transformer, text encoder, steps, decode) and what it gives up.
+- **This computer.** The GPU, and that the times come from this computer's measured profile. The profile's name, which `tools/calibrate.py` takes from the computer's name, is only in this line's tooltip: the page shows no computer name, so screenshots do not carry it.
+
+The rest of the page:
+
+- **Progress.** The current phase, the denoising steps, and elapsed time against the estimate. An image can be cancelled between two steps. Further requests wait in a queue: while an image runs, Generate reads *Queue another*, and the line under it counts the queue. When ConvRot fails in its compiled blocks, ConvRot stays off until the server restarts. If another transformer is installed, the image says so ("ConvRot failed here: planning again without it") and starts over once without ConvRot. With the performance pack alone, the image is refused with ConvRot's error and what helps: another transformer from Models, or a restart to try ConvRot again ([performance.md](performance.md#triton-and-without-it)).
 - **Models.** The Models panel downloads, verifies and repairs the weights per mode, and installs Triton ([models.md](models.md)). A component a Verify found damaged is no longer used and shows "Repair". When the page loses the server, the panel keeps its last state and says "Lost contact with the server".
-- **Results.** Each image appears with its measured and planned time, the profile, and the pixel hash (click to copy). *Use these settings* puts its request back in the controls. A strip shows all the PNGs of the output directory.
+- **Results.** Each image appears with its measured and planned time, the profile, and the pixel hash (click to copy). *Use these settings* puts its request back in the form: prompt, size, seed, mode, and the budgets in Advanced settings. A strip shows all the PNGs of the output directory.
+
+On a window narrower than 900 px the panel goes above the image, and the estimate with Generate stays pinned at the bottom of the window.
+
+### Looking at the page without a GPU
+
+`tools/ui_preview.py` serves the page with the planner only: the real server and planner, the synthetic inventories of the tests (`tests/data`: bf16, DF11, FP8 and ConvRot all installed) and the laptop's calibrated profile. It imports no CUDA and holds no weights, so it runs beside a server that is making images. The VRAM and RAM free are given (`--vram-free`, `--ram-available`, `--ram-total`); Generate is refused.
+
+```sh
+uv run python tools/ui_preview.py --port 7861 --out outputs
+```
+
+`tools/ui_screenshots.py --outputs DIR` takes the two screenshots above through it, with headless Chrome or Edge and the laptop's numbers. The page then names the profile `laptop` and the GPU's model only.
 
 The server listens on 127.0.0.1 only, unless `--host` says otherwise. It answers only requests that name it as host (against DNS rebinding), and its POSTs must carry JSON, which a form on another site cannot send.
 
@@ -58,7 +91,7 @@ The server listens on 127.0.0.1 only, unless `--host` says otherwise. It answers
 
 | Request | Answer |
 |---|---|
-| `GET /api/info` | GPU, machine profile, default budgets, sizes |
+| `GET /api/info` | GPU, machine profile's name, default budgets, sizes |
 | `GET /api/defaults` | the budgets free now: VRAM other programs do not use, RAM available, each less a margin |
 | `POST /api/plan` `{prompt, width, height, vram_gib, ram_gib, mode}` | the plan, or the refusal with what it needs; and the minimum VRAM and RAM for the request |
 | `POST /api/generate` (the same, plus `seed`) | `{job}` |
