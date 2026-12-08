@@ -57,10 +57,37 @@ Why the process still held the SSIM's memory after the comparison on Windows, an
 
 | Step | Laptop 5.5 / 8 | Laptop 4 / 6 | VAST 5.5 / 8 | VAST 4 / 6 |
 |---|---|---|---|---|
-| 1024² performance | 7.57 / 6.41 | 5.61 / 5.35 | 7.48 / 1.43 | 5.45 / 1.43 |
-| 0.9 GiB held, then 1024²: `held_MiB`, the image | 816: 7.72 / 7.24 | 816: 5.70 / 6.26 | 788: 7.66 / 2.34 | 786: 5.67 / 2.33 |
-| 2048² exact at 14 GiB, then 1024² at the budget: `held_MiB`, the 1024² image | | | 192: 7.60 / 1.46 | 189: 5.36 / 1.51 |
+| 1024² performance | 7.57 / 6.41 | 5.61 / 5.35 | 7.52 / 1.49 | 5.48 / 1.44 |
+| 0.9 GiB held, then 1024²: `held_MiB`, the image | 816: 7.72 / 7.24 | 816: 5.70 / 6.26 | 799: 7.68 / 2.36 | 796: 5.70 / 2.35 |
+| 2048² exact at 14 GiB, then 1024² at the budget: `held_MiB`, the 1024² image | | | 204: 7.61 / 1.47 | 200: 5.37 / 1.55 |
 
 With 0.9 GiB held the plan counted about 0.8 GiB, the RAM cache gave it up before the image (laptop 5.46 → 4.69 GiB at 5.5 / 8), and the working set stayed within the budget. The held memory is private and the cache is not (on Windows it is a pagefile-backed section), so the private figure rose by the held 0.9 GiB: 6.26 at 4 / 6, over the budget by the test's own allocation. (In these runs the step after `free` still counted the memory on the laptop: the script kept a reference to it until a fix on the VAST.)
+
+The VAST columns are from a second run, on 2026-12-08, for external review 5. It used the planner that reserves a new runtime's staging buffers (see the VRAM section below) and the same sequences. The working-set peaks are within 0.06 GiB of the first run's. In both runs the 2048² exact image at 5.5 / 14 peaked at 13.8 GiB against 13.58 planned: within the budget, inside the 0.25 GiB margin of the planner's check.
+
+## VRAM: the device against the allocator
+
+External review 5 asked what the 2048² exact image at 4 GiB of VRAM used. Its VRAM figure, `gpu_peak_GiB`, is PyTorch's reserved peak: 4.14 GiB on the VAST and 4.16 on the laptop, above the 4 GiB budget. The exact decoder runs a convolution whose cuDNN workspace does not fit in VRAM in an overflow pool, which puts it in mapped host RAM (`cudaHostAlloc`). PyTorch counts that pool's segments as reserved device memory. The reserved peak alone therefore cannot say how much VRAM the process used.
+
+`held_check.py` now records three figures for each image:
+
+- `allocator_peak_gib`: the reserved peak, as before (it was `vram_peak_gib`);
+- `mapped_host_peak_gib`: the most mapped host RAM the overflow pool held at once;
+- `device_peak_gib`: the GPU's used memory as its driver counts it (NVML), sampled every 2 ms during the image, less what was used before the process made its CUDA context. This is VRAM only, the process's context included, as the budget counts it. `within_vram` compares it with the budget.
+
+Its first line checks that the two are apart. On the VAST, 256 MiB allocated in the overflow pool with no VRAM allowed raised the reserved bytes by 256 MiB, the pool's mapped host RAM by 256 MiB, and the device's used memory by 16 MiB.
+
+The VAST, both sequences ([vast/held-4-6](vast/held-4-6.jsonl), [vast/held-5.5-8](vast/held-5.5-8.jsonl)), in GiB:
+
+| Image | VRAM budget | Allocator peak | Mapped host peak | Device peak | Planned (context + cap) |
+|---|---|---|---|---|---|
+| 1024² performance (each of four) | 4 | 2.96–2.98 | 0 | 3.13–3.15 | 3.62 |
+| 2048² exact | 4 | 4.14 | 4.00 | **3.57** | 3.62 |
+| 1024² performance (each of four) | 5.5 | 4.52–4.68 | 0 | 4.70–4.86 | 5.12 |
+| 2048² exact | 5.5 | 4.91 | 0 | 5.08 | 5.12 |
+
+- **The 4.14 GiB is mostly not VRAM.** At 4 GiB the 2048² exact decode held 4.00 GiB of cuDNN workspace in mapped host RAM. The device peaked at 3.57 GiB, within the budget and under the plan's 3.62. At 5.5 GiB the workspace fit in VRAM, and nothing went to host RAM.
+- **Every image's device peak was within its budget and under the plan's figure.** The device figure is higher than the allocator's when nothing is mapped, by about 0.17 GiB. Most likely this is the CUDA context and the kernels the driver loaded, which the allocator does not count.
+- **What this does not show.** The device figure is sampled. A peak shorter than 2 ms could fall between two samples. This is a bound of the sampling, not a proof. It counts the whole GPU less what was used before the process started (377 MiB on the VAST at that moment). The VAST's GPU lock kept other GPU work off it during the run, but a process that started or stopped during the run would shift the figure. The laptop's 4.16 GiB was not measured again: the laptop is shared, and these runs are on the VAST only. Its decode makes the same placement decisions for the same shapes and limit, but its device peak there is not established.
 
 The server on the laptop ([warm-up/laptop/server-first](../warm-up/laptop/server-first.jsonl)), four 1024² images at 4 / 6: working set at most 5.61 GiB, private 5.39, VRAM 2.35 GiB (the allocator's peak).
