@@ -3,6 +3,7 @@ its block function is diffusers' block, its W8A8 Linear is the int8 arithmetic, 
 wrapper hands every block's own tensors to one shared function, and the converter
 quantizes exactly the seven Linears of the modulated blocks."""
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -568,6 +569,82 @@ class OneGraph(unittest.TestCase):
     def test_the_check_needs_an_image_first(self):
         with self.assertRaises(RuntimeError):
             compiled.CompiledBlocks("w8a8").check_tokens([64])
+
+
+class WarmUp(unittest.TestCase):
+    """The warm-up at start (docs/performance.md#the-warm-up-at-start): the graph called
+    once with zero inputs laid out as an earlier process's first call (``spec``, kept in
+    graphs.json); the first image of the new process then finds that graph."""
+
+    def recorded(self, tokens=96):
+        modules = [int8_block(0)]
+        blocks = compiled.CompiledBlocks("w8a8")
+        blocks.install(modules)
+        with StubbedInductor():
+            run_blocks(blocks, modules, tokens)
+            run_blocks(blocks, modules, tokens + 32)
+        return json.loads(json.dumps(blocks.spec))  # as graphs.json keeps it
+
+    def new_process(self):
+        modules = [int8_block(1)]
+        blocks = compiled.CompiledBlocks("w8a8")
+        blocks.install(modules)
+        return blocks, modules
+
+    def test_the_first_call_is_recorded(self):
+        spec = self.recorded()
+        self.assertEqual((spec["mode"], spec["dynamic"], spec["heads"]), ("w8a8", True, HEADS))
+        x, mask, freqs, adaln, *tensors = spec["inputs"]
+        self.assertEqual(x["shape"], [1, 96, DIM])  # the first call's, not a later one's
+        self.assertTrue(x["inference"])
+        self.assertIsNone(mask)
+        self.assertEqual(freqs["dtype"], "float32")  # the rotation as real pairs, as the graph sees it
+        self.assertEqual(len(tensors), len(compiled.CompiledBlocks("w8a8").tensors(int8_block())))
+        self.assertTrue(any(t and t["parameter"] for t in tensors))
+        self.assertTrue(any(t and t["dtype"] == "int8" for t in tensors))
+
+    def test_made_inputs_are_described_as_recorded(self):
+        for spec in self.recorded()["inputs"]:
+            self.assertEqual(compiled.describe_input(compiled.make_input(spec)), spec)
+
+    def test_after_the_warm_up_the_first_images_compile_nothing(self):
+        spec = self.recorded()
+        blocks, modules = self.new_process()
+        with StubbedInductor():
+            self.assertEqual(blocks.warm(spec), 1)
+            for tokens in (4128, 160, 576, 96):  # other sizes and captions than the recorded call's
+                run_blocks(blocks, modules, tokens)
+        self.assertEqual(blocks.compiles, 1)
+        self.assertEqual(blocks.calls, 4)  # the warm-up is not an image's call
+        self.assertIsNotNone(blocks.spec)
+
+    def test_weights_without_their_parameter_type_leave_the_image_its_own_graph(self):
+        # Negative: a warm-up that misses one guard of the real call (here the weights'
+        # type, as the install-time check once did) warms a graph no image uses.
+        spec = self.recorded()
+        for input_spec in spec["inputs"]:
+            if input_spec is not None:
+                input_spec["parameter"] = False
+        blocks, modules = self.new_process()
+        with StubbedInductor():
+            blocks.warm(spec)
+            run_blocks(blocks, modules, 160)
+        self.assertEqual(blocks.compiles, 2)
+
+    def test_inputs_made_outside_inference_mode_leave_the_image_its_own_graph(self):
+        spec = self.recorded()
+        spec["inputs"][0]["inference"] = False
+        blocks, modules = self.new_process()
+        with StubbedInductor():
+            blocks.warm(spec)
+            run_blocks(blocks, modules, 160)
+        self.assertEqual(blocks.compiles, 2)
+
+    def test_a_call_recorded_for_other_blocks_is_not_made(self):
+        spec = self.recorded()
+        for change in ({"mode": "bf16"}, {"dynamic": False}):
+            with self.assertRaises(ValueError):
+                compiled.CompiledBlocks("w8a8").warm({**spec, **change})
 
 
 class PlannerAgrees(unittest.TestCase):

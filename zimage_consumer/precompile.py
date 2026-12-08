@@ -59,6 +59,20 @@ def cached_graphs(compile_dir):
     return {key for key in record.get("graphs", []) if key == budget.COMPILED_GRAPH}
 
 
+def recorded_call(compile_dir):
+    """The compiled call ``graphs.json`` records (``CompiledBlocks.spec``: what the blocks'
+    first call was given), when it lists the graph for the PyTorch and Triton installed
+    now; None otherwise. The server's warm-up builds its inputs from it."""
+    from . import budget
+    if budget.COMPILED_GRAPH not in cached_graphs(compile_dir):
+        return None
+    try:
+        call = json.loads((Path(compile_dir) / GRAPHS).read_text(encoding="utf-8")).get("call")
+    except (OSError, ValueError):
+        return None
+    return call if isinstance(call, dict) and isinstance(call.get("inputs"), list) else None
+
+
 def state(compile_dir):
     """What the page shows: ``compiled`` when the cache serves the performance mode with
     the PyTorch and Triton installed now, ``stale`` when it was compiled for other versions
@@ -101,7 +115,9 @@ def run(snapshot, profile, emit, force=False):
         return 2
     sizes = preset_sizes() + list(EXTREMES)
     counts = token_counts(sizes)
-    if not force and budget.COMPILED_GRAPH in engine.compiled_cached():
+    # Done already only when the warm-up's call is recorded too: a graph compiled by an
+    # earlier build has none, and this image records it (the next start warms up).
+    if not force and budget.COMPILED_GRAPH in engine.compiled_cached() and recorded_call(engine.compile_dir):
         emit({"done": True, "already": True, "seconds": round(time.monotonic() - started, 1)})
         return 0
     engine.allowed = {**engine.allowed, "dit": {"convrot"}}  # the graph is ConvRot's: no other transformer

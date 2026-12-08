@@ -24,7 +24,7 @@ with any recorded run, whatever metadata the PNG carries.
 """
 
 from collections import OrderedDict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 import gc
 import hashlib
@@ -274,6 +274,7 @@ class Engine:
     compiled_keys = frozenset()  # budget.compile_keys compiled in this process
     triton_restart = False  # Triton checked, but this process started without it
     convrot_error = None  # ConvRot's compile failed in this process: not offered again
+    warm_state = {"state": "off"}  # warm_compiled's: off, warming, warm or failed
 
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
                  io="direct", lossless_dir=None, lossless=True, convrot_dir=None, compile_dir=None):
@@ -354,10 +355,16 @@ class Engine:
         return cached_graphs(self.compile_dir)
 
     def _remember_compiled(self, keys):
+        """After a ConvRot image: the graphs it compiled, and the compiled call it made
+        (``CompiledBlocks.spec``, for the warm-up at start), written to ``graphs.json``
+        when either is new."""
+        from .precompile import recorded_call
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
-        if not new:
+        call = (self.blocks.spec or None) if self.blocks is not None else None
+        recorded = recorded_call(self.compile_dir)
+        if not new and (call is None or call == recorded):
             return
         graphs = self.compiled_cached() | self.compiled_keys
         try:
@@ -365,11 +372,54 @@ class Engine:
             path = self.compile_dir / GRAPHS
             temporary = path.with_name(path.name + ".tmp")
             torch_version, triton_version = versions()
-            temporary.write_text(json.dumps({"torch": torch_version, "triton": triton_version,
-                                             "graphs": sorted(graphs)}), encoding="utf-8")
+            record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs)}
+            if call is not None or recorded is not None:
+                record["call"] = call if call is not None else recorded
+            temporary.write_text(json.dumps(record), encoding="utf-8")
             os.replace(temporary, path)
         except OSError:
             pass
+
+    def warm_compiled(self, on_change=None):
+        """The warm-up at start (docs/performance.md#the-warm-up-at-start): when ConvRot
+        may run and its graph is compiled for this PyTorch and Triton, call the graph once
+        with zero inputs laid out as the recorded call's (``graphs.json``), so the first
+        image does not load it. Holds the engine's lock: an image asked for meanwhile waits
+        for it. Then the planner prices no start for the graph. A failure leaves the first
+        image to load the graph, as without the warm-up. ``on_change()`` is called when
+        the warm-up starts. Returns ``warm_state``."""
+        from .precompile import recorded_call
+        allowed = self.allowed["dit"] if self.allowed is not None else {"convrot"}
+        if self.convrot is None or "convrot" not in allowed or self.convrot_error is not None:
+            self.warm_state = {"state": "off", "reason": "ConvRot is not offered"}
+            return self.warm_state
+        if budget.COMPILED_GRAPH in self.compiled_keys:
+            self.warm_state = {"state": "warm", "reason": "compiled in this process"}
+            return self.warm_state
+        call = recorded_call(self.compile_dir)
+        if call is None:
+            self.warm_state = {"state": "off", "reason": "no compiled call recorded for this PyTorch and Triton"}
+            return self.warm_state
+        with self.lock:
+            if budget.COMPILED_GRAPH in self.compiled_keys:  # an image took the lock first
+                self.warm_state = {"state": "warm", "reason": "compiled in this process"}
+                return self.warm_state
+            self.warm_state = {"state": "warming"}
+            if on_change is not None:
+                on_change()
+            started = time.monotonic()
+            try:
+                graphs = self.compiled_blocks().warm(call)
+                self.compiled_keys.add(budget.COMPILED_GRAPH)
+                self.warm_state = {"state": "warm", "seconds": round(time.monotonic() - started, 2),
+                                   "graphs": graphs}
+            except Exception as error:
+                self.warm_state = {"state": "failed", "seconds": round(time.monotonic() - started, 2),
+                                   "error": error_line(error)}
+            finally:
+                gc.collect()
+                torch.cuda.empty_cache()
+        return self.warm_state
 
     def _compile_failed(self, plan, error):
         """A ConvRot image failed in its compiled blocks (torch.compile, or a Triton kernel
@@ -472,13 +522,34 @@ class Engine:
         ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
         request = requests[0]
         fresh = self._fresh(request)
-        result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
+        held = self.held_extra()
+        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine
+        result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
-        if fresh:  # building the runtime costs what a rebuild does
-            result["seconds"]["rebuild"] = self.machine.rebuild_s
-            budget._add_seconds(result, self.machine.rebuild_s)
+        result["memory"]["held_MiB"] = held // budget.MiB
+        if fresh:  # building the runtime: its first build, or a rebuild after lossy weights
+            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s
+            result["seconds"]["rebuild"] = cost
+            budget._add_seconds(result, cost)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
+
+    def held_extra(self):
+        """The RAM this process holds now beyond what the planner counts as held between
+        images: the RSS, less the process without caches (``Machine.base_rss``), the RAM
+        cache and the prompt cache. Memory that earlier work freed and the process has
+        not given back (a tool run in the same process, the CPU allocator) shows here;
+        the plan counts it as part of the process, so the next image's peak stays within
+        the budget (the RAM cache gets smaller, or the request is refused). Below
+        ``HELD_SLACK`` it is noise and is not counted; without a runtime, or a runtime
+        that reports no cache, it is 0 (docs/performance.md#host-ram-what-the-figures-measure)."""
+        try:
+            cache = int(self.runtime.engine.cache_bytes)
+        except Exception:
+            return 0
+        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache \
+            - len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        return extra if extra > HELD_SLACK else 0
 
     def _fresh(self, request):
         """A new runtime: none yet, or the exact mode after lossy weights (FP8, ConvRot).
@@ -567,6 +638,22 @@ class Engine:
         directory = getattr(self, {"fp8": "fp8_dir", "lossless": "lossless_dir", "convrot": "convrot_dir"}[kind])
         return directory / component
 
+    def _shrink_cache(self, plan):
+        """Before the image's measure starts: when the runtime stays and the plan keeps a
+        smaller RAM cache than it holds now (RAM held elsewhere, ``held_extra``, or a
+        smaller budget), the cache gives the difference back now, so that the image
+        starts within its plan rather than during its load (``_runtime_for`` sets the
+        same cache again: nothing more is evicted)."""
+        runtime = self.runtime
+        held = getattr(runtime, "ram_cache_bytes", None)
+        profile = plan["profile"]
+        if held is None or {"dit": profile["dit"], "text": profile["text"]} != self.loaded:
+            return
+        target = int(plan["runtime"]["ram_cache_gib"] * 2**30)
+        if target < held:
+            runtime.configure_cache(target, plan["runtime"]["dit_cache_blocks"])
+            self.cached_now = set(runtime.cached_units())
+
     def _runtime_for(self, plan, request):
         """The runtime with the plan's weights, budget and cache; seconds spent building it."""
         from .runtime import ConsumerRuntime
@@ -632,9 +719,11 @@ class Engine:
 
     def _generate(self, request, progress, cancel):
         started = time.monotonic()
+        release_host_memory()
         plan = self.plan(request)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
+        self._shrink_cache(plan)
         rss = self._start_measure()
         try:
             load = self._runtime_for(plan, request)
@@ -733,9 +822,11 @@ class Engine:
 
     def _generate_group(self, requests, progress, cancel):
         started = time.monotonic()
+        release_host_memory()
         plan = self.plan_group(requests)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
+        self._shrink_cache(plan)
         rss = self._start_measure()
         try:
             load = self._runtime_for(plan, requests[0])
@@ -849,17 +940,27 @@ def _memory_report(report, rss):
     (``torch.cuda.max_memory_reserved``): what this process's tensors held at most,
     rounded to the allocator's blocks; not the CUDA context, and not other processes
     (``nvidia-smi`` counts both). ``process_rss_peak_GiB`` is the RSS sampled every 50 ms
-    (``PeakRss``); ``process_rss_GiB`` the RSS after the image."""
+    (``PeakRss``): on Windows the working set, private and shared pages resident in RAM;
+    on Linux the RSS. It covers the whole process from before the runtime, so it includes
+    what the process held when the image started: ``process_rss_start_GiB``.
+    ``process_private_peak_GiB`` is the peak of the private memory sampled with it (Windows:
+    the commit charge; Linux: the RSS less its shared pages). ``process_rss_GiB`` is the
+    RSS after the image (docs/performance.md#host-ram-what-the-figures-measure)."""
     reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     return {"gpu_peak_GiB": reserved, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
             "measured_from": "before the runtime",
             "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
             "torch_max_reserved_GiB": reserved,
             "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2),
+            "process_rss_start_GiB": round(rss.start / 2**30, 2),
+            "process_private_peak_GiB": round(rss.private_peak / 2**30, 2), "rss_metric": RSS_METRIC}
 
 
-PEAKS = ("gpu_peak_GiB", "torch_max_reserved_GiB", "torch_max_allocated_GiB", "process_rss_peak_GiB")
+PEAKS = ("gpu_peak_GiB", "torch_max_reserved_GiB", "torch_max_allocated_GiB", "process_rss_peak_GiB",
+         "process_private_peak_GiB")
+# What process_rss_peak_GiB is on this system (psutil's rss).
+RSS_METRIC = "working set" if os.name == "nt" else "rss"
 
 
 def _peaks(rss):
@@ -867,7 +968,8 @@ def _peaks(rss):
     reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     return {"gpu_peak_GiB": reserved, "torch_max_reserved_GiB": reserved,
             "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-            "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+            "process_rss_peak_GiB": round(rss.peak / 2**30, 2),
+            "process_private_peak_GiB": round(rss.private_peak / 2**30, 2)}
 
 
 def _whole_request(result, failed, seconds):
@@ -901,15 +1003,47 @@ def _rss_gib():
     return psutil.Process().memory_info().rss / 2**30
 
 
+# Below this, RAM held beyond the plan's figures is noise (Engine.held_extra).
+HELD_SLACK = 128 * 2**20
+
+
+def release_host_memory():
+    """Before an image: Python's garbage collected, and the C heap's free memory given
+    back to the system (Windows: the CRT's ``_heapmin``; Linux: glibc's
+    ``malloc_trim``). What is still held after it, ``Engine.held_extra`` counts."""
+    gc.collect()
+    try:
+        import ctypes
+        if os.name == "nt":
+            ctypes.CDLL("ucrtbase")._heapmin()
+        else:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # another C library: nothing to give back this way
+        pass
+
+
+def _private_bytes(info):
+    """The private part of ``psutil``'s ``memory_info()``: Windows' commit charge
+    (``private``), Linux's RSS less its shared pages, else the RSS."""
+    private = getattr(info, "private", None)
+    if private is not None:
+        return private
+    shared = getattr(info, "shared", None)
+    return info.rss - shared if shared is not None else info.rss
+
+
 class PeakRss:
     """The process's RSS, sampled every ``interval`` seconds on a thread from creation to
-    ``stop()``: ``peak`` in bytes. A transient freed before the end of an image (the
-    decode, a compile) shows here, not in the RSS read after it."""
+    ``stop()``: ``peak`` in bytes, ``start`` the first sample, ``private_peak`` the peak
+    of the private memory (``_private_bytes``). A transient freed before the end of an
+    image (the decode, a compile) shows here, not in the RSS read after it."""
 
     def __init__(self, interval=0.05):
         import psutil
         self._process = psutil.Process()
-        self.peak = self._process.memory_info().rss
+        info = self._process.memory_info()
+        self.start = self.peak = info.rss
+        self.private_peak = _private_bytes(info)
         self._stopped = threading.Event()
         self._thread = threading.Thread(target=self._sample, args=(interval,), daemon=True, name="rss")
         self._thread.start()
@@ -917,15 +1051,19 @@ class PeakRss:
     def _sample(self, interval):
         while not self._stopped.wait(interval):
             try:
-                self.peak = max(self.peak, self._process.memory_info().rss)
+                self._take(self._process.memory_info())
             except Exception:  # never fail an image for a sample
                 return
+
+    def _take(self, info):
+        self.peak = max(self.peak, info.rss)
+        self.private_peak = max(self.private_peak, _private_bytes(info))
 
     def stop(self):
         self._stopped.set()
         self._thread.join(timeout=1)
         try:
-            self.peak = max(self.peak, self._process.memory_info().rss)
+            self._take(self._process.memory_info())
         except Exception:
             pass
         return self.peak

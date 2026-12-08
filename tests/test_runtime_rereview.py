@@ -333,6 +333,7 @@ class RetryMetrics(unittest.TestCase):
 
         class Rss:
             peak = 9 * GiB
+            private_peak = 7 * GiB
 
             def stop(self):
                 return self.peak
@@ -361,6 +362,7 @@ class RetryMetrics(unittest.TestCase):
         self.assertEqual(attempt["memory"]["gpu_peak_GiB"], 4.5)
         self.assertEqual(attempt["memory"]["torch_max_allocated_GiB"], 4.0)
         self.assertEqual(attempt["memory"]["process_rss_peak_GiB"], 9.0)
+        self.assertEqual(attempt["memory"]["process_private_peak_GiB"], 7.0)
         self.assertGreaterEqual(attempt["seconds"]["total"], 0)
 
     def test_the_result_covers_the_whole_request(self):
@@ -370,7 +372,7 @@ class RetryMetrics(unittest.TestCase):
         second_memory = {"gpu_peak_GiB": 3.67, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
                          "measured_from": "before the runtime", "torch_max_allocated_GiB": 3.2,
                          "torch_max_reserved_GiB": 3.67, "ram_cache_GiB": 1.0, "process_rss_GiB": 6.0,
-                         "process_rss_peak_GiB": 7.84}
+                         "process_rss_peak_GiB": 7.84, "process_private_peak_GiB": 6.9}
         calls = []
 
         def generate(request, progress, cancel):
@@ -382,7 +384,8 @@ class RetryMetrics(unittest.TestCase):
                 error.zic_convrot_failed = True
                 error.zic_attempt = {"seconds": {"total": 9.5},
                                      "memory": {"gpu_peak_GiB": 4.5, "torch_max_allocated_GiB": 4.1,
-                                                "torch_max_reserved_GiB": 4.5, "process_rss_peak_GiB": 7.2}}
+                                                "torch_max_reserved_GiB": 4.5, "process_rss_peak_GiB": 7.2,
+                                                "process_private_peak_GiB": 7.5}}
                 raise error
             return Result(request=request, image=None, plan={"profile": {"dit": "bf16", "text": "bf16", "decode": "tiles"},
                                                                   "seconds": {"total": 20}},
@@ -402,6 +405,7 @@ class RetryMetrics(unittest.TestCase):
         self.assertEqual(result.memory["torch_max_reserved_GiB"], 4.5)
         self.assertEqual(result.memory["torch_max_allocated_GiB"], 4.1)
         self.assertEqual(result.memory["process_rss_peak_GiB"], 7.84)  # the second attempt's
+        self.assertEqual(result.memory["process_private_peak_GiB"], 7.5)  # the first attempt's
         self.assertIn("first attempt", result.memory["measured_from"])
         self.assertEqual(result.memory["last_attempt"], second_memory)
         self.assertEqual(result.memory["failed_attempt"]["gpu_peak_GiB"], 4.5)

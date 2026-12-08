@@ -69,6 +69,29 @@ All blocks share one compiled function, and its token dimension is dynamic: `Com
 - the compile is in the predicted time of the image that pays it (`seconds["compile"]`, a segment of its own on the page);
 - Triton's floating-point fusion is pinned on: see [below](#tritons-fp-fusion).
 
+#### The warm-up at start
+
+A new server would still load the graph at its first ConvRot image: dynamo traces the function, inductor loads the graph from its cache, and the kernels load. That took 2.9 s on the laptop, and the first denoise step another ~2.9 s. So, once the planner has run, the server calls the graph once in the background (`Engine.warm_compiled`), when ConvRot may run here and `graphs.json` lists the graph for the PyTorch and Triton installed now:
+- **Its inputs are the first image's.** The engine records what its first compiled call was given, in `graphs.json` (`call`): each input's shape, strides, dtype, device, whether it is a Parameter, needs a gradient, or is an inference tensor (`compiled.describe_input`), with the block's heads and eps. The warm-up builds zero tensors from that record (`compiled.make_input`) and marks their token dimension dynamic, as an image does. Dynamo guards every one of these properties; an input that missed one would warm a graph no image uses, and the image would load its own. The tests check that a recorded call leaves the next images 0 graphs to compile, and that a record without the Parameter type or the inference flag does not. A graph compiled before the warm-up existed gets its record at its next image.
+- **An image asked for meanwhile waits.** The warm-up holds the engine's lock, as an image does; the page says "warming up ConvRot…", and a job that waits shows "Waiting for ConvRot's warm-up". No image runs beside it, and none compiles a second time.
+- **Then the planner prices no start** for the graph: it is the process's (`Engine.compiled_keys`), as after a first image.
+- **A failed warm-up changes nothing:** the first image loads the graph, as before (`warm_state` says why).
+- **What it does not take away.** The first image of a runtime still builds it (`load`, 0.75–1.2 s) and fills the RAM cache from the disk: the first image read 3.3 GB more than the next ones on the VAST. That is in its plan.
+
+Measured on the VAST at 4 / 6 GiB, 1024², 6 prompts of 32 to 512 tokens in a new process ([evidence/warm-up](evidence/warm-up/README.md)):
+
+| | Warm-up | First image | Graphs at the first image | Later images |
+|---|---:|---:|---:|---:|
+| Without the warm-up | — | 19.3 s (step 1: 5.5 s) | 1 loaded | 12.4–13.4 s |
+| With it | 2.8 s | 16.5 s (step 1: 2.9 s) | 0 | 12.4–13.4 s |
+| Asked for during it | 2.9 s | 19.6 s from the request, waiting included | 0 | 12.4–13.5 s |
+
+The pixels were the same with and without the warm-up, image for image.
+
+The install-time compile records the call (it makes its image through the engine), so the first start after installing warms up: on the VAST from an empty cache, the compile took 24.5 s, and the first server start warmed up in 3.0 s and made its first 1024² image in 17.2 s against 13.1 s for the next. After an upgrade from a build that recorded none, `models compile` runs its image again and records it; until then the first image does. On the laptop, through the real server at 4 / 6 GiB: without the warm-up the first 1024² image took 22.8 s against 15.3–15.4 s for the next ones; after `models compile`, the first start warmed up in 4.3 s and its first image took 18.0 s against 15.1 s, a restart 18.3 s against 15.3 s, with the same pixels ([evidence](evidence/warm-up/README.md#on-the-laptop-rtx-3060-laptop-6-gb-windows-11)).
+
+After a warm-up the planner prices no graph start (`seconds.compile` is 0). Those runs planned the first image 3.1 s slower than it ran (21.1 s against 18.0 s on the laptop): the runtime's first build was priced as a rebuild with other weights (`Machine.rebuild_s`, 3 s), and it takes 0.7–0.9 s on the laptop and 1.2 s on the VAST. The first build now has its own price, `Machine.build_s` (1.2 s); `rebuild_s` stays for a rebuild after lossy weights. The rest of the first image's extra time, about 2 s, is the first fill of the RAM cache, which the plan prices as before.
+
 #### Triton's FP fusion
 
 Triton 3.9 fuses a multiply and an add into one FMA by default, and warns that 3.10 will not (`TRITON_DEFAULT_FP_FUSION`). The fusion changes the rounding of ConvRot's kernels, so a Triton upgrade would change its pixels, and maybe its speed, without a word. `zimage_consumer/__init__.py` sets `TRITON_DEFAULT_FP_FUSION=1` when the user has not set it, before Triton is imported: in the server, the command line, the Triton check's subprocess, `tools/calibrate.py` and the install-time compile. Every measurement of ConvRot in this documentation ran with the fusion on (Triton 3.9's default, or the variable set to 1), so nothing measured changes. A value the user set is kept; with another value, delete `models/.zic-compile` so that the kernels are compiled again with it.
@@ -89,6 +112,40 @@ Three things are kept free beside the activations, in the planner and in the run
 - **The step cache's tensors** (`step_cache_reserve`): 3840 × 14 bytes per token of the main layers, about 220 MiB at 1024² (convrot-step-cache.md). On the full step before a skip: the stack's bf16 input (2 bytes), then the two float32 copies made when the residual is computed and the float32 residual itself (12). On the skipped step: the residual, the input and the output in float32, and the output in bf16 (14). The noise refiners never skip, so nothing of theirs is kept; a residual is computed only on the full step before a skip, the old one is freed before the new one is computed, and it is freed after the last skip that uses it (`runtime.StepCachedBlock`; until 0.2.0's review the noise refiners' residual was kept too, about 60 MiB at 1024², absorbed by the activation reserve).
 - **Compiled blocks** (`compiled_reserve`, `COMPILED_RESERVE_MIB_PER_TOKEN` = 0.06): 253 MiB at 1024². A compiled block's own peak is close to the eager one (446 against 423 MiB at 4224 tokens, cold compile 449), but its buffers change size between graphs and images and the allocator fragments: 150–330 MiB stayed reserved and unallocated at the peak. Without it, a 1024² image after a wide one ran out of memory once in a few tries; with it, 13–15 blocks stay resident at 5.5 GiB instead of 15–16.
 - **Garbage between images.** A new prompt left about 250 MiB of CUDA tensors at 1024² in reference cycles until Python's collector ran, so the next image could start with them. After each ConvRot image the engine now collects (`gc.collect()`): the memory allocated between images is back to 0.
+
+#### Host RAM: what the figures measure
+
+The RAM budget covers the whole process. The planner's `memory.ram_peak_MiB` is the process without caches (`Machine.base_rss`, measured by `tools/calibrate.py`), the RAM cache, the prompt cache, the decode's host memory and, in a group, the images held; the feasibility check adds a 256 MiB margin. An image's result records three figures (`memory` in its PNG and in the command line's JSON):
+
+| Figure | What it is | On Windows | On Linux |
+|---|---|---|---|
+| `process_rss_peak_GiB` | the highest RSS sampled every 50 ms, from before the runtime is built to the end of the image | the **working set**: the process's pages resident in RAM, private and shared, the RAM cache included | the RSS |
+| `process_rss_start_GiB` | the first of those samples: what the process held when the image started | working set | RSS |
+| `process_private_peak_GiB` | the highest private memory sampled with it | the private **commit charge** (psutil's `private`) | the RSS less its shared pages |
+
+`rss_metric` names the first (`working set` or `rss`). **The budget is kept on `process_rss_peak_GiB`**: it is what the planner counts, and the RAM the process takes from the machine while it runs. The private figure is recorded beside it and is not the same quantity on Windows:
+- it leaves out the RAM cache, which is a pagefile-backed section (`mmap`), shared and not private;
+- it includes memory committed but not resident, which the working set does not.
+
+So at 4 / 6 GiB on the laptop the working set peaked at 3.0–5.7 GiB and the private memory at 5.2–5.4 GiB (without the test's held memory below); only the working set holds the cache. Both stayed within the budget in every run below.
+
+**Memory held when an image starts.** A server's process runs one image after another, with other work between them. Since this release:
+- **Released first.** Before each image (and group) the engine collects Python's garbage and gives the C heap's free memory back to the system (`_heapmin` on Windows, `malloc_trim` on Linux).
+- **Counted.** What the process still holds beyond the plan's figures (the RSS less `base_rss`, the RAM cache and the prompt cache, when above 128 MiB) is added to the process in the plan (`memory.held_MiB`): the RAM cache gets smaller, or the request is refused with what it needs.
+- **The cache shrinks before the measure.** When the plan keeps a smaller RAM cache than the runtime holds (a smaller budget after a larger one), the cache gives the difference back before the image's measure starts, not during its load. Before this, a 1024² image at 5.5 / 8 GiB after a 2048² exact one at 5.5 / 14 GiB started at 9.87 GiB on the VAST.
+
+0.2.0's first quality run through the engine recorded 8.56 GiB at 5.5 / 8 GiB for one image: the process held it when the image started, left by the quality tool's 2-D SSIM between images, now separable ([evidence/ram-peak](evidence/ram-peak/README.md)).
+
+Measured, highest figures per budget (working set / private, GiB). The first row ran the code before the release, the count and the early shrink, which change nothing for an image that starts within its plan; the others ran the code with them:
+
+| Where | Sequence | 5.5 / 8 GiB | 4 / 6 GiB |
+|---|---|---|---|
+| Laptop | 1024² and 1344×768 performance, a group of 4, 1024² exact, 2048² performance (tiled decode), after a 2048² exact image at 14 GiB | 7.82 / 6.90 | 4.61 / 5.43 |
+| Laptop | the server, four 1024² images | | 5.61 / 5.39 |
+| Laptop | 0.9 GiB held by the process between two images (the test's own) | 7.73 / 7.33 | 5.70 / 6.26 |
+| VAST (Linux) | the same, and a 1024² image after a 2048² exact one at 14 GiB | 7.66 / 2.34 | 5.67 / 2.33 |
+
+The private figure over the budget (6.26 at 4 / 6) is the test's own 0.9 GiB: it is private and resident, so the plan counted it and gave up 0.8 GiB of the RAM cache, which brought the working set back within the budget; the cache is not private, so the private figure did not fall. A 2048² exact image needs 11.6 GiB of RAM, so it is refused at 8 GiB and below; at 14 GiB it peaked at 9.7–11.6 GiB working set on the laptop, and the next image at the smaller budget started within it.
 
 ### Triton, and without it
 
@@ -146,7 +203,7 @@ The laptop and the VAST, the same day as the fix ([evidence/prompt-graphs](evide
 | Warm 1024², old against new code, same prompts | 18.4–18.5 s against 18.6 s (+0.6–1.1%) | block 35.6 against 36.1 ms (+1.4%) |
 | 8-item quality against exact, old against new | 23.79 / 0.876 against 24.21 / 0.879 | |
 
-The laptop's warm times are above this section's 12.7–12.9 s for both codes: it has had the FP8 text encoder installed since, so the planner now takes it too (planned 15.3 s), and its disk waits grew. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
+The laptop's warm times are above this section's 12.7–12.9 s for both codes. The laptop has had the FP8 text encoder installed since, and earlier the same day it gave 14.6–15.3 s with the same packs; in these runs the early images matched that and the later ones slowed down, in old and new code alike, with slower disk reads for the streamed blocks ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The fix does not change that. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
 
 ### The inductor's cache on disk
 

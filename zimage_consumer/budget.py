@@ -443,6 +443,10 @@ class Machine:
     decode_Bps: float = 90e9
     decode_contention: float = 0.7
     rebuild_s: float = 3.0  # performance mode: building the runtime again with other weights
+    # The runtime's first build in a process (weights indexed, buffers pinned, CUDA ready):
+    # 0.73-0.86 s on the laptop and 1.2 s on the VAST (docs/evidence/warm-up); until
+    # 0.2.0's warm-up the first image was priced with rebuild_s.
+    build_s: float = 1.2
     # ConvRot's compiled block (docs/convrot.md): a*tokens + b*tokens^2 seconds, measured by
     # tools/calibrate.py with Triton and the ConvRot weights; 0: CONVROT_BLOCK_RATIO times
     # the bf16 block. One compile per process, one graph for every token count

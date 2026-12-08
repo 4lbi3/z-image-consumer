@@ -194,6 +194,33 @@ class Quality(unittest.TestCase):
         self.image(self.candidate, "b", self.pixels)
         self.assertEqual(len(self.problems(["a"])), 2)
 
+    def test_ssim_is_the_11x11_window(self):
+        # The separable blur (docs/evidence/ram-peak) gives the 2-D window's values.
+        import torch
+        import torch.nn.functional as F
+        rng = np.random.default_rng(1)
+        a = rng.integers(0, 255, (48, 40, 3), dtype=np.uint8)
+        b = np.clip(a.astype(np.int16) + rng.integers(-20, 20, a.shape), 0, 255).astype(np.uint8)
+
+        def reference(a, b):
+            def luma(x):
+                x = torch.from_numpy(x.astype(np.float64))
+                return (0.299 * x[..., 0] + 0.587 * x[..., 1] + 0.114 * x[..., 2])[None, None]
+            x, y = luma(a), luma(b)
+            coords = torch.arange(11, dtype=torch.float64) - 5
+            g = torch.exp(-coords ** 2 / (2 * 1.5 ** 2))
+            g = g / g.sum()
+            window = (g[:, None] * g[None, :])[None, None]
+            blur = lambda t: F.conv2d(t, window)  # noqa: E731
+            c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+            mx, my = blur(x), blur(y)
+            vx, vy, cxy = blur(x * x) - mx ** 2, blur(y * y) - my ** 2, blur(x * y) - mx * my
+            return (((2 * mx * my + c1) * (2 * cxy + c2)) / ((mx ** 2 + my ** 2 + c1) * (vx + vy + c2))).mean().item()
+
+        self.assertAlmostEqual(quality.ssim(a, b), reference(a, b), places=12)
+        self.assertLess(quality.ssim(a, b), 1)
+        self.assertAlmostEqual(quality.ssim(a, a), 1.0, places=12)
+
     def test_refusals(self):
         (self.candidate / "c").mkdir(parents=True)
         (self.candidate / "c" / "refused.json").write_text("{}", encoding="utf-8")
