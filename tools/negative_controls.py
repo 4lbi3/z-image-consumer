@@ -536,6 +536,9 @@ MUTATIONS = [
      "                self.warm_state = {\"state\": \"failed\", \"seconds\"",
      "                self.compiled_keys.add(budget.COMPILED_GRAPH)\n"
      "                self.warm_state = {\"state\": \"failed\", \"seconds\"", "tests.test_warmup"),
+    ("WU11 models compile done already without the warm-up's call", "zimage_consumer/precompile.py",
+     " in engine.compiled_cached() and recorded_call(engine.compile_dir):\n", " in engine.compiled_cached():\n",
+     "tests.test_warmup"),
     # The RAM measure (docs/performance.md#memory, docs/evidence/ram-peak).
     ("RP1 the private peak not sampled", "zimage_consumer/engine.py",
      "        self.private_peak = max(self.private_peak, _private_bytes(info))\n", "", "tests.test_measure_window"),

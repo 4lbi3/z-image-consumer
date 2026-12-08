@@ -115,7 +115,9 @@ def run(snapshot, profile, emit, force=False):
         return 2
     sizes = preset_sizes() + list(EXTREMES)
     counts = token_counts(sizes)
-    if not force and budget.COMPILED_GRAPH in engine.compiled_cached():
+    # Done already only when the warm-up's call is recorded too: a graph compiled by an
+    # earlier build has none, and this image records it (the next start warms up).
+    if not force and budget.COMPILED_GRAPH in engine.compiled_cached() and recorded_call(engine.compile_dir):
         emit({"done": True, "already": True, "seconds": round(time.monotonic() - started, 1)})
         return 0
     engine.allowed = {**engine.allowed, "dit": {"convrot"}}  # the graph is ConvRot's: no other transformer

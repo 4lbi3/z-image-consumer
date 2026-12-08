@@ -249,3 +249,48 @@ class Server(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompileRecordsTheCall(unittest.TestCase):
+    """``models compile`` (zimage_consumer.precompile.run) is done already only when the
+    warm-up's call is recorded too: after an upgrade from a build that recorded none, it
+    runs its image again, which records the call, so the next start warms up."""
+
+    def run_with(self, call):
+        from zimage_consumer import budget, precompile
+        events, planned = [], []
+
+        class FakeEngine:
+            convrot, compile_dir, allowed = object(), "compile-dir", {"dit": {"convrot"}}
+
+            def __init__(self, snapshot, profile):
+                pass
+
+            def triton_ready(self):
+                return True
+
+            def compiled_cached(self):
+                return {budget.COMPILED_GRAPH}
+
+            def defaults(self):
+                planned.append("defaults")
+                raise RuntimeError("stop: the image would run")
+
+        with mock.patch("zimage_consumer.engine.Engine", FakeEngine), \
+                mock.patch.object(precompile, "recorded_call", lambda directory: call):
+            try:
+                status = precompile.run("snapshot", "profile", events.append)
+            except RuntimeError:
+                status = None
+        return status, events, planned
+
+    def test_a_recorded_call_is_done_already(self):
+        status, events, planned = self.run_with({"inputs": []})
+        self.assertEqual(status, 0)
+        self.assertTrue(events[-1].get("already"))
+        self.assertEqual(planned, [])
+
+    def test_without_it_the_image_runs_again(self):
+        status, events, planned = self.run_with(None)
+        self.assertEqual(planned, ["defaults"])
+        self.assertFalse(any(e.get("already") for e in events))
