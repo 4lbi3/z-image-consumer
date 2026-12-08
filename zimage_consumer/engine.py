@@ -38,7 +38,7 @@ import time
 import numpy as np
 import torch
 
-from . import budget, models
+from . import USER_INDUCTOR_CACHE as _USER_INDUCTOR_CACHE, budget, models
 from .precompile import versions
 
 STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
@@ -47,9 +47,10 @@ SIZE_MULTIPLE = 16  # the pipeline's VAE scale factor times the patch size
 MIN_SIDE, MAX_SIDE = 256, 2048
 PNG_KEY = "z-image-consumer"
 # The inductor's cache directory the user chose, if any. PyTorch writes its default into
-# the variable the first time it is asked (even by ``has_triton``), so it is read here,
-# at import, before anything compiles: otherwise the engine puts it beside the models.
-USER_INDUCTOR_CACHE = os.environ.get("TORCHINDUCTOR_CACHE_DIR")
+# the variable the first time it is asked (even by ``has_triton``), so it is read when the
+# package is first imported (``zimage_consumer.USER_INDUCTOR_CACHE``), before anything
+# compiles: otherwise the engine puts it beside the models.
+USER_INDUCTOR_CACHE = _USER_INDUCTOR_CACHE
 BF16 = {"dit": "bf16", "text": "bf16"}
 
 

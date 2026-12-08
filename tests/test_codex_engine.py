@@ -379,6 +379,33 @@ class WarmUpTakesTheGpu(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+class UsersCacheReadFirst(unittest.TestCase):
+    """6, found with it: PyTorch writes its default into ``TORCHINDUCTOR_CACHE_DIR`` when
+    ``torch._dynamo.utils`` is imported. Read after that (tests/test_performance_gpu.py
+    imported it before the engine), the default passed for the user's choice: the engine
+    compiled into it, and the record of the cache beside the models no longer applied."""
+
+    def test_the_engine_keeps_what_the_user_set_not_pytorchs_default(self):
+        import subprocess
+        import sys
+        code = ("import os, zimage_consumer, torch._dynamo.utils\n"
+                "print(repr(os.environ.get('TORCHINDUCTOR_CACHE_DIR')))\n"
+                "from zimage_consumer import engine\n"
+                "print(repr(engine.USER_INDUCTOR_CACHE))\n")
+        repo = Path(__file__).resolve().parents[1]
+        for given in (None, str(Path(tempfile.gettempdir()) / "zic-user-inductor")):
+            environment = {k: v for k, v in os.environ.items() if k != "TORCHINDUCTOR_CACHE_DIR"}
+            if given is not None:
+                environment["TORCHINDUCTOR_CACHE_DIR"] = given
+            out = subprocess.run([sys.executable, "-c", code], cwd=repo, env=environment, capture_output=True,
+                                 text=True, timeout=300)
+            lines = out.stdout.strip().splitlines()
+            self.assertEqual(len(lines), 2, out.stderr)
+            if given is None:
+                self.assertNotEqual(lines[0], "None")  # PyTorch's default, written by the import
+            self.assertEqual(lines[1], repr(given))
+
+
 # ---- 15 ---------------------------------------------------------------------------------
 
 class RetryStart(unittest.TestCase):
