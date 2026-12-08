@@ -6,10 +6,13 @@ one regression at a time is put back (the code before the fix, or its essence), 
 modules that guard it run and must fail; then the file is restored. At the end the whole
 suite must pass again in the copy. Exit status 1 when a regression goes unnoticed.
 
-usage: python tools/negative_controls.py [--no-weights]
+usage: python tools/negative_controls.py [--no-weights] [--only NAME ...]
 
 --no-weights: as from a fresh clone, without the weights and the calibrated profiles; the
 tests that need them are skipped, and every regression must still be caught.
+
+--only NAME ...: only the regressions whose names start with one of these (for example
+--only UI), then the whole suite.
 """
 
 import os
@@ -454,6 +457,15 @@ MUTATIONS = [
     ("R3-2f a pack downloads the original to repair a copy's config", "zimage_consumer/models.py",
      "            direct = [c for c in choices if self.local_repair(c)] or \\\n",
      "            direct = [] or \\\n", "tests.test_copy_configs"),
+    # 0.2.0's request panel (docs/ui.md): the computer's name, the page's ids, the preview
+    ("UI1 the header names the computer", "zimage_consumer/ui/index.html",
+     '  $("device").textContent = info.setup ? "models not installed yet" : "";',
+     '  $("device").textContent = info.setup ? "models not installed yet" : `profile: ${info.machine}`;',
+     "tests.test_ui_page"),
+    ("UI2 the script reads an id the page lost", "zimage_consumer/ui/index.html",
+     '<div class="estimate waiting" id="estimate"', '<div class="estimate waiting" id="eta"', "tests.test_ui_page"),
+    ("UI3 the preview asks CUDA for the GPU's name", "tools/ui_preview.py",
+     "    def info(self):\n        common =", "    def _info(self):\n        common =", "tests.test_ui_page"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",
@@ -482,6 +494,8 @@ def unlink(link_path):
 
 def main():
     weights = "--no-weights" not in sys.argv[1:]
+    only = sys.argv[sys.argv.index("--only") + 1:] if "--only" in sys.argv else None
+    mutations = [m for m in MUTATIONS if only is None or m[0].startswith(tuple(only))]
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
         for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
@@ -493,7 +507,7 @@ def main():
         if weights and (ROOT / "models").is_dir():
             link(ROOT / "models", copy / "models")
         missed = 0
-        for name, file, old, new, tests in MUTATIONS:
+        for name, file, old, new, tests in mutations:
             path = copy / file
             original = path.read_text(encoding="utf-8")
             olds, news = ([old], [new]) if isinstance(old, str) else (old, new)
@@ -513,7 +527,7 @@ def main():
             print(f"{'caught' if status else 'NOT CAUGHT'}: {name} -> {tests}: {last}", flush=True)
         status, last = run(copy, "discover -s tests")
         print(f"restored, whole suite: {last}")
-        print(f"{len(MUTATIONS) - missed}/{len(MUTATIONS)} regressions caught")
+        print(f"{len(mutations) - missed}/{len(mutations)} regressions caught")
         return 1 if missed or status else 0
     finally:
         if (copy / "models").exists():

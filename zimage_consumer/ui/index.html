@@ -27,27 +27,34 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } }
 
 /* ---- controls ---- */
-.side { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 24px; }
-.brand { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+/* The request panel: a header, the request (it scrolls when Advanced is open), and the
+   estimate with Generate pinned at the bottom. */
+.side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px 6px; }
 .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
 .brand .device { color: var(--faint); font-size: 12px; text-align: right; }
-.section { margin-top: 16px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 14px; }
+.section { margin-top: 13px; }
 .label { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted);
-         font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 7px; }
+         font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; }
 .label .hint { text-transform: none; letter-spacing: 0; color: var(--faint); }
-textarea { width: 100%; min-height: 108px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
-           border-radius: var(--radius); padding: 10px 11px; outline: none; }
-textarea:focus, input[type=number]:focus { border-color: var(--accent); }
+textarea { display: block; width: 100%; min-height: 94px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
+           border-radius: var(--radius); padding: 9px 11px; outline: none; }
+textarea:focus, input[type=number]:focus, input[type=text]:focus { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+textarea:focus-visible, input:focus-visible { outline: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; cursor: pointer;
         font-size: 13px; color: var(--muted); }
 .chip:hover { border-color: var(--line-2); color: var(--text); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.sizes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.sizes .chip { padding: 4px 0; text-align: center; white-space: nowrap; font-size: 12.5px; }
 .row { display: flex; gap: 8px; align-items: center; }
-input[type=number] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
+input[type=number], input[type=text] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
                      width: 90px; outline: none; font-variant-numeric: tabular-nums; }
-input[type=number].wide { flex: 1; width: auto; }
+input.wide { flex: 1; width: auto; min-width: 0; }
 .times { color: var(--faint); }
 .icon-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; }
 .icon-btn:hover { border-color: var(--line-2); }
@@ -55,9 +62,35 @@ input[type=number].wide { flex: 1; width: auto; }
 
 .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel-2); border: 1px solid var(--line);
        border-radius: var(--radius); padding: 3px; }
-.seg button { background: none; border: 0; padding: 7px; border-radius: 7px; cursor: pointer; color: var(--muted); }
+.seg button { background: none; border: 0; padding: 6px; border-radius: 7px; cursor: pointer; color: var(--muted); }
 .seg button.on { background: var(--line-2); color: var(--text); }
-.mode-note { color: var(--faint); font-size: 12.5px; margin-top: 7px; }
+.mode-note { color: var(--faint); font-size: 12.5px; margin-top: 6px; }
+
+.budget-line { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.budget-btn { background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--muted); font-size: 12.5px; text-align: left; }
+.budget-btn b { color: var(--text); font-weight: 600; }
+.budget-btn:hover, .budget-btn:hover b { color: var(--accent); }
+.faster { background: var(--accent-soft); border: 1px solid transparent; border-radius: 99px; padding: 1px 9px; cursor: pointer;
+          color: var(--accent); font-size: 12px; margin-left: auto; }
+.faster:hover { border-color: var(--accent); }
+
+/* ---- advanced ---- */
+.advanced { margin-top: 13px; border: 1px solid var(--line); border-radius: var(--radius); background: #111419; }
+.adv-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; background: none; border: 0;
+              padding: 11px 13px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600;
+              text-transform: uppercase; letter-spacing: .6px; border-radius: var(--radius); }
+.adv-toggle:hover { color: var(--text); }
+.adv-toggle .chev { transition: transform .15s; font-size: 11px; }
+.adv-toggle[aria-expanded=true] .chev { transform: rotate(180deg); }
+.adv-body { padding: 2px 13px 14px; border-top: 1px solid var(--line); }
+.adv-body h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; color: var(--faint);
+               text-transform: uppercase; letter-spacing: .7px; margin: 14px 0 7px; font-weight: 600; }
+.adv-body h3 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.presets .chip { padding: 5px 0; text-align: center; font-size: 12.5px; }
+.presets .chip.custom:not(.on) { border-style: dashed; color: var(--faint); }
+.preset-note { color: var(--faint); font-size: 12px; margin-top: 6px; }
+.machine { color: var(--faint); font-size: 12px; }
 
 .slider { margin-top: 10px; }
 .slider .top { display: flex; justify-content: space-between; align-items: baseline; }
@@ -71,14 +104,14 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
   background: var(--text); margin-top: -5px; border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
 input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text);
   border: 3px solid var(--panel); }
-.presets { display: flex; gap: 6px; margin-top: 10px; }
 
 /* ---- plan ---- */
-.plan { margin-top: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 14px; }
+.plan { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 12px; }
 .plan.refused { border-color: rgba(239, 93, 93, .5); background: var(--bad-soft); }
 .plan .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.plan .eta { font-size: 26px; font-weight: 650; letter-spacing: -.5px; }
-.plan .eta small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.plan .eta { font-size: 18px; font-weight: 650; letter-spacing: -.3px; }
+.plan .eta small, .estimate .eta small { font-size: 12.5px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.badges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
 .badge { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; white-space: nowrap; }
 .badge.exact { color: var(--exact); background: var(--exact-soft); }
 .badge.approx { color: var(--approx); background: var(--approx-soft); }
@@ -99,16 +132,39 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .profile span { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--line); color: var(--muted); }
 .profile span.lossy { background: var(--approx-soft); color: var(--approx); }
 .refusal { color: #ffb4b4; }
-.refusal button { margin-top: 9px; }
+.refusal button, .setup-note button { margin-top: 7px; }
 
-.go { margin-top: 16px; display: flex; gap: 8px; }
-.primary { flex: 1; background: var(--accent); border: 0; border-radius: var(--radius); padding: 11px; font-weight: 650;
-           cursor: pointer; color: #0b0f1d; font-size: 15px; }
+/* ---- estimate and Generate, pinned ---- */
+.go { flex: none; border-top: 1px solid var(--line); background: var(--panel); padding: 10px 18px 14px; }
+.estimate { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 36px; }
+.estimate .what { white-space: nowrap; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+.estimate .eta { font-size: 22px; font-weight: 650; letter-spacing: -.4px; line-height: 1.15; }
+.estimate .note { color: var(--muted); font-size: 12px; }
+.estimate.refused { display: block; font-size: 12.5px; }
+.estimate.waiting { color: var(--faint); font-size: 12.5px; }
+.primary { display: block; width: 100%; margin-top: 10px; background: var(--accent); border: 0; border-radius: 12px; padding: 13px;
+           font-weight: 700; cursor: pointer; color: #0b0f1d; font-size: 16px; letter-spacing: .2px; }
 .primary:hover { background: #819bff; }
 .primary:disabled { background: var(--line-2); color: var(--faint); cursor: not-allowed; }
 .secondary { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 11px 14px; cursor: pointer; }
 .secondary:hover { border-color: var(--muted); }
-.queue-note { color: var(--faint); font-size: 12px; margin-top: 7px; min-height: 17px; }
+.queue-note { color: var(--faint); font-size: 12px; margin-top: 6px; text-align: center; }
+.queue-note:empty { display: none; }
+
+@media (max-height: 720px) {
+  textarea { min-height: 72px; }
+  .section { margin-top: 10px; }
+  .brand { padding-top: 10px; }
+  .primary { padding: 11px; }
+}
+@media (max-width: 900px) {
+  .side { border-right: 0; }
+  .go { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -10px 24px rgba(0, 0, 0, .35); }
+  .main .stage { min-height: 70vh; }
+}
+@media (max-width: 380px) {
+  .sizes { grid-template-columns: repeat(4, 1fr); }
+}
 
 /* ---- stage ---- */
 .main { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; min-height: 0; }
@@ -194,75 +250,95 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
     <div class="brand">
       <h1>z-image-consumer</h1>
       <div class="right">
-        <div class="device" id="device">…</div>
+        <div class="device" id="device"></div>
         <button class="chip models-btn" id="modelsBtn" title="Download and check the models">Models<i class="dot"></i></button>
       </div>
     </div>
 
-    <div class="section">
-      <div class="label">Prompt <span class="hint">Ctrl+Enter to generate</span></div>
-      <textarea id="prompt" placeholder="Describe the image…" spellcheck="false"></textarea>
-    </div>
+    <div class="scroll" id="scroll">
+      <div class="section">
+        <label class="label" for="prompt">Prompt <span class="hint">Ctrl+Enter to generate</span></label>
+        <textarea id="prompt" rows="4" placeholder="Describe the image…" spellcheck="false"></textarea>
+      </div>
 
-    <div class="section">
-      <div class="label">Size</div>
-      <div class="chips" id="sizes"></div>
-      <div class="row" style="margin-top:8px">
-        <input type="number" id="width" min="256" max="2048" step="16" aria-label="Width">
-        <span class="times">×</span>
-        <input type="number" id="height" min="256" max="2048" step="16" aria-label="Height">
-        <span class="times" id="megapixels"></span>
+      <div class="section">
+        <div class="label" id="modeLabel">Mode</div>
+        <div class="seg" id="mode" role="group" aria-labelledby="modeLabel">
+          <button data-mode="exact">Exact</button>
+          <button data-mode="performance">Performance</button>
+        </div>
+        <div class="mode-note" id="modeNote"></div>
+      </div>
+
+      <div class="section">
+        <div class="label"><span id="sizeLabel">Size</span><span class="hint num" id="sizeNow"></span></div>
+        <div class="sizes" id="sizes" role="group" aria-labelledby="sizeLabel"></div>
+      </div>
+
+      <div class="budget-line">
+        <button class="budget-btn" id="budgetLine" aria-controls="advanced"
+                title="The VRAM and RAM the whole process may use: change them in Advanced settings"></button>
+        <button class="faster" id="faster" hidden></button>
+      </div>
+
+      <div class="advanced">
+        <button class="adv-toggle" id="advToggle" aria-expanded="false" aria-controls="advanced">
+          Advanced settings <span class="chev" aria-hidden="true">▼</span>
+        </button>
+        <div class="adv-body" id="advanced" hidden>
+          <h3><label for="seed">Seed</label></h3>
+          <div class="row">
+            <input type="text" id="seed" class="wide" inputmode="numeric" pattern="[0-9]{1,19}" spellcheck="false">
+            <button class="icon-btn" id="dice" title="Random seed" aria-label="Random seed">🎲</button>
+          </div>
+          <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
+
+          <h3><span>Custom size</span><span class="hint">multiples of 16, 256–2048</span></h3>
+          <div class="row">
+            <input type="number" id="width" min="256" max="2048" step="16" aria-label="Width">
+            <span class="times">×</span>
+            <input type="number" id="height" min="256" max="2048" step="16" aria-label="Height">
+            <span class="times num" id="megapixels"></span>
+          </div>
+
+          <h3 id="budgetHead"><span id="presetLabel">Budget</span><span class="hint" id="warming"></span></h3>
+          <div class="presets" id="presets" role="group" aria-labelledby="presetLabel">
+            <button class="chip" data-preset="fastest">Fastest</button>
+            <button class="chip" data-preset="balanced">Balanced</button>
+            <button class="chip" data-preset="lightest">Lightest</button>
+            <button class="chip custom" data-preset="custom">Custom</button>
+          </div>
+          <div class="preset-note" id="presetNote"></div>
+          <div class="slider">
+            <div class="top"><label class="name" for="vram">VRAM</label><span class="value num" id="vramValue"></span></div>
+            <input type="range" id="vram" step="0.1">
+            <div class="sub num" id="vramSub"></div>
+          </div>
+          <div class="slider">
+            <div class="top"><label class="name" for="ram">RAM</label><span class="value num" id="ramValue"></span></div>
+            <input type="range" id="ram" step="0.5">
+            <div class="sub num" id="ramSub"></div>
+          </div>
+
+          <h3>Plan</h3>
+          <div class="plan" id="plan"><span class="warming">Planning…</span></div>
+
+          <h3>This computer</h3>
+          <div class="machine" id="machine"></div>
+        </div>
       </div>
     </div>
-
-    <div class="section">
-      <div class="label">Seed</div>
-      <div class="row">
-        <input type="text" id="seed" class="wide" inputmode="numeric" pattern="[0-9]{1,19}" spellcheck="false" aria-label="Seed">
-        <button class="icon-btn" id="dice" title="Random seed">🎲</button>
-      </div>
-      <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
-    </div>
-
-    <div class="section">
-      <div class="label">Mode</div>
-      <div class="seg" id="mode">
-        <button data-mode="exact">Exact</button>
-        <button data-mode="performance">Performance</button>
-      </div>
-      <div class="mode-note" id="modeNote"></div>
-    </div>
-
-    <div class="section">
-      <div class="label">Budget <span class="hint" id="warming"></span></div>
-      <div class="slider">
-        <div class="top"><span class="name">VRAM</span><span class="value num" id="vramValue"></span></div>
-        <input type="range" id="vram" step="0.1">
-        <div class="sub num" id="vramSub"></div>
-      </div>
-      <div class="slider">
-        <div class="top"><span class="name">RAM</span><span class="value num" id="ramValue"></span></div>
-        <input type="range" id="ram" step="0.5">
-        <div class="sub num" id="ramSub"></div>
-      </div>
-      <div class="presets">
-        <button class="chip" id="presetFree" title="What the GPU and the RAM have free now, less a margin">All free</button>
-        <button class="chip" id="presetLight" title="Leave room for other programs">Light</button>
-        <button class="chip" id="presetLeast" title="The least this size needs">Least</button>
-      </div>
-    </div>
-
-    <div class="plan" id="plan"><span class="warming">Planning…</span></div>
 
     <div class="go">
+      <div class="estimate waiting" id="estimate" aria-live="polite">Planning…</div>
       <button class="primary" id="generate">Generate</button>
+      <div class="queue-note" id="queueNote"></div>
     </div>
-    <div class="queue-note" id="queueNote"></div>
   </aside>
 
   <main class="main">
     <div class="stage" id="stage">
-      <div class="empty" id="empty"><b>No image yet</b>Write a prompt, choose the budgets and press Generate. The estimate on the left is the planner's, before anything runs.</div>
+      <div class="empty" id="empty"><b>No image yet</b>Write a prompt and press Generate. The time above it is the planner's estimate, before anything runs.</div>
       <img id="image" alt="" hidden>
       <div class="progress" id="progress" hidden>
         <div class="top"><span class="phase" id="phase"></span><span class="time num" id="ptime"></span></div>
@@ -301,15 +377,31 @@ const fmt = (v, d = 1) => Number(v).toFixed(d);
 const secs = (s) => s >= 90 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
 
 const NOTES = {
+  exact: "The original pipeline's bits. A tight budget costs time, never bits.",
+  performance: "Faster where it can be; the image differs slightly.",
+};
+const MODE_TITLES = {
   exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
   performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
 };
 const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
+// The budget presets. Fastest and Balanced follow the memory free when they are chosen
+// (and when the page loads); Lightest follows the size and the mode through the plan's
+// minimum. A budget set by hand is Custom, and is kept as it is.
+const PRESETS = {
+  fastest: { name: "Fastest", note: "All the VRAM and RAM free now, less a margin: the fastest plan. Read again when chosen." },
+  balanced: { name: "Balanced", note: "Leaves room for other programs: up to two thirds of the GPU (at least 4 GiB) and a third of the RAM (at least 6 GiB), never more than is free now." },
+  lightest: { name: "Lightest", note: "The least this size and mode need: the slowest plan, and the most memory left to other programs. It follows the size and the mode." },
+  custom: { name: "Custom", note: "Set by hand with the sliders." },
+};
+const DEFAULT_PRESET = "balanced";
 
-let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
-let selected = null, history = [], minimum = {};
-const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact", vram: null, ram: null },
+let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
+let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null, fasterSeq = 0;
+const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
+                                 preset: DEFAULT_PRESET, vram: null, ram: null },
                                JSON.parse(localStorage.getItem("zic.settings") || "{}"));
+if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;
@@ -339,22 +431,57 @@ function request() {
            vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode };
 }
 
+// What Fastest and Balanced give with the memory free now (info.defaults).
+function presetBudget(name) {
+  const d = info.defaults;
+  if (name === "fastest") return { vram: d.vram_gib, ram: d.ram_gib };
+  const share = (total, part, least, step) => Math.max(least, Math.floor(total * part / step) * step);
+  return { vram: +fmt(Math.min(d.vram_gib, share(d.device_total_gib, 2 / 3, 4, 0.5))),
+           ram: +fmt(Math.min(d.ram_gib, share(d.ram_total_gib, 1 / 3, 6, 0.5))) };
+}
+
+// The preset a budget is (for "Use these settings"), or Custom.
+function presetOf(vram, ram) {
+  for (const name of ["balanced", "fastest"]) {
+    const b = presetBudget(name);
+    if (b.vram === vram && b.ram === ram) return name;
+  }
+  return "custom";
+}
+
+async function choosePreset(name) {
+  if (name === "custom") { openAdvanced(true); $("vram").focus(); return; }
+  if (name !== "lightest") {
+    try { info.defaults = await api("/api/defaults"); } catch (error) { toast(`Cannot read the free memory: ${error.message}`); return; }
+    change({ preset: name, ...presetBudget(name) });
+  } else change({ preset: name });  // the plan's minimum sets it (followLightest)
+}
+
 function render() {
   $("prompt").value !== settings.prompt && ($("prompt").value = settings.prompt);
   $("width").value = settings.width; $("height").value = settings.height;
-  $("megapixels").textContent = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
+  const mp = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
+  $("megapixels").textContent = mp;
+  $("sizeNow").textContent = `${settings.width}×${settings.height} · ${mp}`;
   $("seed").value = settings.seed; $("newSeed").checked = settings.newSeed;
-  for (const chip of $("sizes").children)
-    chip.classList.toggle("on", +chip.dataset.w === settings.width && +chip.dataset.h === settings.height);
+  let matched = false;
+  for (const chip of $("sizes").children) {
+    const on = chip.dataset.w ? +chip.dataset.w === settings.width && +chip.dataset.h === settings.height : false;
+    matched ||= on;
+    chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on);
+  }
+  const custom = $("sizes").lastElementChild;
+  if (custom && !custom.dataset.w) { custom.classList.toggle("on", !matched); custom.setAttribute("aria-pressed", !matched); }
   for (const b of $("mode").children) {
     b.classList.toggle("on", b.dataset.mode === settings.mode);
+    b.setAttribute("aria-pressed", b.dataset.mode === settings.mode);
     const pack = models && models.packs[b.dataset.mode];
     const off = Boolean(pack && !pack.ready);
     b.disabled = off && b.dataset.mode !== settings.mode;
     b.title = off ? (pack.convrot_failed ? "ConvRot failed here: install another transformer, or restart the server (Models)"
                      : pack.restart ? "Restart the server to enable (Models)"
                      : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
-                     : `Download ${gb(pack.download_bytes)} to enable (Models)`) : "";
+                     : `Download ${gb(pack.download_bytes)} to enable (Models)`) : MODE_TITLES[b.dataset.mode];
   }
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
@@ -368,6 +495,14 @@ function render() {
   else if (settings.mode === "performance" && info && !info.setup && !info.convrot_available && !info.fp8_available)
     note += " Neither ConvRot (with Triton) nor FP8 weights are ready: only the step cache and the tiled decode can be chosen.";
   $("modeNote").textContent = note;
+  for (const b of $("presets").children) {
+    const on = b.dataset.preset === settings.preset;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    if (b.dataset.preset !== "custom") b.title = PRESETS[b.dataset.preset].note;
+  }
+  $("presetNote").textContent = PRESETS[settings.preset].note;
+  renderBudgetLine();
+  if (settings.vram === null) return;
   $("vram").value = settings.vram; $("ram").value = settings.ram;
   $("vramValue").textContent = `${fmt(settings.vram)} GiB`;
   $("ramValue").textContent = `${fmt(settings.ram)} GiB`;
@@ -380,6 +515,19 @@ function render() {
   }
 }
 
+// The main panel's one line on the budget: the preset and its values. It opens Advanced.
+function renderBudgetLine() {
+  const line = $("budgetLine");
+  line.replaceChildren("Budget: ", el("b", "", PRESETS[settings.preset].name),
+                       settings.vram === null ? "" : el("span", "num", ` · VRAM ${fmt(settings.vram)} · RAM ${fmt(settings.ram)} GiB`));
+  const f = $("faster");
+  f.hidden = !faster;
+  if (faster) {
+    f.textContent = `Fastest: ≈ ${secs(faster.seconds)}`;
+    f.title = `With all the memory free now (VRAM ${fmt(faster.vram)} · RAM ${fmt(faster.ram)} GiB), the planner predicts ${Math.round(faster.saves)} s less. Click to use it.`;
+  }
+}
+
 function paintTrack(input, least) {
   const min = +input.min, max = +input.max, value = +input.value;
   const at = (v) => `${Math.max(0, Math.min(100, (v - min) / (max - min) * 100))}%`;
@@ -389,7 +537,10 @@ function paintTrack(input, least) {
 }
 
 function change(patch, replan = true) {
-  Object.assign(settings, patch); save(); render();
+  Object.assign(settings, patch); save();
+  lightestRounds = 0;
+  if (replan) { faster = null; fasterSeq++; }
+  render();
   if (replan) schedulePlan();
 }
 
@@ -402,129 +553,204 @@ async function updatePlan() {
   try { answer = await api("/api/plan", request()); }
   catch (error) { if (seq === planSeq) showPlanError(error.message); return; }
   if (seq !== planSeq) return;
-  plan = answer; minimum = answer.minimum || {};
-  render(); renderPlan();
+  plan = answer; minimum = answer.minimum || {}; planError = null;
+  if (settings.preset === "lightest" && followLightest()) return;  // a new plan is on its way
+  render(); renderPlan(); renderEstimate(); compareFastest();
+}
+
+// Lightest: the least VRAM on the slider's step (0.1 GiB), a new plan, then the least RAM
+// with that VRAM (0.5 GiB steps): what the Least preset did before, so it always fits.
+function followLightest() {
+  if (lightestRounds >= 4) return false;
+  let patch = null;
+  if (minimum.vram) {
+    const vram = +fmt(Math.ceil(minimum.vram * 10) / 10);
+    if (vram !== settings.vram) patch = { vram };
+  }
+  if (!patch && minimum.ram) {
+    const ram = +fmt(Math.ceil(minimum.ram * 2) / 2);
+    if (ram !== settings.ram) patch = { ram };
+  }
+  if (!patch) return false;
+  lightestRounds++;
+  Object.assign(settings, patch); save();
+  updatePlan();
+  return true;
+}
+
+// When the preset leaves memory unused, what the Fastest preset would save: a second plan,
+// shown in the main panel only when it saves 10% and at least 3 s.
+async function compareFastest() {
+  const seq = ++fasterSeq;
+  faster = null;
+  if (!plan || !plan.ok || settings.preset === "fastest" || !info || info.setup) { renderBudgetLine(); return; }
+  const best = presetBudget("fastest");
+  if (best.vram <= settings.vram && best.ram <= settings.ram) { renderBudgetLine(); return; }
+  let answer;
+  try { answer = await api("/api/plan", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); } catch (error) { return; }
+  if (seq !== fasterSeq || !plan || !plan.ok) return;
+  const saves = plan.total - answer.total;
+  if (answer.ok && saves >= Math.max(3, plan.total * 0.1)) faster = { seconds: answer.total, saves, ...best };
+  renderBudgetLine();
 }
 
 function showPlanError(text) {
-  plan = null;
+  plan = null; planError = text;
   $("plan").className = "plan refused";
-  $("plan").innerHTML = "";
-  const div = document.createElement("div"); div.className = "refusal"; div.textContent = text;
-  $("plan").append(div);
-  $("generate").disabled = true;
+  $("plan").replaceChildren(el("div", "refusal", text));
+  renderEstimate();
 }
 
-function renderPlan() {
-  const box = $("plan");
-  box.innerHTML = "";
-  if (!plan.ok) {
-    box.className = "plan refused";
-    const div = document.createElement("div"); div.className = "refusal";
-    if (plan.needs && plan.needs.models) {
-      div.className = "setup-note";
-      div.textContent = `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.`;
-      const b = document.createElement("button"); b.className = "small-btn"; b.textContent = "Open Models";
-      b.onclick = openModels;
-      div.append(document.createElement("br"), b);
-      box.append(div);
-      $("generate").disabled = true;
-      return;
-    }
-    div.textContent = `Does not fit. ${plan.reason}.`;
-    box.append(div);
-    const [key, need] = Object.entries(plan.needs)[0] || [];
-    if (key) {
-      const which = key.startsWith("vram") ? "vram" : "ram";
-      const step = which === "vram" ? 0.1 : 0.5;
-      const value = Math.ceil(need / step) * step;
-      const input = $(which);
-      if (value <= +input.max) {
-        const b = document.createElement("button"); b.className = "small-btn";
-        b.textContent = `Use ${fmt(value)} GiB of ${which.toUpperCase()}`;
-        b.onclick = () => change({ [which]: +fmt(value) });
-        div.append(document.createElement("br"), b);
-      }
-    }
-    $("generate").disabled = true;
+// The estimate above Generate: the time and one short tag, or why it does not fit and the
+// budget that fixes it.
+function renderEstimate() {
+  const box = $("estimate");
+  box.replaceChildren();
+  const generate = $("generate");
+  if (planError !== null) {
+    box.className = "estimate refused";
+    box.append(el("div", "refusal", planError));
+    generate.disabled = true;
     return;
   }
-  $("generate").disabled = false;
+  if (!plan) { box.className = "estimate waiting"; box.textContent = "Planning…"; generate.disabled = true; return; }
+  if (!plan.ok) {
+    box.className = "estimate refused";
+    generate.disabled = true;
+    if (plan.needs && plan.needs.models) {
+      const div = el("div", "setup-note", `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.`);
+      const b = el("button", "small-btn", "Open Models"); b.onclick = openModels;
+      div.append(document.createElement("br"), b);
+      box.append(div);
+      return;
+    }
+    const div = el("div", "refusal", `Does not fit. ${plan.reason}.`);
+    const fix = fixFor(plan);
+    if (fix) {
+      const b = el("button", "small-btn", fix.label);
+      b.onclick = () => change({ [fix.which]: fix.value, preset: "custom" });
+      div.append(document.createElement("br"), b);
+    }
+    box.append(div);
+    return;
+  }
+  generate.disabled = false;
+  box.className = "estimate";
+  const left = el("div");
+  const eta = el("div", "eta num", `≈ ${secs(plan.total)}`);
+  if (plan.range[1] - plan.range[0] > 1) eta.append(el("small", "", `${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s`));
+  left.append(el("div", "what", "Estimated time"), eta);
+  const right = el("div", "badges");
+  right.append(plan.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
+  if (plan.seconds.compile > 0.05) {
+    const tag = el("span", "badge plain", `incl. ${Math.round(plan.seconds.compile)} s one-time compile`);
+    tag.title = "The first image of this size (and prompt length) compiles ConvRot's blocks; later ones reuse them.";
+    right.append(tag);
+  }
+  box.append(left, right);
+}
+
+// The budget a refusal asks for, on the sliders' steps, when the slider reaches it.
+function fixFor(answer) {
+  const [key, need] = Object.entries(answer.needs || {})[0] || [];
+  if (!key || typeof need !== "number") return null;
+  const which = key.startsWith("vram") ? "vram" : "ram";
+  const step = which === "vram" ? 0.1 : 0.5;
+  const value = +fmt(Math.ceil(need / step) * step);
+  if (value > +$(which).max) return null;
+  return { which, value, label: `Use ${fmt(value)} GiB of ${which.toUpperCase()}` };
+}
+
+// The planner's whole answer, in Advanced.
+function renderPlan() {
+  const box = $("plan");
+  box.replaceChildren();
+  if (!plan.ok) {
+    box.className = "plan refused";
+    box.append(el("div", plan.needs && plan.needs.models ? "setup-note" : "refusal",
+                  plan.needs && plan.needs.models ? `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.` : `Does not fit. ${plan.reason}.`));
+    return;
+  }
   box.className = "plan";
   const s = plan.seconds, m = plan.memory, p = plan.profile;
-  const range = plan.range[1] - plan.range[0] > 1 ? `<small>${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s</small>` : "";
-  const badge = plan.exact ? `<span class="badge exact">Bit-exact</span>` : `<span class="badge approx">Approximate</span>`;
-  const head = document.createElement("div"); head.className = "head";
-  head.innerHTML = `<div><div class="label" style="margin:0">Estimated time</div><div class="eta num">≈ ${secs(plan.total)}${range}</div></div>
-                    <div style="display:grid;gap:5px;justify-items:end">${badge}<span class="badge plain">${plan.bound}-bound</span></div>`;
+  const head = el("div", "head");
+  const eta = el("div", "eta num", `≈ ${secs(plan.total)}`);
+  if (plan.range[1] - plan.range[0] > 1) eta.append(el("small", "", `${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s`));
+  const badges = el("div", "badges");
+  badges.append(plan.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"),
+                el("span", "badge plain", `${plan.bound}-bound`));
+  head.append(eta, badges);
   box.append(head);
 
   const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first image of this size)"],
                  ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
                  ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
-  const bar = document.createElement("div"); bar.className = "bar";
-  const legend = document.createElement("div"); legend.className = "legend";
+  const bar = el("div", "bar");
+  const legend = el("div", "legend");
   for (const [key, value, name] of parts) {
-    const span = document.createElement("span");
+    const span = el("span");
     span.style.width = `${value / total * 100}%`; span.style.background = `var(--seg-${key})`;
     span.title = `${name}: ${fmt(value)} s`;
     bar.append(span);
-    const item = document.createElement("span");
-    item.innerHTML = `<i style="background:var(--seg-${key})"></i>${name} <span class="num">${fmt(value)} s</span>`;
+    const item = el("span"), swatch = el("i");
+    swatch.style.background = `var(--seg-${key})`;
+    item.append(swatch, `${name} `, el("span", "num", `${fmt(value)} s`));
     legend.append(item);
   }
   box.append(bar, legend);
 
   const d = info.defaults;
-  const mem = document.createElement("div"); mem.className = "mem";
+  const mem = el("div", "mem");
   mem.append(meter("VRAM peak", m.vram_peak_gib, settings.vram, d.device_total_gib, 0),
              meter("RAM peak", m.ram_peak_gib, settings.ram, Math.max(d.ram_total_gib, settings.ram), m.ram_cache_gib));
   box.append(mem);
 
   const l = plan.layout;
-  const details = document.createElement("div"); details.className = "details";
-  details.textContent = `${l.resident_blocks} of 32 transformer blocks stay on the GPU, ${l.slots} streaming slots · ` +
+  box.append(el("div", "details", `${l.resident_blocks} of 32 transformer blocks stay on the GPU, ${l.slots} streaming slots · ` +
     `RAM cache ${fmt(m.ram_cache_gib)} GiB (${l.cached_dit_blocks} blocks, ${l.cached_text_layers} text layers)` +
-    (m.decode_host_gib > 0.05 ? ` · decode uses ${fmt(m.decode_host_gib)} GiB of RAM` : "");
-  box.append(details);
+    (m.decode_host_gib > 0.05 ? ` · decode uses ${fmt(m.decode_host_gib)} GiB of RAM` : "")));
 
   if (settings.mode === "performance") {
-    const prof = document.createElement("div"); prof.className = "profile";
+    const prof = el("div", "profile");
     const WEIGHT_NAMES = { bf16: "BF16", fp8: "FP8", lossless: "BF16 compressed", convrot: "ConvRot int8 (compiled)" };
     const steps = p.step_cache && p.step_cache.length ? `step ${p.step_cache.join("+")} reused` : "every step";
     for (const [name, value, lossy] of [["Transformer", WEIGHT_NAMES[p.dit] || p.dit, p.dit === "fp8" || p.dit === "convrot"],
                                         ["Text encoder", WEIGHT_NAMES[p.text] || p.text, p.text === "fp8"],
                                         ["Steps", steps, Boolean(p.step_cache && p.step_cache.length)],
-                                        ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]]) {
-      const span = document.createElement("span"); span.className = lossy ? "lossy" : "";
-      span.textContent = `${name}: ${value}`;
-      prof.append(span);
-    }
+                                        ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]])
+      prof.append(el("span", lossy ? "lossy" : "", `${name}: ${value}`));
     box.append(prof);
-    const given = document.createElement("div"); given.className = "details";
-    given.textContent = plan.gives_up && plan.gives_up.length
+    box.append(el("div", "details", plan.gives_up && plan.gives_up.length
       ? `Gives up: ${plan.gives_up.join(", ")}.` + (s.compile > 0.05 ? ` Includes ${Math.round(s.compile)} s to compile the blocks for this size, once.` : "")
-      : "Gives up nothing: the original's bits.";
-    box.append(given);
+      : "Gives up nothing: the original's bits."));
   }
 }
 
 function meter(name, peak, budgetValue, scale, cache) {
-  const wrap = document.createElement("div");
-  wrap.innerHTML = `<div class="top"><span>${name}</span><span class="num"><b>${fmt(peak)}</b> of ${fmt(budgetValue)} GiB</span></div>`;
-  const bar = document.createElement("div"); bar.className = "meter";
+  const wrap = el("div");
+  const top = el("div", "top"), nums = el("span", "num");
+  nums.append(el("b", "", fmt(peak)), ` of ${fmt(budgetValue)} GiB`);
+  top.append(el("span", "", name), nums);
+  const bar = el("div", "meter");
   const pct = (v) => `${Math.min(100, v / scale * 100)}%`;
-  const b = document.createElement("div"); b.className = "budget"; b.style.width = pct(budgetValue);
-  const f = document.createElement("div"); f.className = "fill"; f.style.width = pct(peak);
+  const b = el("div", "budget"); b.style.width = pct(budgetValue);
+  const f = el("div", "fill"); f.style.width = pct(peak);
   bar.append(b, f);
   if (cache > 0.05) {
-    const c = document.createElement("div"); c.className = "cache";
+    const c = el("div", "cache");
     c.style.left = pct(peak - cache); c.style.width = pct(cache); c.title = `RAM cache of weights: ${fmt(cache)} GiB`;
     bar.append(c);
   }
-  wrap.append(bar);
+  wrap.append(top, bar);
   return wrap;
+}
+
+// ---- advanced ------------------------------------------------------------------
+function openAdvanced(open) {
+  $("advanced").hidden = !open;
+  $("advToggle").setAttribute("aria-expanded", open);
+  localStorage.setItem("zic.advanced", open ? "1" : "0");
 }
 
 // ---- jobs ----------------------------------------------------------------------
@@ -620,12 +846,6 @@ function showImage(file) {
   const r = m.request;
   // Every value comes from a PNG's text chunk (checked by the server's schema): text
   // nodes only, never markup.
-  const el = (tag, className, text) => {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  };
   const add = (...children) => { const s = el("span"); s.append(...children); meta.append(s); return s; };
   add(m.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
   add(el("b", "num", `${r.width}×${r.height}`));
@@ -637,10 +857,12 @@ function showImage(file) {
   shaText.title = "SHA-256 of the RGB pixels: compare it with a run of the original. Click to copy.";
   const sha = add(shaText);
   sha.onclick = () => navigator.clipboard && navigator.clipboard.writeText(m.pixels_sha256).then(() => toast("Pixel SHA-256 copied."));
-  const actions = document.createElement("span"); actions.className = "actions";
-  const reuse = document.createElement("button"); reuse.className = "small-btn"; reuse.textContent = "Use these settings";
-  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib, ram: r.ram_gib, newSeed: false });
-  const open = document.createElement("a"); open.className = "small-btn"; open.textContent = "Open PNG";
+  const actions = el("span", "actions");
+  const reuse = el("button", "small-btn", "Use these settings");
+  reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
+  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
+                                 ram: r.ram_gib, newSeed: false, preset: presetOf(r.vram_gib, r.ram_gib) });
+  const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
   actions.append(reuse, open); meta.append(actions);
 }
@@ -816,27 +1038,50 @@ function titleOf(id) {
 async function start() {
   info = await api("/api/info");
   const d = info.defaults;
-  $("device").textContent = info.setup ? "models not installed yet" : `${info.device}\nprofile: ${info.machine}`;
-  $("device").style.whiteSpace = "pre-line";
+  // The header names no computer: the profile's name (often the computer's) is only in
+  // a tooltip of "This computer", in Advanced, so screenshots do not carry it.
+  $("device").textContent = info.setup ? "models not installed yet" : "";
+  const machine = $("machine");
+  machine.textContent = info.setup ? "Not measured yet: the planner's times come from a measure of this computer (Models)."
+    : `${info.device} · the times come from this computer's measured profile.`;
+  machine.title = info.machine ? `profile: ${info.machine}` : "";
   const vram = $("vram"), ram = $("ram");
-  vram.min = 2.5; vram.max = d.device_total_gib.toFixed(1);
+  vram.min = 1.5; vram.max = d.device_total_gib.toFixed(1);
   ram.min = 0.5; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
-  if (settings.vram === null || settings.vram > +vram.max) settings.vram = d.vram_gib;
-  if (settings.ram === null || settings.ram > +ram.max) settings.ram = d.ram_gib;
+  if (settings.preset === "fastest" || settings.preset === "balanced") Object.assign(settings, presetBudget(settings.preset));
+  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)
+    Object.assign(settings, presetBudget(DEFAULT_PRESET));  // Lightest moves on from here; Custom keeps it
+  save();
   for (const size of info.sizes) {
-    const chip = document.createElement("button"); chip.className = "chip"; chip.textContent = size.label;
+    const chip = el("button", "chip", size.label);
     chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;
     chip.onclick = () => change({ width: size.width, height: size.height });
     $("sizes").append(chip);
   }
+  const custom = el("button", "chip", "Custom");
+  custom.title = "Any multiple of 16 from 256 to 2048, in Advanced settings";
+  custom.onclick = () => { openAdvanced(true); $("width").focus(); $("width").select(); };
+  $("sizes").append(custom);
   render(); updatePlan(); loadHistory();
   if (info.models) { await pollModels(); if (info.setup) openModels(); }
   const events = new EventSource("/api/events");
   events.onmessage = (e) => onState(JSON.parse(e.data));
 }
 
+openAdvanced(localStorage.getItem("zic.advanced") === "1");
+$("advToggle").onclick = () => openAdvanced($("advanced").hidden);
+$("budgetLine").onclick = () => {
+  openAdvanced(true);
+  $("budgetHead").scrollIntoView({ block: "start", behavior: "smooth" });
+  const on = $("presets").querySelector(".on");
+  (on || $("presets").firstElementChild).focus({ preventScroll: true });
+};
+$("faster").onclick = () => choosePreset("fastest");
+for (const b of $("presets").children) b.onclick = () => choosePreset(b.dataset.preset);
 $("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));
-$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && $("models").hidden) { e.preventDefault(); generate(); }
+});
 for (const id of ["width", "height"]) $(id).addEventListener("change", (e) => {
   const v = Math.max(256, Math.min(2048, Math.round(+e.target.value / 16) * 16 || 1024));
   change({ [id]: v });
@@ -849,18 +1094,8 @@ $("seed").addEventListener("change", (e) => {
 $("dice").onclick = () => change({ seed: randomSeed() }, false);
 $("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
-$("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1) }));
-$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));
-$("presetFree").onclick = async () => {
-  try { info.defaults = await api("/api/defaults"); } catch (error) { toast(`Cannot read the free memory: ${error.message}`); return; }
-  change({ vram: info.defaults.vram_gib, ram: info.defaults.ram_gib });
-};
-$("presetLight").onclick = () => change({ vram: Math.min(4.0, info.defaults.vram_gib), ram: Math.min(6.0, info.defaults.ram_gib) });
-$("presetLeast").onclick = async () => {
-  if (minimum.vram) change({ vram: Math.ceil(minimum.vram * 10) / 10 }, false);
-  await updatePlan();
-  if (minimum.ram) change({ ram: Math.ceil(minimum.ram * 2) / 2 });
-};
+$("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1), preset: "custom" }));
+$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("generate").onclick = generate;
 $("modelsBtn").onclick = openModels;
 $("modelsClose").onclick = closeModels;
