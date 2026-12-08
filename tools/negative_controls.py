@@ -647,6 +647,9 @@ MUTATIONS = [
     ("CX-U8 a control's snippet in two places (PC6 as reviewed)", "tools/negative_controls.py",
      '"        return self.compiles - before\\n\\n    def warm(", "        return 0\\n\\n    def warm(",',
      '"        return self.compiles - before\\n", "        return 0\\n",', "tests.test_negative_controls"),
+    # The laptop's check of the Codex fixes (2026-12-08).
+    ("CX-L1 a compile with nothing to do recorded as a compile", "zimage_consumer/downloads.py",
+     "        if result.get(\"already\"):\n", "        if False:\n", "tests.test_precompile"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

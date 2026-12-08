@@ -188,6 +188,12 @@ A review of the release candidate by Codex found these; its findings in the engi
 - **Claims scoped to their evidence.** The README's 2.5% median time error is the release matrix's, with static graphs, before the prompt fix. Since the fix the laptop's warm images took a median 18% longer than planned in runs that slowed down as they went, the VAST's 4% less ([performance.md](performance.md#how-close-the-planned-time-comes)). The RAM claim now cites the sequences measured after the held-memory changes, and says that the earlier quality run started an image at 8.56 GiB against 8. The prompt fix's evidence says which logs keep `/workspace/` paths.
 - **Tests and controls.** `tests/test_ui_page.py` checks the statements that keep each rule of the page (the tests have no JavaScript engine), the preview's escaping over HTTP and its `--compiled` price; `tests/test_negative_controls.py` checks the controls' snippets and count. Negative controls CX-U1–CX-U8 bring each back.
 
+## Checked on the laptop after the Codex review
+
+- The old `graphs.json` (no cache fields, no warm-up call) showed *Out of date* with Compile now. Compile now took 35.6 s and showed *Compiled*: the record the compile's subprocess wrote is read by the server on Windows. The first 1024² image after a restart and the warm-up took 18.0 s against 19.3 s planned, starting at a 1.14 GiB working set, below the laptop's `base_rss` of 2.2 GiB (so nothing counted as held), with a 5.6 GiB peak at a 6 GiB budget.
+- `models compile` with nothing to do printed "done" and recorded the check's fraction of a second as the compile's time. It now says ConvRot is compiled already, and keeps the compile's time (control CX-L1).
+- R2 and the four Windows controls R5 caught, and the restored suite passes on Windows.
+
 ## Known limits
 
 - **ConvRot and the step cache: one image at a time.** A group in the performance mode uses FP8, the exact weights and the tiled decode. With only the performance pack installed, a group runs one image at a time.

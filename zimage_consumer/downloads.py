@@ -1199,6 +1199,11 @@ class Manager:
                 self.registry.record("compile", ok=False, error=result.get("error") or str(error),
                                      checked=models._now())
                 raise Refused(result.get("error") or str(error)) from error
+        if result.get("already"):
+            # Nothing compiled: the earlier compile's time stays the one shown.
+            task.note = "ConvRot is compiled already for this PyTorch, Triton, GPU and cache: nothing to do."
+            self.registry.record("compile", ok=True, error=None, checked=models._now())
+            return
         self.registry.record("compile", ok=True, error=None, seconds=result.get("seconds"), checked=models._now())
 
     def _calibration_weights(self):

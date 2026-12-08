@@ -103,6 +103,7 @@ class ManagerTask(unittest.TestCase):
         self.manager = Manager(self.root, profile=self.profile)
         self.commands, self.alone = [], []
         self.fail_compile = None
+        self.already = False
 
         def run(task, command, timeout=None, on_line=None):
             self.commands.append(command)
@@ -113,6 +114,9 @@ class ManagerTask(unittest.TestCase):
                 if self.fail_compile:
                     on_line(json.dumps({"error": self.fail_compile}) + "\n")
                     raise Refused("zimage_consumer.precompile stopped (exit 3)")
+                if self.already:
+                    on_line(json.dumps({"done": True, "already": True, "seconds": 0.4}) + "\n")
+                    return
                 on_line(json.dumps({"done": True, "seconds": 61.5}) + "\n")
 
         import contextlib
@@ -195,6 +199,17 @@ class ManagerTask(unittest.TestCase):
         state = task.state()
         self.assertEqual(state["estimate_s"], 42.0)
         self.assertIsNotNone(state["compile_elapsed"])
+
+    def test_a_compile_with_nothing_to_do_says_so_and_keeps_the_compile_time(self):
+        # The laptop's check of the Codex fixes: `models compile` after Compile now printed
+        # "done" and recorded the check's 0.4 s as the compile's time.
+        with mock.patch.object(type(self.manager.registry), "triton_ok", return_value=True):
+            self.finish(self.manager.precompile())
+            self.already = True
+            task = self.finish(self.manager.precompile())
+        self.assertEqual(task.status, "done")
+        self.assertIn("compiled already", task.note)
+        self.assertEqual(self.manager.registry.records()["compile"]["seconds"], 61.5)
 
 
 class CommandLine(unittest.TestCase):
