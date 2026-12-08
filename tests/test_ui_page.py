@@ -12,6 +12,7 @@ import sys
 import threading
 import unittest
 from unittest import mock
+import urllib.parse
 
 from zimage_consumer import server
 
@@ -23,6 +24,18 @@ import ui_preview  # noqa: E402
 
 def script():
     return PAGE[PAGE.index("<script>"):PAGE.index("</script>")]
+
+
+def function(name):
+    """The source of the page's function ``name``, from ``function`` to its closing brace."""
+    text = script()
+    start = re.search(rf"(?:async )?function {name}\(", text).start()
+    depth = 0
+    for end in range(text.index("{", text.index(")", start)), len(text)):
+        depth += {"{": 1, "}": -1}.get(text[end], 0)
+        if depth == 0:
+            return text[start:end + 1]
+    raise AssertionError(f"{name}: no closing brace")
 
 
 class Page(unittest.TestCase):
@@ -55,6 +68,67 @@ class Page(unittest.TestCase):
         footer = PAGE[PAGE.index('<div class="go">'):PAGE.index("</aside>")]
         self.assertIn('id="estimate"', footer)
         self.assertIn('id="generate"', footer)
+
+
+class Budgets(unittest.TestCase):
+    """A limit the user set is never raised without being asked (0.2.0's Codex review): the
+    budgets saved by the page before the presets, a preset answered after a later edit, and the
+    plan shown once the warm-up is over. The page's script is not run here (no JavaScript
+    engine in the tests): these read the statements that keep each rule."""
+
+    def test_budgets_saved_without_a_preset_stay_custom(self):
+        # The page before 0.2.0 saved {vram, ram} and no preset: taken as Balanced, a saved
+        # 3 / 4 GiB became 4 / 6 GiB at the next start.
+        text = script()
+        load = text.index('const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};')
+        migrate = text.index('if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) '
+                             'stored.preset = "custom";')
+        merge = re.search(r"const settings = Object\.assign\(\{[^}]*\}, stored\);", text)
+        self.assertIsNotNone(merge)
+        self.assertLess(load, migrate)
+        self.assertLess(migrate, merge.start())
+
+    def test_start_never_raises_a_custom_budget(self):
+        # Only Fastest and Balanced are read again at start; a budget without values takes
+        # Balanced's; any other keeps its values, at most the sliders' ends.
+        body = re.sub(r"\s+", " ", function("start"))
+        self.assertIn('if (settings.preset === "fastest" || settings.preset === "balanced") '
+                      "Object.assign(settings, presetBudget(settings.preset)); "
+                      "else if (settings.vram === null || settings.ram === null) "
+                      "Object.assign(settings, presetBudget(DEFAULT_PRESET));", body)
+        self.assertIn("else // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised "
+                      "Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), "
+                      "ram: Math.min(settings.ram, +ram.max) });", body)
+        self.assertEqual(body.count("presetBudget("), 2)
+
+    def test_a_later_budget_edit_drops_a_pending_preset(self):
+        # Fastest, then the RAM slider lowered while /api/defaults answers: the answer must
+        # not put Fastest's larger budget back.
+        choose = function("choosePreset")
+        self.assertRegex(choose, r"^async function choosePreset\(name\) \{\s+const seq = \+\+presetSeq;")
+        asked = choose.index('await api("/api/defaults")')
+        stale = choose.index("if (seq !== presetSeq) return;")
+        self.assertLess(asked, stale)
+        self.assertLess(stale, choose.index("info.defaults = defaults;"))
+        self.assertLess(stale, choose.index("change({ preset: name, ...presetBudget(name) });"))
+        change = function("change")
+        bump = change.index('if ("vram" in patch || "ram" in patch || "preset" in patch) presetSeq++;')
+        self.assertLess(bump, change.index("Object.assign(settings, patch)"))
+        # Every edit of the budget goes through change(): no other code writes the values,
+        # but the start and the Lightest preset's own rounding.
+        text = script()
+        self.assertEqual(re.findall(r"settings\.(?:vram|ram) = (?!=)", text), [])
+        writers = {name for name in re.findall(r"^\s*(?:async )?function (\w+)\(", text, re.M)
+                   if "Object.assign(settings" in function(name)}
+        self.assertEqual(writers, {"change", "followLightest", "start"})
+        for slider in ("vram", "ram"):
+            self.assertIn(f'$("{slider}").addEventListener("input", (e) => change({{ {slider}: ', text)
+
+    def test_the_end_of_the_warm_up_plans_again(self):
+        # A page opened during the warm-up got a plan with the graph's start priced (or one
+        # that avoided ConvRot): once the warm-up is over the estimate is planned again.
+        self.assertIn("if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();",
+                      function("onState"))
 
 
 class Preview(unittest.TestCase):
@@ -104,6 +178,23 @@ class Preview(unittest.TestCase):
         self.assertEqual(answer["profile"]["dit"], "convrot")
         self.assertGreater(answer["seconds"]["compile"], 0)  # nothing compiled in the preview
 
+    def test_compiled_prices_the_installed_graph(self):
+        # --compiled: the graph is in the inductor's cache under the key the planner looks
+        # for (budget.COMPILED_GRAPH), so the first image pays the cached price, not a compile.
+        request = {"prompt": "a red fox in fresh snow", "width": 1024, "height": 1024, "vram_gib": 4.0, "ram_gib": 6.0,
+                   "mode": "performance"}
+        machine = self.engine.machine
+        compiled = ui_preview.preview_engine(vram_free_gib=5.7, ram_available_gib=8.5, ram_total_gib=15.7,
+                                             compiled=True)
+        self.addCleanup(shutil.rmtree, compiled.root, True)
+        cold = ui_preview.PreviewApp(self.engine, self.engine.root / "outputs").plan(request)
+        warm = ui_preview.PreviewApp(compiled, compiled.root / "outputs").plan(request)
+        self.assertEqual(cold["profile"]["dit"], "convrot")
+        self.assertEqual(warm["profile"]["dit"], "convrot")
+        self.assertAlmostEqual(cold["seconds"]["compile"], machine.compile_s + machine.compile_start_s, places=1)
+        self.assertAlmostEqual(warm["seconds"]["compile"], machine.compile_cached_s + machine.compile_start_s, places=1)
+        self.assertLess(warm["seconds"]["compile"], cold["seconds"]["compile"])
+
     def test_images_are_refused(self):
         status, answer = self.ask("POST", "/api/generate", {"prompt": "a cat", "width": 512, "height": 512, "seed": 1,
                                                             "vram_gib": 4.0, "ram_gib": 6.0, "mode": "exact"})
@@ -125,6 +216,50 @@ class Preview(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         self.assertIn("cuda False", done.stdout)
+
+
+class PreviewState(unittest.TestCase):
+    """``GET /preview/state?settings=JSON`` writes the settings into an inline script: they
+    come from the URL, so a link must not be able to close the script and run its own in the
+    preview's origin (which serves the image history)."""
+
+    def setUp(self):
+        self.engine = ui_preview.preview_engine(vram_free_gib=5.7, ram_available_gib=8.5, ram_total_gib=15.7)
+        self.addCleanup(shutil.rmtree, self.engine.root, True)
+        app = ui_preview.PreviewApp(self.engine, self.engine.root / "outputs")
+        self.httpd = server.Server(("127.0.0.1", 0), ui_preview.PreviewHandler)
+        self.port = self.httpd.server_address[1]
+        patch = mock.patch.multiple(ui_preview.PreviewHandler, app=app, hosts={f"127.0.0.1:{self.port}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def page(self, settings):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            query = urllib.parse.urlencode({"settings": json.dumps(settings, ensure_ascii=False), "advanced": "1"})
+            connection.request("GET", f"/preview/state?{query}")
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8")
+        finally:
+            connection.close()
+
+    def test_settings_cannot_end_the_script(self):
+        settings = {"prompt": "</script><script>alert(document.domain)</script><!-- & \u2028\u2029 é", "width": 512}
+        status, page = self.page(settings)
+        self.assertEqual(status, 200)
+        self.assertEqual(page.count("<script>"), 1)
+        self.assertEqual(page.count("</script>"), 1)
+        self.assertTrue(page.endswith("</script>"))
+        for text in ("<!--", "alert(document.domain)</", "&", "\u2028", "\u2029"):
+            self.assertNotIn(text, page)
+        # The page still stores the same settings: the escapes are a JSON string literal's.
+        head = "localStorage.setItem('zic.settings', "
+        literal = page[page.index(head) + len(head):page.index(");localStorage")]
+        self.assertEqual(json.loads(json.loads(literal)), settings)
+        self.assertIn("localStorage.setItem('zic.advanced', '1');", page)
 
 
 if __name__ == "__main__":

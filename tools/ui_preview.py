@@ -75,7 +75,8 @@ def preview_engine(vram_free_gib=5.4, ram_available_gib=None, device_total_gib=6
     engine.busy = False
     # About 4 characters a token, as Qwen's tokenizer gives for English prose.
     engine.caption_tokens = lambda prompt: max(1, math.ceil(len(prompt) / 4))
-    engine.compiled_cached = (lambda: set(range(0, 16384))) if compiled else (lambda: set())
+    # The key the planner looks for (budget.compile_keys): the one dynamic graph, compiled at install.
+    engine.compiled_cached = (lambda: {budget.COMPILED_GRAPH}) if compiled else (lambda: set())
     engine.refresh_weights = lambda: None
     engine.vram_others_bytes = lambda: (max(0, round((device_total_gib - vram_free_gib) * GiB)),
                                         round(device_total_gib * GiB))
@@ -113,6 +114,20 @@ class PreviewApp(server.App):
         raise server.NotReady("planner preview: no GPU here, images are made by `serve`")
 
 
+# What an inline script must not hold as such: "</script>" or "<!--" would end or change the
+# script element, and U+2028 and U+2029 end a line in older JavaScript.
+SCRIPT_ESCAPES = {"<": r"\u003c", ">": r"\u003e", "&": r"\u0026", "\u2028": r"\u2028", "\u2029": r"\u2029"}
+
+
+def script_literal(text):
+    """``text`` as a JavaScript string literal safe inside an HTML ``<script>`` element: the
+    caller's settings come from the URL, so they must not close the script and run their own."""
+    literal = json.dumps(text)
+    for char, escape in SCRIPT_ESCAPES.items():
+        literal = literal.replace(char, escape)
+    return literal
+
+
 class PreviewHandler(server.Handler):
     """``server.Handler`` and ``GET /preview/state?settings=JSON&advanced=0|1``: a page that
     puts these in the page's ``localStorage`` (what the page remembers) and opens ``/``, so
@@ -137,7 +152,7 @@ class PreviewHandler(server.Handler):
             raise ValueError("settings: a JSON object")
         advanced = "1" if query.get("advanced", ["0"])[0] == "1" else "0"
         page = ("<!DOCTYPE html><script>"
-                f"localStorage.setItem('zic.settings', {json.dumps(json.dumps(settings))});"
+                f"localStorage.setItem('zic.settings', {script_literal(json.dumps(settings))});"
                 f"localStorage.setItem('zic.advanced', '{advanced}');location.replace('/');</script>")
         self._send(server.HTTPStatus.OK, page.encode(), "text/html; charset=utf-8")
 
