@@ -360,12 +360,26 @@ class Engine:
         (``CompiledBlocks.spec``, for the warm-up at start), written to ``graphs.json``
         when either is new, with where the inductor's cache is (``precompile.environment``).
         The install-time compile's mark (``validated``) is kept only while the record it
-        marked still holds here: an image never marks a graph as checked itself."""
+        marked still holds here: an image never marks a graph as checked itself.
+
+        Read and written under the record's lock (``precompile.record_lock``), waited for
+        ``precompile.RECORD_WAIT`` seconds at most: a compile in another process holds it
+        for its whole run and records the graph itself, so the image then leaves the record
+        to it (0.2.0's external review 5: the two wrote it at once)."""
         from . import precompile
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
         call = (self.blocks.spec or None) if self.blocks is not None else None
+        try:
+            with precompile.record_lock(self.compile_dir, timeout=precompile.RECORD_WAIT):
+                self._record_compiled(new, call)
+        except OSError:  # held by a compile, or not writable: the graph stays this process's
+            pass
+
+    def _record_compiled(self, new, call):
+        """``_remember_compiled``'s read and write of the record, under its lock."""
+        from . import precompile
         recorded = precompile.recorded_call(self.compile_dir)
         if not new and (call is None or call == recorded):
             return

@@ -28,9 +28,29 @@ def versions():
 
 def complete(directory, **fields):
     """A record the install-time compile left after its check passed, for this process's
-    inductor cache (``precompile.environment``); ``fields`` replace its own."""
+    inductor cache (``precompile.environment``), which must be the test's own (inside
+    ``directory``, or ``TORCHINDUCTOR_CACHE_DIR`` patched there): a file of the graph is
+    put in it when it holds none, and the mark names its files. ``fields`` replace its own."""
+    directory = Path(directory)
+    cache = precompile.inductor_dir(directory)
+    if not precompile.cache_entries(cache):
+        root = directory if directory.name != ".zic-compile" else directory.parent
+        assert Path(os.path.abspath(cache)).is_relative_to(os.path.abspath(root)), (
+            f"the test's inductor cache {cache} is not its own: patch TORCHINDUCTOR_CACHE_DIR")
+        entry = cache / "aotautograd" / "zic-test-key" / "entry"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_bytes(b"cached")
+    environment = precompile.environment(directory)
     return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": {"inputs": []},
-            "validated": {"counts": 40}, **precompile.environment(directory), **fields}
+            "validated": {"counts": 40, "entries": environment["entries"]}, **environment, **fields}
+
+
+def own_cache(test, directory):
+    """``TORCHINDUCTOR_CACHE_DIR`` patched to ``directory``/inductor for ``test`` (an
+    engine built by an earlier test set it for the process)."""
+    patch = mock.patch.dict(os.environ, {"TORCHINDUCTOR_CACHE_DIR": str(Path(directory) / "inductor")})
+    patch.start()
+    test.addCleanup(patch.stop)
 
 
 class Sizes(unittest.TestCase):
@@ -56,6 +76,7 @@ class Record(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
+        own_cache(self, self.dir)
         for patch in versions():
             patch.start()
             self.addCleanup(patch.stop)
@@ -119,6 +140,7 @@ class ManagerTask(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.profile = self.root / "profile.json"
         self.profile.write_text("{}", encoding="utf-8")
+        own_cache(self, self.root / ".zic-compile")
         self.manager = Manager(self.root, profile=self.profile)
         self.commands, self.alone = [], []
         self.fail_compile = None
@@ -252,6 +274,9 @@ class CommandLine(unittest.TestCase):
             def precompile(self):
                 asked.append("compile")
                 raise Refused("stop here")
+
+            def compile_ready(self):
+                return True
 
             def compile_state(self):
                 return {"needed": True, "ready": True}

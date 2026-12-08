@@ -220,11 +220,14 @@ def models_command(args):
     _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
               already_ok=performance)
     if performance:
-        state = manager.compile_state()
-        if state["needed"]:
+        if manager.compile_ready():
+            # Always asked when it can run: this process has not initialised CUDA, so its
+            # reading of the record cannot see another GPU (precompile.device); the
+            # compile's subprocess can, and answers "already" when there is nothing to do
+            # (0.2.0's external review 5). The one the install queued is the same task.
             print("Compiling ConvRot's blocks for this GPU, so that the first image does not (about a minute):")
             _run_task(manager, manager.precompile)
-        elif not state["ready"] and manager.registry.available("transformer-convrot"):
+        elif not manager.compile_state()["ready"] and manager.registry.available("transformer-convrot"):
             print("ConvRot needs Triton: install and check it in the page's Models panel. That also compiles "
                   "ConvRot for this GPU; or then run: python -m zimage_consumer models compile")
 

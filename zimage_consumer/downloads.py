@@ -172,6 +172,7 @@ class Manager:
         self.lock = threading.Condition()
         self.version = 0
         self._worker = None
+        self.closed = False  # shutdown(): no task asked for any more
         self._summary = None  # the registry's summary: read again after every component, and when idle
         self._summary_at = 0.0
         self.triton_seconds = triton_setup.TEST_SECONDS
@@ -302,15 +303,36 @@ class Manager:
         triton_setup.pin()  # ValueError: no pin for this PyTorch
         return self._enqueue(Task("triton", "triton"))
 
+    def compile_ready(self):
+        """Whether the compile has what it needs: ConvRot installed, Triton checked with
+        this PyTorch and this computer measured (the compile plans an image)."""
+        try:
+            return bool(self.registry.available("transformer-convrot") and self.registry.triton_ok()
+                        and self.profile.is_file())
+        except ValueError:  # a registry without ConvRot (the tests' own components)
+            return False
+
     def precompile(self):
-        """Compile ConvRot's blocks for this GPU, PyTorch and Triton (``zimage_consumer.precompile``)."""
+        """Compile ConvRot's blocks for this GPU, PyTorch and Triton (``zimage_consumer.precompile``).
+        A compile already queued or running is the task returned: one at a time, and the
+        subprocess answers "already" when there is nothing to do."""
         if not self.registry.available("transformer-convrot"):
             raise Refused("ConvRot's transformer is not installed")
         if not self.registry.triton_ok():
             raise Refused("Triton is not checked with this PyTorch: install and check it first")
         if not self.profile.is_file():
             raise Refused("this computer is not measured yet: the compile plans an image")
-        return self._enqueue(Task("compile", "transformer-convrot"))
+        return self._enqueue(Task("compile", "transformer-convrot"), once=True)
+
+    def _schedule_compile(self):
+        """The compile queued, once, when it has what it needs and the record does not
+        say it is compiled here: after whichever of its needs came last (ConvRot installed,
+        Triton checked, this computer measured). Only Triton's check compiled, and
+        installing Triton before ConvRot, or measuring last, left it to the first image
+        (0.2.0's external review 5). Returns the compile task, or None."""
+        if self.closed or not self.compile_ready() or self.compile_state()["state"] == "compiled":
+            return None
+        return self._enqueue(Task("compile", "transformer-convrot"), once=True)
 
     def calibrate(self):
         if "base" not in self.registry.installed():
@@ -342,8 +364,16 @@ class Manager:
         found = list(dict.fromkeys(c for t in tasks if t.kind == "install" for c in t.components))
         return found if ordered else set(found)
 
-    def _enqueue(self, task):
+    def _enqueue(self, task, once=False):
+        """``task`` queued. ``once``: a task of its kind already queued or running is
+        returned instead."""
         with self.lock:
+            if self.closed:
+                raise Refused("the server is stopping")
+            if once:
+                for pending in ([self.current] if self.current else []) + list(self.queue):
+                    if pending.kind == task.kind:
+                        return pending
             self.queue.append(task)
             if self._worker is None or not self._worker.is_alive():
                 self._worker = threading.Thread(target=self._work, daemon=True, name="models")
@@ -351,6 +381,28 @@ class Manager:
             self.lock.notify_all()
         self.changed()
         return task
+
+    def shutdown(self, timeout=60):
+        """Before the server exits: no new task, the queued ones cancelled, the running one
+        stopped (its tool and every process it started: ``_run``) and its worker waited for,
+        ``timeout`` seconds at most. A compile left running kept the GPU and wrote the
+        shared cache after the server had exited (0.2.0's external review 5). Returns
+        whether the worker has ended."""
+        with self.lock:
+            self.closed = True
+            while self.queue:
+                task = self.queue.popleft()
+                task.status = "cancelled"
+                self.recent.appendleft(task)
+            if self.current is not None:
+                self.current.cancel.set()
+            worker = self._worker
+            self.lock.notify_all()
+        self.changed()
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout)
+            return not worker.is_alive()
+        return True
 
     def wait(self, task, timeout=None):
         """Until ``task`` has finished (tests, the command line)."""
@@ -393,6 +445,14 @@ class Manager:
             except Exception as error:  # the next state() reads it again
                 self._summary = None
                 task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
+            # The compile, when this task brought its last need (P2-8 of 0.2.0's external
+            # review 5): queued before this task is seen finished.
+            if status == "done" and (task.kind == "calibrate" or task.kind == "install"
+                                     and "transformer-convrot" in task.components):
+                try:
+                    self._schedule_compile()
+                except Exception as error:  # the Models panel still offers Compile now
+                    task.log.append(f"the compile not queued: {type(error).__name__}: {error}")
             # The task ends in one step, under the lock: whoever sees it finished (wait(), the
             # page) also sees it among the recent tasks, with the models' state read again.
             with self.lock:

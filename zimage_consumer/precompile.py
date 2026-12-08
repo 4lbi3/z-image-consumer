@@ -14,21 +14,32 @@ none may compile another graph. The image is not saved.
 ``python -m zimage_consumer.precompile SNAPSHOT PROFILE [--force]`` prints one JSON object
 per line: ``{"phase": ...}`` as it goes (``estimate_s`` with the plan), then
 ``{"done": true, ...}``. Exit status 0 when the graph is compiled and serves every count,
-2 when it cannot run here (ConvRot or Triton missing), 3 when a count compiled another
-graph or the record could not be written.
+2 when it cannot run here (ConvRot or Triton missing), 3 when the image compiled no graph
+or more than one, left no entry in the inductor's cache, a count compiled another graph or
+the record could not be written, 4 when another process is compiling (``record_lock``).
 
 ``graphs.json`` says the compile is finished (``validated``) only once every count is
 checked: the image itself records the graph and its call first, and a run stopped, out of
 memory or failed during the check leaves the record unchecked, which ``state`` reports as
-``stale`` (the Models panel offers Compile now, and ``models compile`` runs again).
+``stale`` (the Models panel offers Compile now, and ``models compile`` runs again). The mark
+names the graph's files in the inductor's cache (``graph_entries``): a compile that left
+none (``TORCH_COMPILE_DISABLE``, the cache disabled) is not finished.
+
+One writer at a time, across processes: the compile holds ``record_lock`` from its first
+read of the record to its mark, and an image's update of the record takes it too.
 """
 
 import argparse
+import contextlib
 import json
+import logging
 import os
 from pathlib import Path
 import sys
+import threading
 import time
+
+from . import models
 
 GRAPHS = "graphs.json"  # in the compile directory: the graphs compiled, with PyTorch's and Triton's versions
 PROMPT = "a lighthouse on a cliff at dawn, photograph"
@@ -41,6 +52,11 @@ CHECK_SECONDS = 5.0  # the token counts' check, added to the plan for the estima
 # The image's budgets at most (GiB), less when the machine has less free: the graph is the
 # same under any budget, and the server beside it keeps its own process's memory.
 VRAM_GIB, RAM_GIB = 4.0, 6.0
+LOCK = ".graphs.lock"  # in the compile directory: one writer of graphs.json at a time (record_lock)
+# Seconds an image waits for the record's lock: a compile in another process holds it for
+# its whole run and records the graph itself, so the image leaves the record to it.
+RECORD_WAIT = 2.0
+BUSY_WAIT = 10.0  # ... and a compile, for another one (an image's update takes milliseconds)
 
 
 def versions():
@@ -120,6 +136,42 @@ def read_record(compile_dir):
     return record
 
 
+_held = threading.RLock()  # the record's lock within this process (record_lock)
+_depth = {}  # compile directory -> how many times this process's holder entered it
+
+
+@contextlib.contextmanager
+def record_lock(compile_dir, timeout=models.LOCK_TIMEOUT):
+    """One writer of ``graphs.json`` at a time: a lock file beside it (``models.file_lock``,
+    as ``.zic-models.json`` has) for other processes, and a lock for the other threads of
+    this one; the thread that holds it enters it again (the compile's own image records
+    its graph inside the compile). TimeoutError (an OSError) after ``timeout`` seconds.
+    The server's lock on the GPU is its process's alone: a ``models compile`` on the
+    command line and an image of the server wrote the record at once (0.2.0's external
+    review 5)."""
+    directory = Path(compile_dir)
+    key = os.path.normcase(os.path.abspath(str(directory)))
+    if not _held.acquire(timeout=timeout):
+        raise TimeoutError(f"{directory / GRAPHS}: held by another thread for {timeout} s")
+    try:
+        if _depth.get(key):
+            _depth[key] += 1
+            try:
+                yield
+            finally:
+                _depth[key] -= 1
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+            with models.file_lock(directory / LOCK, timeout=timeout):
+                _depth[key] = 1
+                try:
+                    yield
+                finally:
+                    _depth.pop(key, None)
+    finally:
+        _held.release()
+
+
 def _why_not_cached(record, compile_dir):
     """Why ``record``'s graphs are not served by this process's inductor cache (None:
     they are). The inductor keys its cache on the PyTorch and Triton versions and on the
@@ -136,6 +188,8 @@ def _why_not_cached(record, compile_dir):
         return "the inductor's cache directory changed since the compile"
     if any(not (directory / entry).is_file() for entry in record["entries"]):
         return "the inductor's cache was cleared since the compile"
+    if not record["entries"]:  # nothing on the disk serves a graph: the next process compiles it
+        return "the inductor's cache held no compiled graph when the record was written"
     now = device()
     if record.get("device") is not None and now is not None and record["device"] != now:
         return "the GPU changed since the compile"
@@ -176,6 +230,14 @@ def validated(record):
     return isinstance(record, dict) and isinstance(record.get("validated"), dict)
 
 
+def _graph_in_cache(entries, record):
+    """Whether ``entries`` (the mark's: the graph's files in the inductor's cache) name at
+    least one file, all of them among the record's entries (``_why_not_cached`` found
+    those on the disk)."""
+    return (isinstance(entries, list) and bool(entries) and all(isinstance(e, str) for e in entries)
+            and set(entries) <= set(record.get("entries") or ()))
+
+
 def state_reason(compile_dir):
     """``(state, reason)``: ``compiled`` when the install-time compile ran to its end for
     the graph the cache serves here, with the call the warm-up needs; ``missing`` without
@@ -194,6 +256,8 @@ def state_reason(compile_dir):
         why = "the record has no call for the warm-up (an earlier build)"
     if why is None and not validated(record):
         why = "the compile's check of every size did not finish"
+    if why is None and not _graph_in_cache(record["validated"].get("entries"), record):
+        why = "the compile named no file of its graph in the inductor's cache (an earlier build), or it is gone"
     return ("compiled", None) if why is None else ("stale", why)
 
 
@@ -202,35 +266,136 @@ def state(compile_dir):
     return state_reason(compile_dir)[0]
 
 
-def write_record(compile_dir, record):
-    """``graphs.json`` written whole (a temporary file replaced), with this process's
-    ``environment``. Returns whether it was written."""
+def _write(compile_dir, record):
+    """``graphs.json`` replaced whole by ``record``, through a temporary file of this
+    process and thread (``models.write_json``: two writers never share one). The caller
+    holds ``record_lock``. Returns whether it was written."""
     try:
         directory = Path(compile_dir)
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / GRAPHS
-        temporary = path.with_name(path.name + ".tmp")
-        now = environment(directory)
-        if now["device"] is None:  # CUDA not initialised here: the GPU recorded stays
-            now["device"] = record.get("device")
-        temporary.write_text(json.dumps({**record, **now}), encoding="utf-8")
-        os.replace(temporary, path)
+        models.write_json(directory / GRAPHS, record)
         return True
     except OSError:
         return False
 
 
-def set_validated(compile_dir, check=None):
-    """The record marked as checked (``check``: what the check covered), or, with None,
-    its mark removed: before a compile runs, so that one stopped or failed halfway is not
-    taken for a finished one. Returns whether the record was written."""
-    record = read_record(compile_dir)
-    if record is None:
+def write_record(compile_dir, record):
+    """``graphs.json`` written whole, with this process's ``environment`` (an image's
+    record: the graph it compiled or loaded here), under ``record_lock``. Returns whether
+    it was written."""
+    try:
+        with record_lock(compile_dir):
+            now = environment(Path(compile_dir))
+            if now["device"] is None:  # CUDA not initialised here: the GPU recorded stays
+                now["device"] = record.get("device")
+            return _write(compile_dir, {**record, **now})
+    except OSError:
         return False
-    record = {k: v for k, v in record.items() if k != "validated"}
+
+
+def set_validated(compile_dir, check=None):
+    """With None: the record's mark removed, before a compile runs, so that one stopped or
+    failed halfway is not taken for a finished one. Nothing else changes: the record keeps
+    the GPU, cache directory and entries it was written with until the new image writes
+    its own (they were replaced with this process's, and a graph compiled for another
+    directory passed for this one's: 0.2.0's external review 5). With ``check``: ``mark``.
+    Returns whether the record was written."""
     if check is not None:
-        record["validated"] = dict(check)
-    return write_record(compile_dir, record)
+        return mark(compile_dir, check) is None
+    try:
+        with record_lock(compile_dir):
+            record = read_record(compile_dir)
+            if record is None:
+                return False
+            if "validated" not in record:
+                return True
+            return _write(compile_dir, {k: v for k, v in record.items() if k != "validated"})
+    except OSError:
+        return False
+
+
+def mark(compile_dir, check, call=None):
+    """The record marked as checked (``check``: what the check covered; its ``entries``,
+    the graph's files in the inductor's cache), under ``record_lock``, only while the record
+    on the disk is still the compile's: for this PyTorch, Triton, GPU and cache, listing
+    the graph and the compile image's ``call``, its entries among the record's. Another
+    process may have written it since the image (0.2.0's external review 5). Returns why
+    it was not marked (None: marked)."""
+    from . import budget
+    try:
+        with record_lock(compile_dir):
+            record = read_record(compile_dir)
+            why = _why_not_cached(record, compile_dir)
+            if why is None:
+                why = ("the record lists no graph of this build" if budget.COMPILED_GRAPH not in record["graphs"]
+                       else "the record has no call for the warm-up" if _call_of(record) is None
+                       else "the record's call is not this compile's (another process wrote it since)"
+                       if call is not None and _call_of(record) != call
+                       else "the record does not list the graph's files in the inductor's cache"
+                       if not _graph_in_cache(check.get("entries"), record) else None)
+            if why is not None:
+                return why
+            if not _write(compile_dir, {**record, "validated": dict(check)}):
+                return "graphs.json could not be written"
+            return None
+    except OSError as error:
+        return f"graphs.json could not be locked: {error}"
+
+
+# The inductor's caches log the key of each graph they look up (INFO): the graph's files
+# are ``aotautograd/KEY`` and ``fxgraph/KEY[1:3]/KEY`` in the cache directory.
+CACHE_LOGGERS = ("torch._functorch._aot_autograd.autograd_cache", "torch._inductor.codecache")
+
+
+class _CacheKeys(logging.Filter):
+    """Collects the keys of the caches' "hit for key K" and "miss for key K" lines, and
+    lets through only what the logger let through before (``level``)."""
+
+    def __init__(self, keys, level):
+        super().__init__()
+        self.keys, self.level = keys, level
+
+    def filter(self, record):
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        if "cache" in message and " for key " in message:
+            self.keys.append(message.rsplit(" for key ", 1)[1].strip())
+        return record.levelno >= self.level
+
+
+@contextlib.contextmanager
+def cache_keys():
+    """The cache keys the graphs compiled or loaded meanwhile were looked up under (a
+    list, filled as it goes)."""
+    keys, restore = [], []
+    for name in CACHE_LOGGERS:
+        logger = logging.getLogger(name)
+        found = _CacheKeys(keys, logger.getEffectiveLevel())
+        restore.append((logger, logger.level, found))
+        logger.addFilter(found)
+        logger.setLevel(min(found.level, logging.INFO))
+    try:
+        yield keys
+    finally:
+        for logger, level, found in restore:
+            logger.removeFilter(found)
+            logger.setLevel(level)
+
+
+def graph_entries(directory, keys, before=()):
+    """The graph's files in the inductor's cache ``directory``: those of the cache
+    ``keys`` it was looked up under (``cache_keys``), else the files new since ``before``
+    (a cold compile whose keys were not logged). An empty list when there are none: the
+    cache is disabled, or the graph was never compiled (``TORCH_COMPILE_DISABLE``)."""
+    now = cache_entries(directory)
+    prefixes = tuple(f"aotautograd/{key}/" for key in keys) + tuple(f"fxgraph/{key[1:3]}/{key}/" for key in keys)
+    found = [entry for entry in now if prefixes and entry.startswith(prefixes)]
+    if not found:
+        before = set(before)
+        found = [entry for entry in now if entry not in before]
+    return found
 
 
 def token_counts(sizes, captions=CAPTIONS):
@@ -249,27 +414,43 @@ def preset_sizes():
     return [(width, height) for _, width, height in SIZES]
 
 
-def run(snapshot, profile, emit, force=False):
-    """Compile (or load) the graph with one image, then check every count. Returns the exit status."""
+def run(snapshot, profile, emit, force=False, compile_dir=None):
+    """Compile (or load) the graph with one image, then check every count, holding the
+    record's lock throughout (``record_lock``). ``compile_dir``: the engine's own by
+    default (beside the models). Returns the exit status."""
     import torch
-    from .engine import Engine, Request
+    from .engine import Engine
     started = time.monotonic()
     emit({"phase": "start"})
-    engine = Engine(snapshot, profile)
+    engine = Engine(snapshot, profile) if compile_dir is None else Engine(snapshot, profile, compile_dir=compile_dir)
     if engine.convrot is None:
         emit({"error": "ConvRot's transformer is not installed"})
         return 2
     if not engine.triton_ready():
         emit({"error": "Triton is not checked with this PyTorch (Models: Triton)"})
         return 2
+    if torch.cuda.is_available():
+        torch.cuda.init()  # so that the record's GPU is compared with this one (``device``)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(record_lock(engine.compile_dir, timeout=BUSY_WAIT))
+        except TimeoutError:
+            emit({"error": "another z-image-consumer is compiling ConvRot's blocks (graphs.json is locked): "
+                           "try again when it is done"})
+            return 4
+        return _compile(engine, emit, force, started)
+
+
+def _compile(engine, emit, force, started):
+    """``run``'s transaction, under the record's lock."""
+    import torch
+    from .engine import Request
     sizes = preset_sizes() + list(EXTREMES)
     counts = token_counts(sizes)
     # Done already only when an earlier compile ran to its end for the graph the cache
     # serves here, and recorded the warm-up's call (``state``): a graph compiled by an
     # earlier build has no call, and one an image compiled, or a compile stopped or
     # failed during its check, was never checked.
-    if torch.cuda.is_available():
-        torch.cuda.init()  # so that the record's GPU is compared with this one (``device``)
     if not force and state(engine.compile_dir) == "compiled":
         emit({"done": True, "already": True, "seconds": round(time.monotonic() - started, 1)})
         return 0
@@ -289,10 +470,19 @@ def run(snapshot, profile, emit, force=False):
           "planned_compile": sorted(plan.get("compile", ()))})
     blocks = engine.compiled_blocks()
     blocks.keep_inputs = True
-    result = engine.generate(request, progress=lambda event: event.get("phase") in ("load", "encode", "decode")
-                             and emit({"phase": event["phase"]}))
+    directory = inductor_dir(engine.compile_dir)
+    before, graphs_before = cache_entries(directory), blocks.compiles
+    with cache_keys() as keys:
+        result = engine.generate(request, progress=lambda event: event.get("phase") in ("load", "encode", "decode")
+                                 and emit({"phase": event["phase"]}))
     blocks.keep_inputs = False
     image_s = result.seconds["total"]
+    # The graph the image compiled, or loaded from the cache: one, with its files in the
+    # cache. With torch.compile disabled the image runs eagerly and compiles none; with
+    # the cache disabled the graph is compiled again by every process (0.2.0's external
+    # review 5: both passed for a finished compile).
+    image_graphs = blocks.compiles - graphs_before
+    entries = graph_entries(directory, keys, before)
     # The inputs kept are views of the runtime's buffers: copied, so that the runtime's
     # memory is freed before the largest counts run.
     blocks.copy_kept_inputs()
@@ -303,19 +493,29 @@ def run(snapshot, profile, emit, force=False):
     blocks.last_inputs = None
     torch.cuda.empty_cache()
     report = {"done": compiled == 0, "seconds": round(time.monotonic() - started, 1), "image_s": image_s,
-              "compile_s": round(blocks.seconds, 2), "graphs": blocks.compiles - compiled,
+              "compile_s": round(blocks.seconds, 2), "graphs": image_graphs,
               "check_s": round(time.monotonic() - checked, 1), "counts": len(counts), "check_compiled": compiled,
-              "sizes": [f"{w}x{h}" for w, h in sizes]}
+              "sizes": [f"{w}x{h}" for w, h in sizes], "entries": len(entries)}
     if compiled:
         report["error"] = (f"{compiled} other graph(s) compiled at the sizes' token counts: the planner prices "
                            "one graph only")
+    elif image_graphs != 1:
+        report.update({"done": False, "error": (
+            f"the image compiled {image_graphs} graphs, not one: "
+            + ("torch.compile did not run (TORCH_COMPILE_DISABLE?)" if image_graphs == 0
+               else "the planner prices one graph only"))})
+    elif not entries:
+        report.update({"done": False, "error": "the graph left no file in the inductor's cache (the cache disabled?): "
+                                               "every process would compile it again"})
     elif recorded_call(engine.compile_dir) is None:
         # The image did not record the graph and its call for this cache (a write that
         # failed, a call that could not be described): not a finished compile.
         report.update({"done": False, "error": "the image recorded no compiled call for the warm-up (graphs.json)"})
-    elif not set_validated(engine.compile_dir, {"counts": len(counts), "sizes": len(sizes),
-                                                "seconds": report["seconds"]}):
-        report.update({"done": False, "error": "the compile's record (graphs.json) could not be written"})
+    else:
+        why = mark(engine.compile_dir, {"counts": len(counts), "sizes": len(sizes), "seconds": report["seconds"],
+                                        "entries": entries}, call=blocks.spec or None)
+        if why is not None:
+            report.update({"done": False, "error": f"the compile's record (graphs.json) was not marked: {why}"})
     emit(report)
     return 0 if report["done"] else 3
 
@@ -326,9 +526,17 @@ def main(argv=None):
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("profile", type=Path)
     parser.add_argument("--force", action="store_true", help="compile even when the cache lists the graph")
+    parser.add_argument("--compile-dir", type=Path,
+                        help="the record and the inductor's cache elsewhere than beside the models (checks)")
     args = parser.parse_args(argv)
-    return run(args.snapshot, args.profile, lambda event: print(json.dumps(event), flush=True), force=args.force)
+    return run(args.snapshot, args.profile, lambda event: print(json.dumps(event), flush=True), force=args.force,
+               compile_dir=args.compile_dir)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run as ``python -m``, this file is ``__main__``: a second copy of the module beside the
+    # ``zimage_consumer.precompile`` the engine imports, with a record lock of its own. The
+    # compile's image then waited for the compile's lock and left the record unwritten
+    # (found on the VAST): the package's own module runs it.
+    from zimage_consumer.precompile import main as package_main
+    sys.exit(package_main())
