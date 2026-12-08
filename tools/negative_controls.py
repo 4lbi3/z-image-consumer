@@ -779,10 +779,6 @@ MUTATIONS = [
     ("X6-C12 the command line compiles after the performance pack only", "zimage_consumer/__main__.py",
      "    if manager.compile_ready():\n", "    if performance and manager.compile_ready():\n", "tests.test_ext6_compile.Readiness"),
     # No process outlives the manager (P2-5):
-    ("X6-C13 a task's tree stopped only when it is cancelled or late", "zimage_consumer/downloads.py",
-     "            tree.stop()\n            reader.join(timeout=5)",
-     "            if task.cancel.is_set() or deadline is not None and time.monotonic() > deadline:\n"
-     "                tree.stop()\n            reader.join(timeout=5)", "tests.test_ext6_compile.ProcessTrees"),
     ("X6-C14 the command line's exits not through the manager's shutdown", "zimage_consumer/__main__.py",
      "        with stopped_on_exit(manager.shutdown):\n", "        with contextlib.nullcontext():\n",
      "tests.test_ext6_compile.StoppedOnExit"),
@@ -825,6 +821,11 @@ ONLY = {"nt": [
     ("X6-C29 the job's end not waited for", "zimage_consumer/downloads.py",
      "            while not _job_empty(self.job) and time.monotonic() < deadline:\n", "            while False:\n",
      "tests.test_ext6_compile.ProcessTrees"),
+    # POSIX: the guard ends what a tool that exited left (process_guard.py); Windows: _run's stop only.
+    ("X6-C13 a task's tree stopped only when it is cancelled or late", "zimage_consumer/downloads.py",
+     "            tree.stop()\n            reader.join(timeout=5)",
+     "            if task.cancel.is_set() or deadline is not None and time.monotonic() > deadline:\n"
+     "                tree.stop()\n            reader.join(timeout=5)", "tests.test_ext6_compile.ProcessTrees"),
 ], "posix": [
     ("X6-C15 a tool that exited taken for all it started", "zimage_consumer/process_guard.py",
      "    _end_all(child, grace)\n", "    if child.poll() is None:\n        _end_all(child, grace)\n",
