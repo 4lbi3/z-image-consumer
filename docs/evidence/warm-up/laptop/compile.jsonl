@@ -1,0 +1,8 @@
+{"phase": "start"}
+{"phase": "compile", "estimate_s": 34.1, "planned_compile": ["blocks-dynamic"]}
+{"phase": "load"}
+{"phase": "encode"}
+{"phase": "decode"}
+{"phase": "check", "counts": 28}
+{"call_recorded": true}
+{"done": true, "seconds": 26.9, "image_s": 17.05, "compile_s": 2.83, "graphs": 1, "check_s": 1.8, "counts": 28, "check_compiled": 0}

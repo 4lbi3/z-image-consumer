@@ -32,4 +32,13 @@ Each run is a new process; the inductor's cache on disk was filled once before (
 | portrait-1024-s42 | 15.3 s | 15.4 s |
 | landscape-1024-s42 | 15.3 s | 15.3 s |
 
-The first image took 7.4 s more than the warm ones: the README's "+7 s" without the warm-up. The run with the warm-up on the laptop (the second start, with the call recorded) was not made: the laptop was needed for other work. Its effect is the VAST's above (19.3 → 16.5 s for the first image).
+The first image took 7.4 s more than the warm ones: the README's "+7 s" without the warm-up.
+
+Then, with the same `.zic-compile` (restored after), `models compile` as it runs it (`python -m zimage_consumer.precompile`, [compile](laptop/compile.jsonl)): the graph was in the cache but the call was not, so it ran its image again instead of answering "already" (26.9 s, the graph loaded, 28 token counts checked, 0 compiles), and recorded the call. Two server starts followed, two 1024² images each at 4 / 6:
+
+| Start | Warm-up (page events) | First image | Second image |
+|---|---|---|---|
+| [first after the compile](laptop/after-compile-start1.jsonl) | 9.05 → 13.36 s after the start | 18.0 s (planned 21.1, no graph start priced) | 15.1 s |
+| [a restart](laptop/after-compile-start2.jsonl) | 9.00 → 13.25 s | 18.3 s | 15.3 s |
+
+The first image after the warm-up took 2.9–3.2 s more than a warm one, against 7.4 s without it; the rest is the runtime's build (0.7 s) and the first fill of the RAM cache. The pixels were the same as without the warm-up (cat-1024-s42 `f54e1312…`, hanfu-1024-s42 `4e6c03f5…`). Working set at most 5.61 GiB, private 5.41, VRAM 2.35 GiB.

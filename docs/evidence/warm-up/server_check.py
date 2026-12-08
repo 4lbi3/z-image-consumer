@@ -26,6 +26,7 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--port", type=int, default=7861)
     parser.add_argument("--during", action="store_true")
+    parser.add_argument("--images", type=int, default=4)
     parser.add_argument("--vram", type=float, default=4.0)
     parser.add_argument("--ram", type=float, default=6.0)
     args = parser.parse_args()
@@ -82,7 +83,7 @@ def main():
                 changed.wait_for(lambda: seen["warming_seen"] and not seen["warming"], timeout=20)
         info = json.loads(urllib.request.urlopen(base + "/api/info", timeout=30).read())
         write({"event": "info", "modes": info.get("modes")})
-        for item_id, name in ITEMS:
+        for item_id, name in ITEMS[:args.images]:
             width, height = corpus["resolutions"]["1024"]
             body = json.dumps({"prompt": corpus["prompts"][name], "width": width, "height": height, "seed": 42,
                                "vram_gib": args.vram, "ram_gib": args.ram, "mode": "performance"}).encode()
