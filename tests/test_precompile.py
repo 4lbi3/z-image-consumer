@@ -77,6 +77,12 @@ class Record(unittest.TestCase):
     def test_the_static_graphs_of_0_2_0_before_the_fix_are_not_the_compile(self):
         self.write(**complete(self.dir, graphs=[4096, 4160]))
         self.assertEqual(precompile.state(self.dir), "stale")
+        # A complete record (this build's cache fields) still serves none of them: the
+        # planner prices the dynamic graph cold (control PG4, which the record's cache
+        # fields alone made equivalent in the Codex review's fixes).
+        self.assertEqual(precompile.cached_graphs(self.dir), set())
+        self.write(**complete(self.dir, graphs=[4096, budget.COMPILED_GRAPH]))
+        self.assertEqual(precompile.cached_graphs(self.dir), {budget.COMPILED_GRAPH})
 
     def test_the_engine_reads_the_same_record(self):
         from zimage_consumer.engine import Engine
