@@ -650,6 +650,22 @@ MUTATIONS = [
     # The laptop's check of the Codex fixes (2026-12-08).
     ("CX-L1 a compile with nothing to do recorded as a compile", "zimage_consumer/downloads.py",
      "        if result.get(\"already\"):\n", "        if False:\n", "tests.test_precompile"),
+    # X5-U: external review 5 (Codex, 3128fe4), the page: P1-2, P2-7, P3-1.
+    ("X5-U1 Generate enabled by a plan of other settings", "zimage_consumer/ui/index.html",
+     "  return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;\n",
+     "  return Boolean(plan);\n", "tests.test_ui_page"),
+    ("X5-U2 a preset's budget not waited for from its click", "zimage_consumer/ui/index.html",
+     "  presetBusy = seq; renderEstimate();\n", "", "tests.test_ui_page"),
+    ("X5-U3 Ctrl+Enter sends what the button would not", "zimage_consumer/ui/index.html",
+     '  if ($("generate").disabled || !planCurrent()) return;', '  if ($("generate").disabled) return;',
+     "tests.test_ui_page"),
+    ("X5-U4 setup mode saves the budget at start", "zimage_consumer/ui/index.html",
+     "  if (!info.setup) save();\n", "  save();\n", "tests.test_ui_page"),
+    ("X5-U5 setup mode lowers a saved budget to the placeholder totals", "zimage_consumer/ui/index.html",
+     "  else if (!info.setup)  // Custom (and Lightest) keep their values",
+     "  else  // Custom (and Lightest) keep their values", "tests.test_ui_page"),
+    ("X5-U6 the VRAM fix rounds a ceiling up", "zimage_consumer/ui/index.html",
+     "  const ceiling = need < asked[which];\n", "  const ceiling = false;\n", "tests.test_ui_page"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

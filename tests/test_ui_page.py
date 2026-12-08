@@ -2,14 +2,17 @@
 ids, and the planner-only preview (``tools/ui_preview.py``) used to look at it and to take
 the README's screenshots without a GPU."""
 
+import glob
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.parse
@@ -96,10 +99,23 @@ class Budgets(unittest.TestCase):
                       "Object.assign(settings, presetBudget(settings.preset)); "
                       "else if (settings.vram === null || settings.ram === null) "
                       "Object.assign(settings, presetBudget(DEFAULT_PRESET));", body)
-        self.assertIn("else // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised "
-                      "Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), "
+        self.assertIn("else if (!info.setup) // Custom (and Lightest) keep their values: lowered to what the sliders "
+                      "reach, never raised Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), "
                       "ram: Math.min(settings.ram, +ram.max) });", body)
         self.assertEqual(body.count("presetBudget("), 2)
+
+    def test_setup_mode_neither_lowers_nor_saves_a_budget(self):
+        # External review 5, P2-7: in setup mode the totals are server.SETUP_DEFAULTS (6 / 16
+        # GiB), placeholders. A saved 10 / 24 GiB was lowered to them and saved at once: the
+        # profile measured, the page loaded again with 6 / 16. Clamped and saved only with
+        # the measured totals (the page loads again when the engine starts).
+        body = re.sub(r"\s+", " ", function("start"))
+        self.assertIn("else if (!info.setup) // Custom", body)
+        self.assertIn("if (!info.setup) save();", body)
+        self.assertEqual(body.count("save()"), 1)
+        self.assertIn("if (previous && previous.engine === false && state.engine) { location.reload(); return; }",
+                      function("onState"))
+        self.assertEqual((server.SETUP_DEFAULTS["device_total_gib"], server.SETUP_DEFAULTS["ram_total_gib"]), (6.0, 16.0))
 
     def test_a_later_budget_edit_drops_a_pending_preset(self):
         # Fastest, then the RAM slider lowered while /api/defaults answers: the answer must
@@ -129,6 +145,131 @@ class Budgets(unittest.TestCase):
         # that avoided ConvRot): once the warm-up is over the estimate is planned again.
         self.assertIn("if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();",
                       function("onState"))
+
+
+class Submission(unittest.TestCase):
+    """External review 5, P1-2: Lightest chosen and Generate pressed at once sent the previous
+    budget (the preset's name changes at the click, its limits come with later plans). Generate
+    sends only the settings of the plan on screen, once no preset is still setting them. Read
+    from the script's text here; run by Node in ``PageScript``."""
+
+    def test_a_plan_is_for_the_preset_size_mode_and_budgets(self):
+        key = function("planKey")
+        for name in ("preset", "width", "height", "mode", "vram", "ram"):
+            self.assertIn(f"settings.{name}", key)
+        self.assertIn("return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;",
+                      function("planCurrent"))
+
+    def test_generate_sends_only_the_current_plan(self):
+        # The button and Ctrl+Enter both call generate().
+        self.assertRegex(function("generate"), r'^async function generate\(\) \{\s+'
+                                               r'if \(\$\("generate"\)\.disabled \|\| !planCurrent\(\)\) return;')
+        self.assertIn('$("generate").onclick = generate;', script())
+        self.assertIn("if (e.key === \"Enter\" && (e.ctrlKey || e.metaKey) && $(\"models\").hidden) "
+                      "{ e.preventDefault(); generate(); }", script())
+        estimate = function("renderEstimate")
+        self.assertIn('if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; '
+                      "generate.disabled = true; return; }", estimate)
+        self.assertLess(estimate.index("const current = planCurrent();"), estimate.index("generate.disabled = false;"))
+
+    def test_a_preset_waits_from_its_click(self):
+        choose = function("choosePreset")
+        busy = choose.index("presetBusy = seq; renderEstimate();")
+        self.assertLess(choose.index('if (name === "custom")'), busy)
+        self.assertLess(busy, choose.index('await api("/api/defaults")'))
+        self.assertLess(busy, choose.index('} else change({ preset: name });'))
+        self.assertIn("if (replan) { renderEstimate(); schedulePlan(); }", function("change"))
+
+    def test_lightest_is_planned_once_it_has_set_both_limits(self):
+        update = re.sub(r"\s+", " ", function("updatePlan"))
+        self.assertIn("const seq = ++planSeq, key = planKey();", update)
+        follow = update.index('if (settings.preset === "lightest" && followLightest()) { render(); renderEstimate(); return; }')
+        self.assertLess(follow, update.index("plan = answer; plan.key = key;"))
+
+    def test_a_ceiling_is_rounded_down(self):
+        # P3-1: 4.03 GiB free offered "Use 4.1 GiB of VRAM", refused again.
+        fix = function("fixFor")
+        self.assertIn("const ceiling = need < asked[which];", fix)
+        self.assertIn("(ceiling ? Math.floor(need / step + 1e-9) : Math.ceil(need / step))", fix)
+        self.assertIn("if (ceiling && value > need) value = +fmt(value - step);", fix)
+        self.assertIn("fixFor(plan, settings)", function("renderEstimate"))
+
+
+def node():
+    """Node, to run the page's script: $ZIC_NODE, the PATH, or nvm's (the VAST has it there)."""
+    found = os.environ.get("ZIC_NODE") or shutil.which("node")
+    if found:
+        return found
+    for pattern in ("/opt/nvm/versions/node/*/bin/node", os.path.expanduser("~/.nvm/versions/node/*/bin/node")):
+        hits = sorted(glob.glob(pattern))
+        if hits:
+            return hits[-1]
+    return None
+
+
+class PageScript(unittest.TestCase):
+    """The page's script run by Node (``tests/page_harness.js``: a small fake DOM, a fake
+    server whose answers are held and released), for what its text alone cannot show. Skipped
+    without Node; ``Submission`` and ``Budgets`` read the same rules from the text."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.node = node()
+        if cls.node is None:
+            raise unittest.SkipTest("no Node to run the page's script")
+
+    def scenario(self, name):
+        done = subprocess.run([self.node, str(ROOT / "tests" / "page_harness.js"),
+                               str(ROOT / "zimage_consumer" / "ui" / "index.html"), name],
+                              capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout)
+
+    def assertWaited(self, steps):
+        for step in steps:
+            self.assertTrue(step["disabled"], step)
+            self.assertEqual(step["estimate"], "Planning…", step)
+
+    def test_lightest_answered_late(self):
+        # From Custom 5.5 / 14 GiB. Lightest's minimum here: 2.03 GiB of VRAM, 3.2 of RAM, so
+        # 2.1 (its first plan), then 3.5 (its second), then a third plan that moves nothing.
+        seen = self.scenario("lightest")
+        loaded, *waiting, ready = seen["steps"]
+        self.assertFalse(loaded["disabled"])
+        self.assertEqual((loaded["vram"], loaded["ram"]), (5.5, 14))
+        self.assertEqual([s["label"] for s in waiting], ["clicked", "asked", "answer 1", "answer 2"])
+        self.assertWaited(waiting)
+        self.assertEqual((waiting[2]["vram"], waiting[2]["ram"]), (2.1, 14))  # one limit set, not both
+        self.assertFalse(ready["disabled"])
+        self.assertEqual(seen["early"], [])  # the button and Ctrl+Enter, at every step: nothing sent
+        self.assertEqual([(p["vram_gib"], p["ram_gib"]) for p in seen["sent"]], [(2.1, 3.5)])
+
+    def test_fastest_answered_late(self):
+        seen = self.scenario("fastest")
+        loaded, *waiting, ready = seen["steps"]
+        self.assertEqual([s["label"] for s in waiting], ["clicked", "defaults"])
+        self.assertWaited(waiting)
+        self.assertEqual((waiting[0]["vram"], waiting[0]["ram"]), (3, 4))  # the free memory not read yet
+        self.assertFalse(ready["disabled"])
+        self.assertEqual(seen["early"], [])
+        self.assertEqual([(p["vram_gib"], p["ram_gib"]) for p in seen["sent"]], [(5.5, 7.5)])
+
+    def test_the_vram_fix(self):
+        seen = self.scenario("fix")
+        self.assertEqual(seen["ceiling"]["label"], "Use 4.0 GiB of VRAM")  # 4.03 GiB free
+        self.assertEqual(seen["exact_ceiling"]["value"], 4.1)  # 4.1 GiB free: 4.1 is not above it
+        self.assertEqual(seen["minimum"]["label"], "Use 4.1 GiB of VRAM")  # 4.03 GiB needed
+        self.assertIsNone(seen["below_least"])  # free, less than this size needs (2.03): no fix
+        self.assertIsNone(seen["above_slider"])
+
+    def test_setup_mode_keeps_a_saved_budget(self):
+        seen = self.scenario("setup")
+        self.assertTrue(seen["unchanged"], seen["stored"])
+        self.assertEqual(seen["budget"], {"preset": "custom", "vram": 10, "ram": 24})
+        # Measured (12 / 32 GiB): the same budget kept, and now saved as Custom.
+        seen = self.scenario("measured")
+        self.assertEqual(seen["budget"], {"preset": "custom", "vram": 10, "ram": 24})
+        self.assertEqual((seen["stored"]["preset"], seen["stored"]["vram"], seen["stored"]["ram"]), ("custom", 10, 24))
 
 
 class Preview(unittest.TestCase):
@@ -260,6 +401,24 @@ class PreviewState(unittest.TestCase):
         literal = page[page.index(head) + len(head):page.index(");localStorage")]
         self.assertEqual(json.loads(json.loads(literal)), settings)
         self.assertIn("localStorage.setItem('zic.advanced', '1');", page)
+
+    def test_delay_holds_the_plan_and_the_free_memory(self):
+        # --delay: to watch the page wait for a late answer (external review 5, P1-2).
+        ui_preview.PreviewHandler.app.delay = 0.4
+        for method, path, body in (("GET", "/api/defaults", None),
+                                   ("POST", "/api/plan", {"prompt": "a cat", "width": 512, "height": 512,
+                                                          "vram_gib": 4.0, "ram_gib": 6.0, "mode": "exact"})):
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            try:
+                began = time.monotonic()
+                connection.request(method, path, None if body is None else json.dumps(body),
+                                   {} if body is None else {"Content-Type": "application/json"})
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status, 200, path)
+                self.assertGreaterEqual(time.monotonic() - began, 0.4, path)
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":

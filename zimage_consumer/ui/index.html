@@ -108,6 +108,7 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 /* ---- plan ---- */
 .plan { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 12px; }
 .plan.refused { border-color: rgba(239, 93, 93, .5); background: var(--bad-soft); }
+.plan.stale { opacity: .55; }  /* the settings changed: a new plan is on its way */
 .plan .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .plan .eta { font-size: 18px; font-weight: 650; letter-spacing: -.3px; }
 .plan .eta small, .estimate .eta small { font-size: 12.5px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
@@ -398,6 +399,9 @@ const DEFAULT_PRESET = "balanced";
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
 let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null, fasterSeq = 0, presetSeq = 0;
+// The choice of a preset whose budget is still coming (/api/defaults, or Lightest's plans):
+// Generate waits for it. It is pending while presetBusy === presetSeq (a later edit drops it).
+let presetBusy = -1;
 const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
 // The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
 // as it is (Custom), never raised to a preset's.
@@ -455,10 +459,16 @@ function presetOf(vram, ram) {
 async function choosePreset(name) {
   const seq = ++presetSeq;  // a later budget edit (change) makes this choice stale
   if (name === "custom") { openAdvanced(true); $("vram").focus(); return; }
+  // From the click on, the budget on screen is the previous preset's: Generate waits until
+  // the plan shown is the one of this preset's budget (planCurrent).
+  presetBusy = seq; renderEstimate();
   if (name !== "lightest") {
     let defaults;
     try { defaults = await api("/api/defaults"); }
-    catch (error) { if (seq === presetSeq) toast(`Cannot read the free memory: ${error.message}`); return; }
+    catch (error) {
+      if (seq === presetSeq) { presetBusy = -1; renderEstimate(); toast(`Cannot read the free memory: ${error.message}`); }
+      return;
+    }
     if (seq !== presetSeq) return;  // the budget was changed meanwhile: the newer limit stands
     info.defaults = defaults;
     change({ preset: name, ...presetBudget(name) });
@@ -550,20 +560,35 @@ function change(patch, replan = true) {
   lightestRounds = 0;
   if (replan) { faster = null; fasterSeq++; }
   render();
-  if (replan) schedulePlan();
+  if (replan) { renderEstimate(); schedulePlan(); }  // Generate waits for the new plan when the budget, size or mode changed
+}
+
+// What a plan is for: the preset, the size, the mode and the budgets (the prompt and the
+// seed do not change which budget Generate sends).
+function planKey() {
+  return JSON.stringify([settings.preset, settings.width, settings.height, settings.mode, settings.vram, settings.ram]);
+}
+
+// The plan on screen is the one of the current settings, and no preset is still setting its
+// budget: only then may Generate send them.
+function planCurrent() {
+  return Boolean(plan) && plan.key === planKey() && presetBusy !== presetSeq;
 }
 
 function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(updatePlan, 120); }
 
 async function updatePlan() {
   if (!info) return;
-  const seq = ++planSeq;
+  const seq = ++planSeq, key = planKey();
   let answer;
   try { answer = await api("/api/plan", request()); }
   catch (error) { if (seq === planSeq) showPlanError(error.message); return; }
   if (seq !== planSeq) return;
-  plan = answer; minimum = answer.minimum || {}; planError = null;
-  if (settings.preset === "lightest" && followLightest()) return;  // a new plan is on its way
+  minimum = answer.minimum || {}; planError = null;
+  // Lightest is set once its minimum moves the budget no more: until then the plan is not
+  // the one Generate would run.
+  if (settings.preset === "lightest" && followLightest()) { render(); renderEstimate(); return; }  // a new plan is on its way
+  plan = answer; plan.key = key;
   render(); renderPlan(); renderEstimate(); compareFastest();
 }
 
@@ -622,7 +647,9 @@ function renderEstimate() {
     generate.disabled = true;
     return;
   }
-  if (!plan) { box.className = "estimate waiting"; box.textContent = "Planning…"; generate.disabled = true; return; }
+  const current = planCurrent();
+  $("plan").classList.toggle("stale", Boolean(plan) && !current);
+  if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; generate.disabled = true; return; }
   if (!plan.ok) {
     box.className = "estimate refused";
     generate.disabled = true;
@@ -634,7 +661,7 @@ function renderEstimate() {
       return;
     }
     const div = el("div", "refusal", `Does not fit. ${plan.reason}.`);
-    const fix = fixFor(plan);
+    const fix = fixFor(plan, settings);
     if (fix) {
       const b = el("button", "small-btn", fix.label);
       b.onclick = () => change({ [fix.which]: fix.value, preset: "custom" });
@@ -659,14 +686,19 @@ function renderEstimate() {
   box.append(left, right);
 }
 
-// The budget a refusal asks for, on the sliders' steps, when the slider reaches it.
-function fixFor(answer) {
+// The budget a refusal asks for, on the sliders' steps, when the slider reaches it. A need
+// above the budget asked is a minimum (rounded up to the step); one below it is a ceiling,
+// what the GPU has or has free now (rounded down: rounded up it would be refused again).
+function fixFor(answer, asked) {
   const [key, need] = Object.entries(answer.needs || {})[0] || [];
   if (!key || typeof need !== "number") return null;
   const which = key.startsWith("vram") ? "vram" : "ram";
   const step = which === "vram" ? 0.1 : 0.5;
-  const value = +fmt(Math.ceil(need / step) * step);
-  if (value > +$(which).max) return null;
+  const ceiling = need < asked[which];
+  let value = +fmt((ceiling ? Math.floor(need / step + 1e-9) : Math.ceil(need / step)) * step);
+  if (ceiling && value > need) value = +fmt(value - step);  // fmt's rounding must not cross the ceiling
+  if (value > +$(which).max || value < +$(which).min) return null;
+  if (ceiling && minimum[which] && value < minimum[which]) return null;  // below what this size needs: nothing fits
   return { which, value, label: `Use ${fmt(value)} GiB of ${which.toUpperCase()}` };
 }
 
@@ -764,7 +796,7 @@ function openAdvanced(open) {
 
 // ---- jobs ----------------------------------------------------------------------
 async function generate() {
-  if ($("generate").disabled) return;
+  if ($("generate").disabled || !planCurrent()) return;  // the button and Ctrl+Enter: only the budget of the plan shown
   if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
   if (settings.newSeed) change({ seed: randomSeed() }, false);
   try { await api("/api/generate", request()); }
@@ -1093,9 +1125,12 @@ async function start() {
   if (settings.preset === "fastest" || settings.preset === "balanced") Object.assign(settings, presetBudget(settings.preset));
   else if (settings.vram === null || settings.ram === null)
     Object.assign(settings, presetBudget(DEFAULT_PRESET));  // Lightest moves on from here
-  else  // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised
+  else if (!info.setup)  // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised
     Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), ram: Math.min(settings.ram, +ram.max) });
-  save();
+  // In setup mode the totals are placeholders (server.SETUP_DEFAULTS), not this computer's: a
+  // saved budget is neither lowered to them nor saved now. The page loads again once the
+  // engine starts (onState), with the measured totals, and clamps and saves then.
+  if (!info.setup) save();
   for (const size of info.sizes) {
     const chip = el("button", "chip", size.label);
     chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;

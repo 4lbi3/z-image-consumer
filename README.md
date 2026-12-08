@@ -14,7 +14,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **No silent loss of quality.** The exact mode never trades bits: a tight budget costs time, not bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **One click on Windows.** `install.bat` installs the program; `start.bat` opens the page. Its Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels. About 550 tests run on the CPU, and 204 negative controls (205 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review, four external ones and a Codex review; the measurements and logs are in [docs/evidence](docs/evidence/).
+- **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels. About 550 tests run on the CPU, and 210 negative controls (211 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review, four external ones and a Codex review; the measurements and logs are in [docs/evidence](docs/evidence/).
 
 ## What it does
 
@@ -294,7 +294,7 @@ With ConvRot and the step cache (version 0.2.0), the same laptop, the performanc
 | 1024² | 4.0 / 6 GiB | 12.7–12.9 s | ConvRot, step 7 reused | the same |
 | 1344×768 | 5.5 / 4 GiB | 13.2–13.4 s | ConvRot, step 7 reused | the same |
 
-ConvRot's blocks run through one compiled graph for every size and prompt. The Models panel compiles it when the performance mode is installed: 46.8 s on the laptop, once. A server started after that loads it from `models/.zic-compile` at its first image: 22.1 s for that first 1024² image at 4 / 6 GiB, of which 2.9 s loads the graph. No later image compiles, whatever its size or prompt length ([performance](docs/performance.md#measured-after-the-prompt-fix)). Before this fix, each new size and each new prompt length (in steps of 32 tokens) compiled for 8–10 s.
+ConvRot's blocks run through one compiled graph for every size and prompt. The Models panel compiles it when the performance mode is installed: 46.8 s on the laptop, once. A server started after that loads it from `models/.zic-compile`: before the warm-up at start existed, its first 1024² image at 4 / 6 GiB took 22.1 s, of which 2.9 s loaded the graph (a historical run); the server now loads the graph as it starts, and its first image takes 18.0 s against 15.1 s for the next ones ([warm-up](docs/evidence/warm-up/README.md)). No later image compiles, whatever its size or prompt length ([performance](docs/performance.md#measured-after-the-prompt-fix)). Before this fix, each new size and each new prompt length (in steps of 32 tokens) compiled for 8–10 s.
 
 ### Exact against performance
 
