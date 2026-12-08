@@ -550,6 +550,15 @@ MUTATIONS = [
     ("RP5 the quality tool's SSIM blurred along one axis", "tools/quality.py",
      "        return F.conv2d(F.conv2d(t, g[None, None, :, None]), g[None, None, None, :])\n",
      "        return F.conv2d(t, g[None, None, :, None])\n", "tests.test_gate"),
+    ("RP6 RAM held before an image not counted in its plan", "zimage_consumer/engine.py",
+     "        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine\n",
+     "        machine = self.machine\n", "tests.test_held_ram"),
+    ("RP7 nothing released before an image", "zimage_consumer/engine.py",
+     "        release_host_memory()\n        plan = self.plan(request)\n", "        plan = self.plan(request)\n",
+     "tests.test_held_ram"),
+    ("RP8 the RAM cache counted as held", "zimage_consumer/engine.py",
+     "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache \\\n",
+     "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss \\\n", "tests.test_held_ram"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

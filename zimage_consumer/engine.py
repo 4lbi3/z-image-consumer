@@ -24,7 +24,7 @@ with any recorded run, whatever metadata the PNG carries.
 """
 
 from collections import OrderedDict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 import gc
 import hashlib
@@ -522,13 +522,33 @@ class Engine:
         ConvRot, caches, compiles). ``App.minimum`` probes budgets with it."""
         request = requests[0]
         fresh = self._fresh(request)
-        result = budget.plan(self.inventory, self.machine, request.width, request.height, request.vram_gib,
+        held = self.held_extra()
+        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine
+        result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
                              request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
+        result["memory"]["held_MiB"] = held // budget.MiB
         if fresh:  # building the runtime costs what a rebuild does
             result["seconds"]["rebuild"] = self.machine.rebuild_s
             budget._add_seconds(result, self.machine.rebuild_s)
             result["seconds"]["per_image"] = round(result["seconds"]["total"] / len(requests), 2)
         return result
+
+    def held_extra(self):
+        """The RAM this process holds now beyond what the planner counts as held between
+        images: the RSS, less the process without caches (``Machine.base_rss``), the RAM
+        cache and the prompt cache. Memory that earlier work freed and the process has
+        not given back (a tool run in the same process, the CPU allocator) shows here;
+        the plan counts it as part of the process, so the next image's peak stays within
+        the budget (the RAM cache gets smaller, or the request is refused). Below
+        ``HELD_SLACK`` it is noise and is not counted; without a runtime, or a runtime
+        that reports no cache, it is 0 (docs/performance.md#memory)."""
+        try:
+            cache = int(self.runtime.engine.cache_bytes)
+        except Exception:
+            return 0
+        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache \
+            - len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        return extra if extra > HELD_SLACK else 0
 
     def _fresh(self, request):
         """A new runtime: none yet, or the exact mode after lossy weights (FP8, ConvRot).
@@ -682,6 +702,7 @@ class Engine:
 
     def _generate(self, request, progress, cancel):
         started = time.monotonic()
+        release_host_memory()
         plan = self.plan(request)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
@@ -783,6 +804,7 @@ class Engine:
 
     def _generate_group(self, requests, progress, cancel):
         started = time.monotonic()
+        release_host_memory()
         plan = self.plan_group(requests)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
@@ -960,6 +982,25 @@ def _whole_request(result, failed, seconds):
 def _rss_gib():
     import psutil
     return psutil.Process().memory_info().rss / 2**30
+
+
+# Below this, RAM held beyond the plan's figures is noise (Engine.held_extra).
+HELD_SLACK = 128 * 2**20
+
+
+def release_host_memory():
+    """Before an image: Python's garbage collected, and the C heap's free memory given
+    back to the system (Windows: the CRT's ``_heapmin``; Linux: glibc's
+    ``malloc_trim``). What is still held after it, ``Engine.held_extra`` counts."""
+    gc.collect()
+    try:
+        import ctypes
+        if os.name == "nt":
+            ctypes.CDLL("ucrtbase")._heapmin()
+        else:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # another C library: nothing to give back this way
+        pass
 
 
 def _private_bytes(info):

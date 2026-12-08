@@ -133,6 +133,7 @@ def ram_matrix(args):
                     try:
                         result, record = run(engine, machine, items[item_id], item_id, vram, ram, mode)
                         record["planned_ram_peak_gib"] = round(result.plan["memory"]["ram_peak_MiB"] / 1024, 2)
+                        record["held_mib"] = result.plan["memory"].get("held_MiB")
                     except budget.Infeasible as error:
                         record = {"item": item_id, "vram_gib": vram, "ram_gib": ram, "refused": str(error)[:200]}
                     record["mode"] = mode
