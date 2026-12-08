@@ -5,6 +5,7 @@ cannot start over its budget because of the one before it (0.2.0: an SSIM run in
 same process left ~0.9 GiB, and the next image's RSS peak was 8.56 GiB at 5.5 / 8)."""
 
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 import sys
 import threading
@@ -25,9 +26,9 @@ GiB, MiB = 2**30, 2**20
 START = int(0.85 * GiB)
 
 
-def make_engine(cache_bytes=None, prompts=0, runtime_rss=0):
+def make_engine(cache_bytes=None, prompts=0, credit=0):
     engine = Engine.__new__(Engine)
-    engine.start_rss, engine.runtime_rss = START, runtime_rss
+    engine.start_rss, engine.credit, engine.built = START, credit, None
     engine.machine, engine.inventory, engine.fp8 = synthetic.laptop(), synthetic.inventory(), None
     engine.prompt_cache, engine.io = (16, None), "direct"
     engine.runtime = None if cache_bytes is None else SimpleNamespace(engine=SimpleNamespace(cache_bytes=cache_bytes))
@@ -45,12 +46,12 @@ def rss_at(gib):
 
 
 class Held(unittest.TestCase):
-    """What the plan counts as held: the process at start, the runtime's own RAM, its RAM
-    cache and its prompts. The RSS above them is added to ``base_rss``: one rule with a
-    runtime and without one (external review 6)."""
+    """What the plan counts as held: the process at start, the credit (what runtimes
+    brought, of the calibration's kind), the RAM cache and the prompts. The RSS above them
+    is added to ``base_rss``: one rule with a runtime and without one (external review 6)."""
 
     def test_what_the_plan_does_not_count(self):
-        engine = make_engine(cache_bytes=5 * GiB, prompts=10, runtime_rss=int(0.7 * GiB))
+        engine = make_engine(cache_bytes=5 * GiB, prompts=10, credit=int(0.7 * GiB))
         prompts = 10 * budget.PROMPT_CACHE_BYTES / GiB
         with rss_at(START / GiB + 0.7 + 5 + prompts + 1.0):
             held, source = engine.held_extra()
@@ -66,23 +67,15 @@ class Held(unittest.TestCase):
 
     def test_one_rule_with_a_runtime_and_without_one(self):
         # The same RAM left by earlier work counts the same, whether a runtime is there
-        # or not: without one its terms are 0.
-        left = 0.6
-        without = make_engine(prompts=10)  # names left in encoded count nothing without a runtime
-        with rss_at(START / GiB + left):
+        # or not: without one the caches are 0, the credit stays.
+        left, credit = 0.6, int(0.8 * GiB)
+        without = make_engine(prompts=10, credit=credit)  # names left in encoded count nothing without a runtime
+        with rss_at(START / GiB + 0.8 + left):
             self.assertAlmostEqual(without.held_extra()[0] / GiB, left, places=3)
-        runtime = int(0.69 * GiB)
-        with_one = make_engine(cache_bytes=2 * GiB, prompts=3, runtime_rss=runtime)
+        with_one = make_engine(cache_bytes=2 * GiB, prompts=3, credit=credit)
         prompts = 3 * budget.PROMPT_CACHE_BYTES / GiB
-        with rss_at(START / GiB + left + runtime / GiB + 2 + prompts):
+        with rss_at(START / GiB + 0.8 + left + 2 + prompts):
             self.assertAlmostEqual(with_one.held_extra()[0] / GiB, left, places=3)
-
-    def test_the_runtime_counts_at_most_what_base_rss_gives_it(self):
-        # A runtime that took more than the calibration's whole runtime: the rest is held.
-        engine = make_engine(cache_bytes=0, runtime_rss=10 * GiB)
-        given = engine.machine.base_rss - START
-        with rss_at((START + given) / GiB + 1.0):
-            self.assertAlmostEqual(engine.held_extra()[0] / GiB, 1.0, places=3)
 
     def test_measured_now_when_not_measured_at_start(self):
         # An engine made without __init__: the RSS when it first plans is its start.
@@ -161,16 +154,6 @@ class Baseline(unittest.TestCase):
         self.assertAlmostEqual(reference["runtime"]["ram_cache_gib"] - plan["runtime"]["ram_cache_gib"], 0.41,
                                delta=0.05)
 
-    def test_what_a_closed_runtime_left_is_counted(self):
-        engine = make_engine(cache_bytes=3 * GiB, prompts=4, runtime_rss=int(0.69 * GiB))
-        engine.drop_runtime = Engine.drop_runtime.__get__(engine)
-        engine.runtime.close = lambda: None
-        with mock.patch("torch.cuda.empty_cache", lambda: None):
-            engine.drop_runtime()
-        with rss_at(START / GiB + 0.3):
-            plan = engine.plan(Request("a cat", 512, 512, 7, 5.5, 14.0))
-        self.assertAlmostEqual(plan["memory"]["held_MiB"], 0.3 * 1024, delta=1)
-
     def test_measured_at_start_before_any_runtime(self):
         # __init__ measures it once the CUDA context exists and before the warm-up.
         import inspect
@@ -219,7 +202,7 @@ class GroupChoice(unittest.TestCase):
         self.check(make_engine(), START / GiB, 6.0)
 
     def test_with_a_runtime(self):
-        engine = make_engine(cache_bytes=0, runtime_rss=staging("bf16"))
+        engine = make_engine(cache_bytes=0, credit=staging("bf16"))
         engine.loaded = {"dit": "bf16", "text": "bf16"}
         low = (START + staging("bf16")) / GiB
         self.check(engine, low, low + 4.0)
@@ -450,13 +433,14 @@ class GateCase(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def engine(self, rss, loaded=None, old_staging=0, cache=0, performance=False, lossless=False, room=64.0,
-               vram_free=6.0, vram_after_close=None, residue=0.0):
+               vram_free=6.0, vram_after_close=None, leaves=None):
         """An engine at ``rss`` GiB, with a runtime of ``loaded`` weights (None: none) that
-        holds ``old_staging`` bytes of its own (``runtime_rss``) and ``cache`` of RAM cache,
-        and leaves ``residue`` GiB when it is closed. ``room``: the RAM the process can have
-        (its RSS and the machine's available RAM); ``vram_free``: the GPU's VRAM free for
-        it, ``vram_after_close`` once the old runtime is closed (another program took some
-        meanwhile)."""
+        ran its first image: it brought ``old_staging`` bytes (credited) and holds ``cache``
+        of RAM cache. Closed, it gives both back; with ``leaves``, its cache less ``leaves``
+        GiB only: it leaves what it brought (credited as reused) and ``leaves`` GiB more.
+        ``room``: the RAM the process can have (its RSS and the machine's available RAM);
+        ``vram_free``: the GPU's VRAM free for it, ``vram_after_close`` once the old
+        runtime is closed (another program took some meanwhile)."""
         engine = make_engine()
         self.rss[0] = rss
         self.room = room
@@ -465,8 +449,12 @@ class GateCase(unittest.TestCase):
         engine.vram_free_gib = lambda: free[0]
         if loaded is not None:
             on_close = None if vram_after_close is None else (lambda: free.__setitem__(0, vram_after_close))
-            engine.runtime = OldRuntime(self.rss, old_staging + cache - int(residue * GiB), cache, on_close)
-            engine.loaded, engine.runtime_rss = dict(loaded), old_staging
+            frees = old_staging + cache if leaves is None else cache - int(leaves * GiB)
+            engine.runtime = OldRuntime(self.rss, frees, cache, on_close)
+            before = int(rss * GiB) - old_staging - cache
+            engine.loaded, engine.credit = dict(loaded), old_staging
+            engine.built = {"rss": before, "credit": 0, "held": max(0, before - START), "growth": old_staging,
+                            "first_image": True}
         if performance:
             engine.convrot = synthetic.convrot()
             engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
@@ -526,33 +514,33 @@ class GateCase(unittest.TestCase):
 def rows():
     """(name, engine options, request mode, RSS GiB, RAM budget, expected for one image and
     for a group of two, whether the plan made with the old runtime there admits it). The
-    process's start is ``START``; a runtime holds its staging (``runtime_rss``). A closed
-    runtime that leaves memory behind (``residue``: what the next one may not reuse) has a
-    row where the plan made with it there admits the image and the state measured after
-    closing it does not: the gap of external review 6, which only the plan made again
-    sees. With the laptop's profile and 512² exact at 6 GiB, a process without a runtime
+    process's start is ``START``; a runtime brought its staging (the credit). A runtime
+    whose close leaves more than it brought (``leaves``: 0.3 GiB of its 1 GiB RAM cache)
+    has a row where the plan made with it there admits the image and the state measured
+    after closing it does not: the gap of external review 6, which only the plan made
+    again sees. With the laptop's profile and 512² exact at 6 GiB, a process without a runtime
     is admitted up to 4.345 GiB; with a ConvRot/FP8 runtime, up to 4.691 GiB."""
     convrot_fp8 = {"loaded": {"dit": "convrot", "text": "fp8"}, "old_staging": CONVROT_FP8_STAGING}
     convrot_bf16 = {"loaded": {"dit": "convrot", "text": "bf16"}, "old_staging": staging("convrot")}
     fp8_text = {"loaded": {"dit": "bf16", "text": "fp8"}, "old_staging": staging("bf16")}
     df11 = {"loaded": {"dit": "lossless", "text": "bf16"}, "old_staging": staging("lossless"), "lossless": True}
     same = {"loaded": {"dit": "bf16", "text": "bf16"}, "old_staging": staging("bf16")}
-    left = {"residue": 0.3}
+    left = {"cache": GiB, "leaves": 0.3}
     return [
         ("first build, too full", {}, "exact", 5.60, 6.0, "refused", False),
         ("first build", {}, "exact", 3.0, 6.0, "built", False),
         ("ConvRot/FP8 to exact, the reviewer's case", convrot_fp8, "exact", 5.69, 6.0, "refused", False),
-        ("ConvRot/FP8 to exact, the closed runtime leaves 0.3 GiB", {**convrot_fp8, **left}, "exact", 4.6, 6.0,
+        ("ConvRot/FP8 to exact, the close leaves 0.3 GiB more", {**convrot_fp8, **left}, "exact", 5.54, 6.0,
          "refused", True),
         ("ConvRot/FP8 to exact, room", {**convrot_fp8, **left}, "exact", 5.69, 8.0, "built", False),
-        ("ConvRot/bf16 to exact, the closed runtime leaves 0.3 GiB", {**convrot_bf16, **left}, "exact", 4.65, 6.0,
+        ("ConvRot/bf16 to exact, the close leaves 0.3 GiB more", {**convrot_bf16, **left}, "exact", 5.57, 6.0,
          "refused", True),
         ("ConvRot/bf16 to exact, room", {**convrot_bf16, **left}, "exact", 5.69, 8.0, "built", False),
         ("FP8 text to bf16 text, too full", fp8_text, "performance", 5.95, 6.0, "refused", False),
-        ("FP8 text to bf16 text, the closed runtime leaves 0.3 GiB", {**fp8_text, **left}, "performance", 4.95,
+        ("FP8 text to bf16 text, the close leaves 0.3 GiB more", {**fp8_text, **left}, "performance", 5.87,
          6.0, "refused", True),
         ("FP8 text to bf16 text, room", {**fp8_text, **left}, "performance", 5.69, 8.0, "built", False),
-        ("DF11 refused here, to bf16, the closed runtime leaves 0.3 GiB", {**df11, **left}, "exact", 4.75, 6.0,
+        ("DF11 refused here, to bf16, the close leaves 0.3 GiB more", {**df11, **left}, "exact", 5.65, 6.0,
          "refused", True),
         ("DF11 refused here, to bf16, room", {**df11, **left}, "exact", 5.69, 8.0, "built", False),
         ("the same weights kept", same, "exact", 3.5, 6.0, "built", False),
@@ -627,7 +615,7 @@ class ReviewersCase(GateCase):
 
     def test_what_the_closed_runtime_left_gives_a_smaller_cache_priced_as_a_rebuild(self):
         engine = self.engine(5.69, loaded={"dit": "convrot", "text": "fp8"}, old_staging=CONVROT_FP8_STAGING,
-                             residue=0.3)
+                             cache=GiB, leaves=0.3)
         request = Request("a cat", 512, 512, 7, 5.5, 8.0)
         before = engine.plan(request)
         outcome, _ = self.run_gate(engine, [request])
@@ -674,31 +662,231 @@ class FailedBuild(GateCase):
         self.assertIsNone(engine.runtime)
 
 
-class RuntimeMeasured(GateCase):
-    """What a new runtime holds besides its cache is measured when it is built, and counted
-    as its own from then (``Engine.runtime_rss``); a runtime kept is not measured again."""
+class FakeRuntime:
+    """A runtime for the credit's tests: its RAM cache (``cache`` GiB) and what its close
+    takes the RSS to (``after_close``)."""
 
-    def build_with(self, engine, adds):
+    def __init__(self, rss, cache=0.0, after_close=None):
+        self.rss, self.after_close = rss, after_close
+        self.engine = SimpleNamespace(cache_bytes=int(cache * GiB))
+        self.ram_cache_bytes = self.engine.cache_bytes
+
+    def close(self):
+        if self.after_close is not None:
+            self.rss[0] = self.after_close
+
+    def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
+        pass
+
+    def cached_units(self):
+        return set()
+
+
+class Credit(GateCase):
+    """What runtimes bring by the end of their first image is credited: the calibration's
+    fresh process has it in ``base_rss`` too (its staging, the CUDA libraries and kernels
+    its first image loads), and the next runtime reuses what a closed one left (on the
+    VAST: 0.80 GiB left by the first runtime, and every later runtime's peak less its cache
+    the same, 2.48 GiB). One number on the engine, at most ``base_rss - start_rss``.
+    External review 6, option A2."""
+
+    VAST_START = 0.926
+
+    def vast_engine(self, rss):
+        engine = self.engine(rss, room=64.0, vram_free=12.0)
+        engine.machine = synthetic.vast()
+        engine.start_rss = int(self.VAST_START * GiB)
+        return engine
+
+    def runtime_of(self, engine, adds, cache=0.0, mode="exact"):
+        """Build a runtime that takes the RSS up by ``adds`` GiB. Returns its plan."""
         def build(plan, request):
             if engine.runtime is None:
-                engine.runtime, engine.loaded = OldRuntime(self.rss, 0), {"dit": "bf16", "text": "bf16"}
+                profile = plan["profile"]
+                engine.runtime, engine.loaded = FakeRuntime(self.rss, cache), {"dit": profile["dit"],
+                                                                                "text": profile["text"]}
                 self.rss[0] += adds
             return 0.0
         engine._runtime_for = build
+        return engine._build([Request("a cat", 512, 512, 7, 4.0, 14.0, mode)], lambda event: None)[0]
 
-    def test_a_new_runtime(self):
-        engine = self.engine(3.0)
-        self.build_with(engine, 0.7)
-        engine._build([Request("a cat", 512, 512, 7, 5.5, 8.0)], lambda event: None)
-        self.assertAlmostEqual(engine.runtime_rss / GiB, 0.7, places=3)
-        with rss_at(3.7):  # what it held before (2.15 GiB above its start) is still counted, no more
-            self.assertAlmostEqual(engine.held_extra()[0] / GiB, 3.0 - START / GiB, places=3)
+    def first_image(self, engine, quiet, cache, prompt="a cat"):
+        """Its first image ended: the quiet RSS and the RAM cache it filled."""
+        self.rss[0] = quiet
+        engine.runtime.engine.cache_bytes = engine.runtime.ram_cache_bytes = int(cache * GiB)
+        engine.encoded[prompt] = True
+        engine._grow(first_image=True)
 
-    def test_a_runtime_kept(self):
+    def close(self, engine, after):
+        engine.runtime.after_close = after
+        with mock.patch("torch.cuda.empty_cache", lambda: None):
+            engine.drop_runtime()
+
+    def held(self, engine):
+        return engine.held_extra()[0] / GiB
+
+    def test_the_vast_sequence(self):
+        # rss.json of 2026-12-08 (512² at 4 / 14 GiB, bf16, one process): start, image start,
+        # the quiet RSS and the cache after the image, after the close. Five runtimes.
+        sequence = [  # (RSS before the build, quiet after the first image, its cache, after the close)
+            (0.93, 13.547, 11.08, 1.727),
+            (1.73, 12.756, 10.29, 1.732),
+            (1.73, 12.756, 10.29, 1.736),
+            (1.73, 12.756, 10.29, 1.735),
+            (1.73, 12.756, 10.29, 1.736),
+        ]
+        measured = 13.56 - 11.08  # the peak less the cache, every runtime (12.77 - 10.29 after the first)
+        engine = self.vast_engine(self.VAST_START)
+        cap = engine.machine.base_rss - engine.start_rss
+        self.assertEqual(self.held(engine), 0)
+        caches = []
+        for index, (before, quiet, cache, after) in enumerate(sequence):
+            with self.subTest(runtime=index + 1):
+                self.rss[0] = before
+                self.assertEqual(self.held(engine), 0)  # A counted 0.80 GiB here from the second on
+                plan = engine.plan(Request("a cat", 512, 512, 7, 4.0, 14.0))
+                caches.append(plan["runtime"]["ram_cache_gib"])
+                # The plan's process without its cache covers the measured one: the invariant.
+                planned = plan["memory"]["ram_peak_MiB"] - plan["layout"]["ram_cache_MiB"]
+                self.assertGreaterEqual(planned * MiB, measured * GiB)
+                self.runtime_of(engine, 0.674)  # bf16's staging, at the build
+                self.first_image(engine, quiet, cache, prompt=f"prompt {index}")
+                self.assertLessEqual(engine.credit, cap)
+                self.assertEqual(self.held(engine), 0)
+                self.close(engine, after)
+                self.assertLessEqual(engine.credit, cap)
+                self.assertEqual(self.held(engine), 0)
+        self.assertAlmostEqual(engine.credit / GiB, 0.79, delta=0.02)
+        self.assertEqual(len(set(caches)), 1, caches)  # the same RAM cache after every swap
+
+    def test_the_warm_ups_graph_counted_after_a_swap(self):
+        engine = self.engine(START / GiB)
+        self.rss[0] += 0.41  # the warm-up, before any runtime
+        self.assertAlmostEqual(self.held(engine), 0.41, places=2)
+        self.runtime_of(engine, 0.674)
+        self.first_image(engine, self.rss[0] + 0.6 + 2.0, 2.0)  # the libraries, a 2 GiB cache
+        self.assertAlmostEqual(self.held(engine), 0.41, places=2)
+        self.close(engine, START / GiB + 0.41 + 0.6)
+        self.assertAlmostEqual(engine.credit / GiB, 0.6, places=2)
+        self.assertAlmostEqual(self.held(engine), 0.41, places=2)  # still counted, not credited
+
+    def test_what_arrives_after_the_first_image_stays_held(self):
+        engine = self.engine(START / GiB)
+        self.runtime_of(engine, 0.674)
+        self.first_image(engine, START / GiB + 0.674 + 0.6 + 2.0, 2.0)
+        self.rss[0] += 0.5  # a tool in the same process, with the runtime there
+        self.assertAlmostEqual(self.held(engine), 0.5, places=2)
+        self.close(engine, START / GiB + 0.6 + 0.5)
+        self.assertAlmostEqual(engine.credit / GiB, 0.6, places=2)
+        self.assertAlmostEqual(self.held(engine), 0.5, places=2)
+
+    def test_a_first_image_that_did_not_end_credits_nothing(self):
+        # ConvRot failed in its first image: what it left (its graph) is held.
+        engine = self.engine(START / GiB)
+        self.runtime_of(engine, 0.385)
+        self.assertAlmostEqual(engine.credit / GiB, 0.385, places=3)  # until the image ends
+        self.close(engine, START / GiB + 0.41)
+        self.assertEqual(engine.credit, 0)
+        self.assertAlmostEqual(self.held(engine), 0.41, places=3)
+
+    def test_the_credit_never_passes_the_cap(self):
+        # One number, capped once: a runtime's growth on top of what earlier ones left
+        # cannot add up past base_rss - start_rss, at the build, after the first image or
+        # after the close.
+        engine = self.engine(START / GiB)
+        cap = engine.machine.base_rss - START
+        credits = []
+        for adds, quiet_extra, left in ((0.674, 0.8, 0.8), (0.674, 0.9, 1.3), (1.2, 1.5, 2.0), (0.3, 0.1, 0.2)):
+            self.runtime_of(engine, adds)
+            credits.append(engine.credit)
+            self.first_image(engine, self.rss[0] + quiet_extra + 1.0, 1.0)
+            credits.append(engine.credit)
+            self.close(engine, START / GiB + left)
+            credits.append(engine.credit)
+        self.assertLessEqual(max(credits), cap)
+        self.assertEqual(max(credits), cap)  # reached, not passed
+
+    def test_growth_beyond_the_cap_is_counted_in_full(self):
+        engine = self.engine(START / GiB)
+        cap = (engine.machine.base_rss - START) / GiB
+        self.runtime_of(engine, 0.674)
+        self.first_image(engine, START / GiB + cap + 1.0 + 2.0, 2.0)  # 1 GiB more than the cap
+        self.assertAlmostEqual(self.held(engine), 1.0, places=2)
+        self.close(engine, START / GiB + cap + 1.0)  # all it brought stays
+        self.assertAlmostEqual(self.held(engine), 1.0, places=2)
+
+    def test_a_leak_above_the_cap_is_refused_at_the_right_budget(self):
+        # The same process without and with 1 GiB leaked in a first image beyond the cap:
+        # the least RAM budget the next image needs grows by that GiB.
+        def least(leak):
+            engine = self.engine(START / GiB)
+            cap = (engine.machine.base_rss - START) / GiB
+            self.runtime_of(engine, 0.674)
+            self.first_image(engine, START / GiB + cap + leak + 1.0, 1.0)
+            with self.assertRaises(budget.Infeasible) as refused:
+                engine.plan(Request("a cat", 512, 512, 7, 5.5, 1.0))
+            return engine, refused.exception.needs["ram_GiB"]
+        _, clean = least(0.0)
+        engine, leaked = least(1.0)
+        self.assertAlmostEqual(leaked - clean, 1.0, delta=0.01)
+        engine.plan(Request("a cat", 512, 512, 7, 5.5, round(leaked + 0.05, 2)))  # admitted there
+        with self.assertRaises(budget.Infeasible) as refused:
+            engine.plan(Request("a cat", 512, 512, 7, 5.5, round(clean + 0.5, 2)))
+        self.assertIn("more than it counts", refused.exception.reason)
+
+    def test_convrots_graph_loaded_by_a_first_image_is_not_credited(self):
+        # No warm-up before it (the command line, or the warm-up refused): the first
+        # image loads the graph, which a runtime of other weights does not reuse.
+        engine = self.engine(START / GiB, performance=True)
+        engine.compiled_keys = set()
+        plan = self.runtime_of(engine, 0.385, mode="performance")
+        self.assertEqual(plan["profile"]["dit"], "convrot")
+        self.assertTrue(engine.built["graph"])
+        engine.compiled_keys = {budget.COMPILED_GRAPH}  # _remember_compiled, after the image
+        self.first_image(engine, START / GiB + 0.385 + 0.6 + 0.41 + 1.0, 1.0)
+        graph = budget.WARM_UP_RAM / GiB
+        self.assertAlmostEqual(engine.credit / GiB, 0.385 + 0.6 + 0.41 - graph, delta=0.005)
+        self.close(engine, START / GiB + 0.6 + 0.41)
+        self.assertGreaterEqual(self.held(engine), 0.41 - 0.005)  # the graph is held after the close
+
+    def test_a_graph_loaded_before_is_not_taken_twice(self):
+        engine = self.engine(START / GiB + 0.41, performance=True)
+        engine.compiled_keys = {budget.COMPILED_GRAPH}  # the warm-up loaded it: held from the start
+        self.runtime_of(engine, 0.385, mode="performance")
+        self.assertFalse(engine.built["graph"])
+        self.first_image(engine, START / GiB + 0.41 + 0.385 + 0.6 + 1.0, 1.0)
+        self.assertAlmostEqual(engine.credit / GiB, 0.385 + 0.6, delta=0.005)
+        self.assertAlmostEqual(self.held(engine), 0.41, delta=0.005)
+
+    def test_a_cancelled_first_image_ends_the_measure(self):
+        # What arrives after the cancel, before the next image on the same runtime, is held.
+        engine = self.engine(START / GiB)
+        self.runtime_of(engine, 0.674)
+        self.rss[0] += 0.3  # the cancelled image's part of the libraries
+        engine._grow(first_image=True)  # what _generate does on Cancelled
+        self.assertAlmostEqual(engine.credit / GiB, 0.974, delta=0.005)
+        self.rss[0] += 0.41  # a warm-up after a Triton install, meanwhile
+        self.runtime_of(engine, 0.0)  # the next image, the same runtime
+        self.assertAlmostEqual(engine.credit / GiB, 0.974, delta=0.005)
+        self.assertAlmostEqual(self.held(engine), 0.41, delta=0.005)
+
+    def test_a_new_profile_caps_the_credit_again(self):
+        import tempfile
+        engine = self.engine(START / GiB)
+        engine.credit = engine._credit_cap()
+        smaller = replace(engine.machine, base_rss=engine.machine.base_rss - GiB)
+        with tempfile.NamedTemporaryFile(delete=False) as handle:
+            engine.machine_path = Path(handle.name)
+        self.addCleanup(engine.machine_path.unlink)
+        with mock.patch.object(budget.Machine, "load", lambda path: smaller):
+            engine.reload_machine()
+        self.assertEqual(engine.credit, engine._credit_cap())
+        self.assertEqual(engine.credit, smaller.base_rss - START)
+
+    def test_a_runtime_kept_is_not_measured_again(self):
         engine = self.engine(3.0, loaded={"dit": "bf16", "text": "bf16"}, old_staging=staging("bf16"))
-        self.build_with(engine, 0.7)
-        engine._build([Request("a cat", 512, 512, 7, 5.5, 8.0)], lambda event: None)
-        self.assertEqual(engine.runtime_rss, staging("bf16"))
+        self.runtime_of(engine, 0.7)
+        self.assertEqual(engine.credit, staging("bf16"))
 
 
 class LosslessCheckedAtStart(unittest.TestCase):

@@ -277,7 +277,8 @@ class Engine:
     convrot_error = None  # ConvRot's compile failed in this process: not offered again
     warm_state = {"state": "off"}  # warm_compiled's: off, warming, warm or failed
     start_rss = None  # bytes: the process with its CUDA context and no runtime (_baseline_rss)
-    runtime_rss = 0  # bytes the runtime held when built, besides its RAM cache (_build)
+    credit = 0  # bytes above the start that runtimes brought and the calibration counts (held_extra)
+    built = None  # the runtime's build: the RSS and the credit before it, its growth (_grow)
 
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
                  io="direct", lossless_dir=None, lossless=True, convrot_dir=None, compile_dir=None):
@@ -321,6 +322,8 @@ class Engine:
         """Read the machine profile again (a measure from the page writes a new one)."""
         if self.machine_path.is_file():
             self.machine = budget.Machine.load(self.machine_path)
+            if self.start_rss is not None:  # the credit stays within the new profile's runtime
+                self.credit = min(self.credit, self._credit_cap())
 
     def refresh_weights(self):
         """Read which weights are installed (docs/models.md): at start, and after a
@@ -615,39 +618,75 @@ class Engine:
 
         ``Machine.base_rss`` is the calibration's peak RSS of a fresh process making an
         image with no cache: the process at start, with its CUDA context, plus all that a
-        runtime and its image add. What the plan counts as held now is the process at
-        start (``start_rss``), the runtime's own RAM when it was built (``runtime_rss``:
-        its staging buffers and objects, at most what ``base_rss`` gives a runtime), its
-        RAM cache and its prompt cache. The RSS above them is held beyond the plan:
-        memory earlier work left and the process has not given back (ConvRot's graph
-        after the warm-up, what a closed runtime left, a tool run in the same process, the
-        CPU allocator). It is added to ``base_rss``, so the next image's peak stays within
-        the budget (the RAM cache gets smaller, or the request is refused, with this
-        source in its reason). Below ``HELD_SLACK`` it is noise and is not counted. One
-        rule with a runtime and without one (then its terms are 0): until 0.2.0's external
-        review 6 the RSS was compared with ``base_rss``, a peak, and up to its distance
-        from the quiet process (about 0.67 GiB on the laptop) was not seen."""
+        runtime and its first image bring, the CUDA libraries and kernels they load
+        included. The plan counts as held the process at start (``start_rss``), the
+        ``credit`` (what runtimes brought, of that calibrated kind: ``_grow`` and
+        ``drop_runtime`` measure it), the RAM cache and the prompt cache. The RSS above
+        them is memory earlier work left that the calibration does not have: ConvRot's
+        graph after the warm-up, a tool run in the same process, anything that arrived
+        while no runtime was being built or after a runtime's first image. It is added to
+        ``base_rss``, so the next image's peak stays within the budget (the RAM cache gets
+        smaller, or the request is refused, with this source in its reason). Below
+        ``HELD_SLACK`` it is noise and is not counted. One rule with a runtime and without
+        one (then the caches are 0). Until 0.2.0's external review 6 the RSS was compared
+        with ``base_rss``, a peak, and up to its distance from the quiet process (about
+        0.67 GiB on the laptop) was not seen."""
+        extra, rss, cache, prompts = self._beyond()
+        if extra <= HELD_SLACK:
+            return 0, ""
+        mib = lambda value: f"{value / budget.MiB:,.0f} MiB"
+        parts = [f"{mib(self.start_rss)} at its start", f"{mib(self.credit)} that runtimes brought"]
+        if self.runtime is not None:
+            parts += [f"{mib(cache)} of RAM cache", f"{mib(prompts)} of prompts"]
+        return extra, (f"this process holds {mib(extra)} more than it counts ({mib(rss)} now; "
+                       f"{', '.join(parts)}): memory that earlier work left (ConvRot's graph, a tool) is counted "
+                       f"in the plan")
+
+    def _beyond(self):
+        """``(extra, rss, cache, prompts)``: the RSS now less what the plan counts as held
+        (``held_extra``'s rule, the one formula with a runtime and without one), in bytes;
+        negative when the process holds less."""
         if self.start_rss is None:  # an engine made without __init__ (tests): measured now
             self.start_rss = self._baseline_rss()
-        runtime = cache = prompts = 0
+        cache = prompts = 0
         if self.runtime is not None:
             try:
                 cache = int(self.runtime.engine.cache_bytes)
             except Exception:
                 cache = 0
             prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
-            runtime = min(self.runtime_rss, max(0, self.machine.base_rss - self.start_rss))
         rss = int(_rss_gib() * 2**30)
-        extra = rss - self.start_rss - runtime - cache - prompts
-        if extra <= HELD_SLACK:
-            return 0, ""
-        mib = lambda value: f"{value / budget.MiB:,.0f} MiB"
-        parts = [f"{mib(self.start_rss)} at its start"]
-        if self.runtime is not None:
-            parts += [f"{mib(runtime)} of its runtime", f"{mib(cache)} of RAM cache", f"{mib(prompts)} of prompts"]
-        return extra, (f"this process holds {mib(extra)} more than it counts ({mib(rss)} now; "
-                       f"{', '.join(parts)}): memory that earlier work left (ConvRot's graph, a closed runtime, "
-                       f"a tool) is counted in the plan")
+        return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts
+
+    def _grow(self, first_image=False):
+        """The runtime's growth: what the process holds now above the RSS before its build,
+        less its caches, after what it can give back. Measured when it is built and again
+        when its first image ends (``first_image``; the CUDA libraries and kernels that
+        image loads are part of the calibration's peak): the ``credit`` is the credit
+        before the build plus that growth, at most ``base_rss - start_rss``, what the
+        calibration gives a runtime and its image. Once its first image is measured (or
+        cancelled), the runtime's growth is not measured again: what the process takes
+        later is held. ConvRot's graph is not of the calibration's kind (its process made a
+        bf16 image, with no compile) and a runtime of other weights does not reuse it: when
+        the first image loaded it, ``budget.WARM_UP_RAM`` (what the graph keeps, measured
+        410 MiB on the VAST) is not credited (0.2.0's external review 6, the review of A2)."""
+        built = self.built
+        if built is None or built["first_image"] or self.start_rss is None:
+            return
+        release_host_memory()
+        cache = int(getattr(getattr(self.runtime, "engine", None), "cache_bytes", 0) or 0)
+        prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        growth = int(_rss_gib() * 2**30) - built["rss"] - cache - prompts
+        if first_image and built.get("graph") and budget.COMPILED_GRAPH in self.compiled_keys:
+            growth -= budget.WARM_UP_RAM
+        built["growth"] = max(0, growth)
+        built["first_image"] = first_image
+        self.credit = min(self._credit_cap(), built["credit"] + built["growth"])
+
+    def _credit_cap(self):
+        """The most the plan credits to runtimes: what the calibration's fresh process
+        took above its start (``base_rss - start_rss``)."""
+        return max(0, self.machine.base_rss - self.start_rss)
 
     @staticmethod
     def _baseline_rss():
@@ -785,17 +824,19 @@ class Engine:
         progress({"phase": "load"})
         rss = self._start_measure()
         new = self.runtime is None
-        before = int(_rss_gib() * 2**30)
+        if new:  # released above: the state the new runtime's growth starts from
+            self.built = {"rss": int(_rss_gib() * 2**30), "credit": self.credit, "held": max(0, self._beyond()[0]),
+                          "growth": 0, "first_image": False,
+                          # ConvRot's graph, when this runtime's first image loads it (_grow)
+                          "graph": plan["profile"]["dit"] == "convrot" and budget.COMPILED_GRAPH not in self.compiled_keys}
         try:
             load = self._runtime_for(plan, requests[0])
         except BaseException:
             rss.stop()
             self.drop_runtime()  # a half-built runtime is not kept for the next image
             raise
-        if new:  # what it holds besides its cache: counted with it from here (held_extra)
-            release_host_memory()
-            cache = int(getattr(getattr(self.runtime, "engine", None), "cache_bytes", 0) or 0)
-            self.runtime_rss = max(0, int(_rss_gib() * 2**30) - before - cache)
+        if new:
+            self._grow()  # until its first image ends (_generate, _generate_group)
         return plan, rss, load
 
     def _admitted(self, requests, replacing=False):
@@ -956,6 +997,7 @@ class Engine:
             torch.cuda.synchronize()
         except Cancelled:
             runtime.abort()
+            self._grow(first_image=True)  # measured now: what arrives before the next image is held
             raise
         except BaseException as error:
             # A failure inside a phase may leave buffers bound: start over with a new runtime.
@@ -985,6 +1027,7 @@ class Engine:
             # until the collector runs: the next image would start with them, and ConvRot's
             # layout has no room for that (docs/performance.md#memory).
             gc.collect()
+        self._grow(first_image=True)
         report = runtime.take_report()
         encode_start = marks.get("encode", marks["loaded"])
         seconds = {"load": round(load, 2),
@@ -1059,6 +1102,7 @@ class Engine:
                 images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
         except Cancelled:
             runtime.abort()
+            self._grow(first_image=True)  # measured now: what arrives before the next image is held
             raise
         except BaseException as error:
             self.drop_runtime()
@@ -1081,6 +1125,7 @@ class Engine:
             # until the collector runs: the next image would start with them, and ConvRot's
             # layout has no room for that (docs/performance.md#memory).
             gc.collect()
+        self._grow(first_image=True)
         report = runtime.take_report()
         encode_start = marks.get("encode", marks["loaded"])
         seconds = {"load": round(load, 2),
@@ -1105,17 +1150,31 @@ class Engine:
         return PeakRss()
 
     def drop_runtime(self):
+        """Close the runtime. The ``credit`` keeps what it left that it brought by the end
+        of its first image: the CUDA libraries and kernels the next runtime reuses (on the
+        VAST 0.80 GiB left by the first runtime, and the next runtime's peak less its cache
+        the same, 2.48 GiB). What the process came to hold beyond the plan while it was
+        there (a tool, what arrived after its first image) stays held, and so does all it
+        left when its first image did not end (a failed compile: ConvRot's graph)."""
+        built, self.built = self.built, None
+        during = 0  # held beyond the plan now, less what was held before the build
+        if built is not None and self.runtime is not None:
+            during = max(0, self._beyond()[0] - built["held"])
         if self.runtime is not None:
             try:
                 self.runtime.close()
             except Exception:
                 pass
         self.runtime = self.loaded = None
-        self.runtime_rss = 0
         self.cached_now = set()
         self.encoded.clear()
         gc.collect()
         torch.cuda.empty_cache()
+        if built is not None and self.start_rss is not None:
+            release_host_memory()
+            left = max(0, int(_rss_gib() * 2**30) - built["rss"] - during)
+            reused = min(left, built["growth"]) if built["first_image"] else 0
+            self.credit = min(self._credit_cap(), built["credit"] + reused)
 
 
 def _memory_report(report, rss):
