@@ -74,14 +74,33 @@ class Record(unittest.TestCase):
         self.assertEqual(precompile.state(self.dir), "stale")
         self.assertEqual(precompile.cached_graphs(self.dir), set())
 
+    def first_compile_s(self):
+        """What the planner charges the first ConvRot image of a process for its compile,
+        with what the engine reads of this record (``Engine.compiled_cached``)."""
+        from tests import synthetic
+        from zimage_consumer.engine import Engine
+        engine = Engine.__new__(Engine)
+        engine.compile_dir = self.dir
+        bf16 = synthetic.inventory()
+        plan = budget.plan(bf16, synthetic.laptop(), 1024, 1024, 5.5, 8.0, mode="performance",
+                           convrot=synthetic.convrot(), allowed={"dit": {"convrot"}, "text": {"bf16"}},
+                           compiled=set(), compiled_cached=engine.compiled_cached())
+        self.assertEqual(plan["profile"]["dit"], "convrot")
+        return plan["seconds"]["compile"]
+
     def test_the_static_graphs_of_0_2_0_before_the_fix_are_not_the_compile(self):
+        machine = budget.Machine.load(Path(__file__).resolve().parent / "data" / "laptop-machine.json")
+        cold, cached = machine.compile_s + machine.compile_start_s, machine.compile_cached_s + machine.compile_start_s
+        self.assertGreater(cold, cached)
         self.write(**complete(self.dir, graphs=[4096, 4160]))
         self.assertEqual(precompile.state(self.dir), "stale")
         # A complete record (this build's cache fields) still serves none of them: the
-        # planner prices the dynamic graph cold (control PG4, which the record's cache
-        # fields alone made equivalent in the Codex review's fixes).
+        # planner prices the dynamic graph cold, the price the user sees (control PG4;
+        # external review 5: its mutant had left the plan right).
+        self.assertAlmostEqual(self.first_compile_s(), cold, places=2)
         self.assertEqual(precompile.cached_graphs(self.dir), set())
         self.write(**complete(self.dir, graphs=[4096, budget.COMPILED_GRAPH]))
+        self.assertAlmostEqual(self.first_compile_s(), cached, places=2)
         self.assertEqual(precompile.cached_graphs(self.dir), {budget.COMPILED_GRAPH})
 
     def test_the_engine_reads_the_same_record(self):
