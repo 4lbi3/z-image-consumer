@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from zimage_consumer import budget, models, server
+from zimage_consumer import budget, models, precompile, server
 from zimage_consumer.engine import Engine, Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -301,6 +301,13 @@ class CompiledGraphs(Base):
         engine = self.engine(triton=True)
         versions = mock.patch("zimage_consumer.triton_setup.torch_version", return_value="2.15.0+cu132")
         triton = mock.patch("zimage_consumer.triton_setup.triton_version", return_value=("triton", "3.9.0"))
+        from tests.test_precompile import own_cache
+        from tests.test_warmup import FakeBlocks
+        own_cache(self, engine.compile_dir)  # this test's inductor cache, with the graph's file under its key
+        graph = precompile.inductor_dir(engine.compile_dir) / "aotautograd" / "perf-key" / "entry"
+        graph.parent.mkdir(parents=True)
+        graph.write_bytes(b"cached")
+        engine.blocks = FakeBlocks(keys=["perf-key"])  # the image's compiled blocks (CompiledBlocks.cache_keys)
         with versions, triton:
             self.assertEqual(engine.compiled_cached(), set())
             engine._remember_compiled([budget.COMPILED_GRAPH])  # plan["compile"]
