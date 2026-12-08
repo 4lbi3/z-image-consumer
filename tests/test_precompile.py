@@ -26,6 +26,13 @@ def versions():
             mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])))
 
 
+def complete(directory, **fields):
+    """A record the install-time compile left after its check passed, for this process's
+    inductor cache (``precompile.environment``); ``fields`` replace its own."""
+    return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": {"inputs": []},
+            "validated": {"counts": 40}, **precompile.environment(directory), **fields}
+
+
 class Sizes(unittest.TestCase):
     def test_every_preset_and_the_custom_extremes_are_checked(self):
         from zimage_consumer.server import SIZES
@@ -58,24 +65,24 @@ class Record(unittest.TestCase):
 
     def test_missing_compiled_and_stale(self):
         self.assertEqual(precompile.state(self.dir), "missing")
-        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH])
+        self.write(**complete(self.dir))
         self.assertEqual(precompile.state(self.dir), "compiled")
         self.assertEqual(precompile.cached_graphs(self.dir), {budget.COMPILED_GRAPH})
-        self.write(**{**VERSIONS, "triton": "3.8.0"}, graphs=[budget.COMPILED_GRAPH])  # Triton upgraded since
+        self.write(**complete(self.dir, triton="3.8.0"))  # Triton upgraded since
         self.assertEqual(precompile.state(self.dir), "stale")
-        self.write(**{**VERSIONS, "torch": "2.14.0"}, graphs=[budget.COMPILED_GRAPH])  # PyTorch upgraded since
+        self.write(**complete(self.dir, torch="2.14.0"))  # PyTorch upgraded since
         self.assertEqual(precompile.state(self.dir), "stale")
         self.assertEqual(precompile.cached_graphs(self.dir), set())
 
     def test_the_static_graphs_of_0_2_0_before_the_fix_are_not_the_compile(self):
-        self.write(**VERSIONS, graphs=[4096, 4160])
+        self.write(**complete(self.dir, graphs=[4096, 4160]))
         self.assertEqual(precompile.state(self.dir), "stale")
 
     def test_the_engine_reads_the_same_record(self):
         from zimage_consumer.engine import Engine
         engine = Engine.__new__(Engine)
         engine.compile_dir = self.dir
-        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH])
+        self.write(**complete(self.dir))
         self.assertEqual(engine.compiled_cached(), {budget.COMPILED_GRAPH})
 
 
@@ -163,15 +170,16 @@ class ManagerTask(unittest.TestCase):
                 versions()[0], versions()[1]:
             state = self.manager.state()["compile"]
             self.assertEqual((state["state"], state["needed"]), ("missing", True))
-            (self.root / ".zic-compile").mkdir()
-            (self.root / ".zic-compile" / precompile.GRAPHS).write_text(
-                json.dumps({**VERSIONS, "graphs": [budget.COMPILED_GRAPH]}), encoding="utf-8")
+            directory = self.root / ".zic-compile"
+            directory.mkdir()
+            (directory / precompile.GRAPHS).write_text(json.dumps(complete(directory)), encoding="utf-8")
             state = self.manager.compile_state()
-            self.assertEqual((state["state"], state["needed"]), ("compiled", False))
-            (self.root / ".zic-compile" / precompile.GRAPHS).write_text(
-                json.dumps({**VERSIONS, "torch": "2.16.0", "graphs": [budget.COMPILED_GRAPH]}), encoding="utf-8")
+            self.assertEqual((state["state"], state["needed"], state["reason"]), ("compiled", False, None))
+            (directory / precompile.GRAPHS).write_text(json.dumps(complete(directory, torch="2.16.0")),
+                                                       encoding="utf-8")
             state = self.manager.compile_state()
             self.assertEqual((state["state"], state["needed"]), ("stale", True))  # an upgrade: compile again
+            self.assertIn("PyTorch or Triton", state["reason"])
         with mock.patch.object(type(self.manager.registry), "triton_ok", return_value=False):
             self.assertFalse(self.manager.compile_state()["needed"])  # Triton first
 

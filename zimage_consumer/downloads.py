@@ -217,17 +217,19 @@ class Manager:
                 "profile": self.profile.is_file(), "free_bytes": self.free_bytes()}
 
     def compile_state(self):
-        """ConvRot's compiled blocks on this computer: ``compiled``, ``stale`` (PyTorch or
-        Triton changed since), ``missing``; ``needed`` when ConvRot and Triton are ready
-        and the graph is not compiled for them; ``error`` of the last compile that failed."""
+        """ConvRot's compiled blocks on this computer: ``compiled``, ``stale`` (PyTorch,
+        Triton, the GPU or the inductor's cache changed since, or the last compile did not
+        finish its check: ``precompile.state_reason``), ``missing``; ``reason`` says why it
+        is not ``compiled``; ``needed`` when ConvRot and Triton are ready and the graph is
+        not compiled for them; ``error`` of the last compile that failed."""
         from . import precompile
-        state = precompile.state(self.compile_dir)
+        state, reason = precompile.state_reason(self.compile_dir)
         try:
             ready = self.registry.available("transformer-convrot") and self.registry.triton_ok()
         except ValueError:  # a registry without ConvRot (the tests' own components)
             ready = False
         record = self.registry.records().get("compile") or {}
-        return {"state": state, "needed": bool(ready and state != "compiled"), "ready": bool(ready),
+        return {"state": state, "reason": reason, "needed": bool(ready and state != "compiled"), "ready": bool(ready),
                 "error": record.get("error") if state != "compiled" else None,
                 "seconds": record.get("seconds") if state == "compiled" else None}
 

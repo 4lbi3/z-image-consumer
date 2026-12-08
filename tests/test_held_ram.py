@@ -55,9 +55,16 @@ class Held(unittest.TestCase):
         with rss_at(base + 4.0):  # less than counted: Windows trimmed the working set
             self.assertEqual(engine.held_extra(), 0)
 
-    def test_without_a_runtime_nothing(self):
-        engine = make_engine()
+    def test_without_a_runtime_all_above_the_base_counts(self):
+        # At start and after drop_runtime there is no cache and no prompt in RAM: the RSS
+        # beyond base_rss is held (0.2.0's Codex review: this returned 0 at 20 GiB).
+        engine = make_engine(prompts=10)  # names left in encoded count nothing without a runtime
+        base = engine.machine.base_rss / GiB
         with rss_at(20.0):
+            self.assertAlmostEqual(engine.held_extra() / GiB, 20.0 - base, places=3)
+        with rss_at(base + 0.1):
+            self.assertEqual(engine.held_extra(), 0)
+        with rss_at(base - 1.0):  # a process that has not built its runtime yet holds less
             self.assertEqual(engine.held_extra(), 0)
 
 
@@ -113,6 +120,9 @@ class CacheRuntime:
     def __init__(self, events, held):
         self.events, self.ram_cache_bytes = events, held
 
+    def close(self):
+        self.events.append("close")
+
     def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
         self.events.append(("cache", ram_cache_bytes))
         self.ram_cache_bytes = ram_cache_bytes
@@ -155,10 +165,39 @@ class ShrunkFirst(unittest.TestCase):
         engine._shrink_cache(self.PLAN)
         self.assertEqual(self.events, [])
 
-    def test_other_weights_leave_it_to_the_rebuild(self):
+    def test_other_weights_close_the_runtime_before_the_measure(self):
+        # 0.2.0's Codex review: on a switch of weights the outgoing cache stayed resident
+        # into the next image's measure (9.84 GiB at the start of an 8 GiB image).
         engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
-        engine._shrink_cache(self.PLAN)
-        self.assertEqual(self.events, [])
+        engine.plan = lambda request: self.PLAN
+
+        def start():
+            self.events.append("measure")
+            raise RuntimeError("stop here")
+
+        engine._start_measure = start
+        with mock.patch.object(engine_module, "release_host_memory", lambda: self.events.append("release")):
+            with self.assertRaises(RuntimeError):
+                engine._generate(Request("a cat", 512, 512, 7, 5.5, 8.0), lambda event: None, None)
+        self.assertEqual(self.events, ["release", "close", "release", "measure"])
+        self.assertIsNone(engine.runtime)
+        self.assertIsNone(engine.loaded)
+        self.assertEqual(engine.cached_now, set())
+
+    def test_a_group_closes_it_too(self):
+        engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
+        engine.plan_group = lambda requests: self.PLAN
+
+        def start():
+            self.events.append("measure")
+            raise RuntimeError("stop here")
+
+        engine._start_measure = start
+        requests = [Request(p, 512, 512, 7, 5.5, 8.0) for p in ("a cat", "a dog")]
+        with mock.patch.object(engine_module, "release_host_memory", lambda: None):
+            with self.assertRaises(RuntimeError):
+                engine._generate_group(requests, lambda event: None, None)
+        self.assertEqual(self.events, ["close", "measure"])
 
 
 if __name__ == "__main__":
