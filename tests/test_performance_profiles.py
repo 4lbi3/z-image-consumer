@@ -104,11 +104,26 @@ class ExactUnchanged(Base):
 
 
 class ConvRotPlanning(Base):
-    def test_its_graphs_are_one_per_token_count(self):
-        self.assertEqual(budget.compile_keys(1024, 1024), {4096, 4224})
-        self.assertEqual(budget.compile_keys(1280, 720), {3616, 3744})
-        # The wide size's layers (with a short prompt) run on 1024²'s noise graph: one compile.
-        self.assertEqual(budget.compile_keys(1344, 768, 64) - budget.compile_keys(1024, 1024), {4032})
+    def test_one_graph_serves_every_size_and_caption_length(self):
+        # 0.2.0's prompt fix: the compiled blocks' token dimension is dynamic.
+        for width, height in ((256, 256), (512, 512), (1024, 1024), (1280, 720), (1344, 768), (2048, 2048)):
+            for caption in range(32, 513, 32):
+                self.assertEqual(budget.compile_keys(width, height, caption), {budget.COMPILED_GRAPH})
+
+    def test_a_new_prompt_never_compiles_after_the_first_image(self):
+        allowed = {"dit": {"convrot"}, "text": {"bf16"}}
+        first = self.plan(allowed=allowed, caption_tokens=64, compiled=set())
+        self.assertEqual(first["compile"], [budget.COMPILED_GRAPH])
+        compiled = set(first["compile"])  # Engine._remember_compiled
+        for width, height in ((1024, 1024), (512, 512), (1344, 768)):
+            for caption in (32, 96, 160, 288, 512):
+                later = self.plan(width, height, allowed=allowed, caption_tokens=caption, compiled=compiled)
+                self.assertEqual(later["compile"], [], (width, height, caption))
+                self.assertNotIn("compile", later["seconds"])
+        # A restarted server: the graph from the cache on disk, for any first prompt and size.
+        restarted = self.plan(1344, 768, allowed=allowed, caption_tokens=512, compiled=set(), compiled_cached=compiled)
+        self.assertEqual(restarted["seconds"]["compile"],
+                         round(self.machine.compile_cached_s + self.machine.compile_start_s, 2))
 
     def test_the_compile_is_a_cost_of_the_first_image(self):
         keys = budget.compile_keys(1024, 1024)
@@ -116,16 +131,16 @@ class ConvRotPlanning(Base):
         self.assertEqual(cold["profile"]["dit"], "convrot")
         # The first compiled image of the process also starts dynamo, inductor and Triton.
         start = self.machine.compile_start_s
-        self.assertEqual(cold["seconds"]["compile"], 2 * self.machine.compile_s + start)
+        self.assertEqual(cold["seconds"]["compile"], self.machine.compile_s + start)
         self.assertEqual(cold["compile"], sorted(keys))
         cached = self.plan(allowed={"dit": {"convrot"}, "text": {"bf16"}}, compiled_cached=keys)
-        self.assertEqual(cached["seconds"]["compile"], 2 * self.machine.compile_cached_s + start)
+        self.assertEqual(cached["seconds"]["compile"], self.machine.compile_cached_s + start)
         self.assertGreaterEqual(cold["seconds"]["total_range"][0], cold["seconds"]["total"] - 0.1)  # the range too
         warm = self.plan(allowed={"dit": {"convrot"}, "text": {"bf16"}}, compiled=keys)
         self.assertNotIn("compile", warm["seconds"])
         self.assertEqual(warm["compile"], [])
         self.assertAlmostEqual(cold["seconds"]["total"] - warm["seconds"]["total"],
-                               2 * self.machine.compile_s + start, delta=0.02)
+                               self.machine.compile_s + start, delta=0.02)
 
     def test_its_block_time_is_measured_or_a_ratio_of_the_bf16_block(self):
         machine = budget.Machine()
@@ -154,7 +169,7 @@ class ConvRotPlanning(Base):
         text = budget.format_plan(self.plan())
         self.assertIn("transformer convrot", text)
         self.assertIn("step cache [7]", text)
-        self.assertIn(f"compile {round(24 + self.machine.compile_start_s)}", text)
+        self.assertIn(f"compile {round(self.machine.compile_s + self.machine.compile_start_s)}", text)
 
 
 class Groups(Base):
@@ -285,20 +300,35 @@ class CompiledGraphs(Base):
     def test_the_graphs_compiled_are_remembered_for_the_next_process(self):
         engine = self.engine(triton=True)
         versions = mock.patch("zimage_consumer.triton_setup.torch_version", return_value="2.15.0+cu132")
-        triton = mock.patch("zimage_consumer.engine._triton_version", return_value="3.9.0")
+        triton = mock.patch("zimage_consumer.triton_setup.triton_version", return_value=("triton", "3.9.0"))
         with versions, triton:
             self.assertEqual(engine.compiled_cached(), set())
-            engine._remember_compiled([4096, 4224])  # plan["compile"]
-            self.assertEqual(engine.compiled_keys, {4096, 4224})
+            engine._remember_compiled([budget.COMPILED_GRAPH])  # plan["compile"]
+            self.assertEqual(engine.compiled_keys, {budget.COMPILED_GRAPH})
             later = self.engine(triton=True)
             later.compile_dir = engine.compile_dir
-            self.assertEqual(later.compiled_cached(), {4096, 4224})
-            later._remember_compiled([1024])  # adds to what is there
-            self.assertEqual(len(engine.compiled_cached()), 3)
+            self.assertEqual(later.compiled_cached(), {budget.COMPILED_GRAPH})
+            later._remember_compiled([budget.COMPILED_GRAPH])  # nothing new: kept as it is
+            self.assertEqual(engine.compiled_cached(), {budget.COMPILED_GRAPH})
         record = json.loads((engine.compile_dir / "graphs.json").read_text(encoding="utf-8"))
         self.assertEqual(record["torch"], "2.15.0+cu132")
+        self.assertEqual(record["graphs"], [budget.COMPILED_GRAPH])
         with mock.patch("zimage_consumer.triton_setup.torch_version", return_value="2.16.0"), triton:
             self.assertEqual(engine.compiled_cached(), set())  # another PyTorch compiles again
+
+    def test_the_graphs_of_0_2_0_before_the_fix_are_not_the_dynamic_one(self):
+        # Its record listed token counts (one static graph each): the dynamic graph is not
+        # in the inductor's cache yet, so the next process pays a compile, priced cold.
+        engine = self.engine(triton=True)
+        engine.compile_dir.mkdir(parents=True)
+        path = engine.compile_dir / "graphs.json"
+        with mock.patch("zimage_consumer.triton_setup.torch_version", return_value="2.15.0+cu132"), \
+                mock.patch("zimage_consumer.triton_setup.triton_version", return_value=("triton", "3.9.0")):
+            path.write_text(json.dumps({"torch": "2.15.0+cu132", "triton": "3.9.0", "graphs": [4096, 4160, 4224]}),
+                            encoding="utf-8")
+            self.assertEqual(engine.compiled_cached(), set())
+            engine._remember_compiled([budget.COMPILED_GRAPH])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["graphs"], [budget.COMPILED_GRAPH])
 
     def test_the_planner_is_told_what_is_compiled(self):
         engine = self.engine(triton=True)
@@ -367,11 +397,11 @@ class ReviewPlanner(Base):
         allowed = {"dit": {"convrot"}, "text": {"bf16"}}
         first = self.plan(allowed=allowed, compiled=set(), compiled_cached=keys)
         self.assertAlmostEqual(first["seconds"]["compile"],
-                               2 * self.machine.compile_cached_s + self.machine.compile_start_s)
-        # A process that has compiled another size: its graphs to compile, no start.
+                               self.machine.compile_cached_s + self.machine.compile_start_s)
+        # A process that has compiled another size: nothing to compile, no start.
         later = self.plan(1344, 768, allowed=allowed, compiled=keys, compiled_cached=set())
-        self.assertAlmostEqual(later["seconds"]["compile"], self.machine.compile_s * len(
-            budget.compile_keys(1344, 768) - keys))
+        self.assertEqual(later["compile"], [])
+        self.assertNotIn("compile", later["seconds"])
         self.assertEqual(budget.Machine().compile_start_s, budget.Machine.load(
             synthetic.DATA / "laptop-machine.json").compile_start_s)  # an older profile gets the default
 

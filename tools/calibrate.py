@@ -36,9 +36,10 @@ import subprocess
 import sys
 import time
 
-import torch
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import zimage_consumer  # noqa: E402,F401  (pins Triton's FP fusion before torch loads Triton)
+import torch  # noqa: E402
+
 from zimage_consumer import budget  # noqa: E402
 from zimage_consumer.budget import GiB, MiB  # noqa: E402
 from zimage_consumer.streaming import PinnedBuffer, Reader, Stats  # noqa: E402
@@ -223,9 +224,10 @@ def measure_blocks(snapshot, token_counts):
 
 def measure_convrot(snapshot, token_counts, rotate=256):
     """ConvRot's compiled block (compiled.CompiledBlocks, W8A8 with rotations): seconds per
-    token count, and the seconds of one compile with an empty inductor cache and from
-    the cache on disk (in-process caches dropped with ``torch._dynamo.reset``). None
-    without Triton. Uses its own empty inductor cache, removed after."""
+    token count, and the seconds of its one compile (one graph for every token count) with
+    an empty inductor cache, at the first count, and from the cache on disk, at the others
+    (in-process caches dropped with ``torch._dynamo.reset``). None without Triton. Uses
+    its own empty inductor cache, removed after."""
     try:
         import triton  # noqa: F401
     except ImportError:
@@ -266,12 +268,13 @@ def measure_convrot(snapshot, token_counts, rotate=256):
                     angles = torch.rand(1, tokens, dim // heads // 2, device="cuda") * 6.28
                     freqs = torch.polar(torch.ones_like(angles), angles)
                     adaln = torch.randn(1, adaln_width, device="cuda", dtype=torch.bfloat16)
-                    first = best_of(lambda: block(x, None, freqs, adaln), 1)  # compiles
+                    # One graph serves every token count: the first count compiles it with an
+                    # empty cache; after each reset, a count compiles it again from the cache
+                    # on disk (the graph stored at another count: a restarted server's case).
+                    first = best_of(lambda: block(x, None, freqs, adaln), 1)
                     times[tokens] = best_of(lambda: block(x, None, freqs, adaln), 3)
-                    cold.append(first - times[tokens])
+                    (cached if cold else cold).append(first - times[tokens])
                     torch._dynamo.reset()  # the next call compiles again, from the cache on disk
-                    again = best_of(lambda: block(x, None, freqs, adaln), 1)
-                    cached.append(again - times[tokens])
                     del x, angles, freqs, adaln
                 except torch.OutOfMemoryError:
                     break
@@ -287,8 +290,10 @@ def measure_convrot(snapshot, token_counts, rotate=256):
         shutil.rmtree(cache, ignore_errors=True)
     if not times:
         return None
+    # Only one count fitted: no compile from the cache was measured (the default stays).
+    unmeasured = budget.Machine.__dataclass_fields__["compile_cached_s"].default
     return {"block_s_by_tokens": times, "compile_s": statistics.median(cold),
-            "compile_cached_s": statistics.median(cached)}
+            "compile_cached_s": statistics.median(cached) if cached else unmeasured}
 
 
 def measure_decodes(snapshot, sizes):

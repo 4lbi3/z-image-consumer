@@ -50,7 +50,7 @@ Version 0.2.0 adds two choices to the performance mode: ConvRot's int8 transform
 
 ### What they are
 
-- **ConvRot** ([convrot.md](convrot.md)): Comfy-Org's W8A8 int8 transformer with Hadamard rotations of 256 channels, imported into our layout. Its blocks run through `compiled.CompiledBlocks("w8a8", rotate=256)`: one `torch.compile` function for all the blocks, one graph per token count. Against exact, 26.7 dB / SSIM 0.930 on 8 items, where FP8 gives 23.7 dB / 0.870. It needs Triton ([models.md](models.md#triton)).
+- **ConvRot** ([convrot.md](convrot.md)): Comfy-Org's W8A8 int8 transformer with Hadamard rotations of 256 channels, imported into our layout. Its blocks run through `compiled.CompiledBlocks("w8a8", rotate=256)`: one `torch.compile` function for all the blocks, one graph for every token count (its token dimension is dynamic, since 0.2.0's prompt fix). Against exact, 26.7 dB / SSIM 0.930 on 8 items, where FP8 gives 23.7 dB / 0.870. It needs Triton ([models.md](models.md#triton)).
 - **The step cache, skip 7** ([step-cache.md](step-cache.md), [convrot-step-cache.md](convrot-step-cache.md)): at step 7 the 30 main layers do not run; their input plus step 6's float32 residual stands for their output. Alone, in bf16, 33.7 dB against exact. With ConvRot, 25.5 dB / 0.904 (1.2 dB under ConvRot alone). One image at a time only: its residual is one per stack, so a group never uses it (`plan` plans it only when `images == 1`, and the runtime refuses it in a group).
 
 ### How the planner prices them
@@ -61,14 +61,27 @@ Version 0.2.0 adds two choices to the performance mode: ConvRot's int8 transform
 
 ### The first image pays the compile
 
-`budget.compile_keys(width, height, caption_tokens)` are the token counts an image needs: the image tokens (noise refiners) and the image and caption tokens (main layers). All blocks share one compiled function, so a token count is one graph whichever blocks run it: the wide 1344×768's layers (4096 tokens with a short prompt) reuse 1024²'s noise graph. Each count the process has not compiled costs `compile_s` (9.8 s measured on the laptop), or `compile_cached_s` (0.6 s) when the inductor's cache on disk has it:
-- the cache is `models/.zic-compile/inductor` (`TORCHINDUCTOR_CACHE_DIR`, unless the user set it), and `models/.zic-compile/graphs.json` lists the token counts compiled, with the PyTorch and Triton versions (another version compiles again);
+All blocks share one compiled function, and its token dimension is dynamic: `CompiledBlocks` marks the token dimension of each block's input and RoPE table dynamic (`torch._dynamo.mark_dynamic`, from `compiled.MIN_ROWS` = 32 to `compiled.MAX_TOKENS` = 32768, which covers 2048² with a 512-token prompt and keeps 32-bit indices). One graph therefore serves the noise refiners (image tokens) and the main layers (image and caption tokens) of every size and every prompt. `budget.compile_keys(width, height, caption_tokens)` is that one graph (`budget.COMPILED_GRAPH`), whatever the arguments. The first ConvRot image of a process compiles it: `compile_s` with an empty inductor cache, or `compile_cached_s` when the cache on disk has it; no later image of the process compiles, whatever its size and prompt. The model manager compiles it at install time, after Triton's check ([models.md](models.md#the-compile)), so even the first image of the first server only loads it:
+- the cache is `models/.zic-compile/inductor` (`TORCHINDUCTOR_CACHE_DIR`, unless the user set it), and `models/.zic-compile/graphs.json` lists the graph compiled, with the PyTorch and Triton versions (another version compiles again). The token counts that 0.2.0 listed there before this fix were static graphs, not this one: they are ignored, and the first image after the update pays one cold compile;
 - the engine keeps one `CompiledBlocks` for the process, so a runtime rebuilt for other weights recompiles nothing;
 - the first ConvRot image of a process also pays `compile_start_s` (2.5 s by default, not measured by `tools/calibrate.py` yet): loading and starting dynamo, inductor and Triton, whether its graphs are compiled or come from the cache. In the laptop's clean-clone acceptance the first image of each server process took 1.8–3.4 s more than its plan, warm images 1.1–1.2 s less ([r4-laptop](evidence/acceptance/r4-laptop/README.md)); a process that has compiled once does not pay it again;
 - the compile also fixes ConvRot's bits. Two cold compiles of the same code and weights gave two different images of hanfu-1024-s42, while one compile cache always gives the same pixels, in any process ([release-fixes](evidence/release-fixes/README.md)). Inductor likely chooses some kernel configurations by timing them;
-- the compile is in the predicted time of the image that pays it (`seconds["compile"]`, a segment of its own on the page: "Compile (first image of this size)").
+- the compile is in the predicted time of the image that pays it (`seconds["compile"]`, a segment of its own on the page);
+- Triton's floating-point fusion is pinned on: see [below](#tritons-fp-fusion).
 
-**A design choice: `COMPILE_SHARE` = 0.25.** The ranking counts a quarter of the compile's seconds, the predicted time all of it. Counted fully, a cold compile (two graphs, about 20 s) would make FP8 or bf16 win the first image of every new size, then lose the next one: a rebuild (3 s and empty caches) to change weights, every time. A quarter treats the compile as shared by about four images of that size; the reviewer may prefer another share, or none.
+#### Triton's FP fusion
+
+Triton 3.9 fuses a multiply and an add into one FMA by default, and warns that 3.10 will not (`TRITON_DEFAULT_FP_FUSION`). The fusion changes the rounding of ConvRot's kernels, so a Triton upgrade would change its pixels, and maybe its speed, without a word. `zimage_consumer/__init__.py` sets `TRITON_DEFAULT_FP_FUSION=1` when the user has not set it, before Triton is imported: in the server, the command line, the Triton check's subprocess, `tools/calibrate.py` and the install-time compile. Every measurement of ConvRot in this documentation ran with the fusion on (Triton 3.9's default, or the variable set to 1), so nothing measured changes. A value the user set is kept; with another value, delete `models/.zic-compile` so that the kernels are compiled again with it.
+
+Inductor also warns, at every graph, "Not enough SMs to use max_autotune_gemm mode" on a GPU with fewer than 68 SMs (the laptop's has 30). It means only that the GEMM autotuning of `max_autotune` is off: inductor keeps cuBLAS for the bf16 products, and ConvRot's int8 products are `torch._int_mm`. `compiled.quiet_inductor` drops that message from the console (start.bat's window) and logs it once at INFO to the `zimage_consumer` logger; every other warning passes.
+
+**A design choice: `COMPILE_SHARE` = 0.25.** The ranking counts a quarter of the compile's seconds, the predicted time all of it. Counted fully, the cold compile would make FP8 or bf16 win the first ConvRot image, then lose the next one: a rebuild (3 s and empty caches) to change weights. A quarter treats the compile as shared by about four images; since the prompt fix it is shared by every later image of the process, so the share is if anything generous to the alternatives. The reviewer may prefer another share, or none.
+
+#### Before the prompt fix: one graph per token count
+
+0.2.0 as first reviewed compiled with `dynamic=False`: one graph per token count. Captions are padded to multiples of 32 tokens, so every prompt in a caption-length bucket not seen before compiled a new graph, 9.8–9.9 s on the laptop: 25.4–26.7 s for a 1024² image that took 15.4–15.8 s warm in the same run, and 43.6 s for a process's first image, which compiled two graphs (the user's report: 23.8 and 42.3 s). Dynamo's logs showed no other guard than the token count, and no graph break. Making the token dimension dynamic was measured against the alternatives ([evidence/prompt-graphs](evidence/prompt-graphs/README.md)):
+- **Dynamic token dimension (chosen).** One graph for every size and caption length. Its kernels take the token count at run time; the block is 1.0–1.5% slower than the static graph at the same count (36.1 against 35.6 ms at 4096 tokens on the VAST's RTX 3060). Its one compile takes a little longer than one static graph (9.0 against 7.7 s on the VAST) but replaces all of them. The model's own caption padding (to 32, with its pad token, unmasked) is unchanged, so the result is the model's.
+- **A fixed caption padding** (always 512, or a few buckets compiled up front) would need an attention mask for the padding beyond 32: diffusers does not mask its own pad tokens, so the extra ones would change the image unless masked, and a mask moves SDPA from flash to the memory-efficient kernel. 512 caption tokens add 384 tokens to a 1024² image's 4224 (9% more tokens, more in attention): over the 5% allowed. Buckets would still compile several graphs at the first image, each 8–10 s on the laptop.
 
 ### Memory
 
@@ -100,7 +113,7 @@ An image made at once reports as before. (Found in 0.2.0's external re-review: t
 
 ### Measured on the laptop
 
-RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack downloaded from the page into an empty models directory, then Triton installed, checked and measured from the page. `tools/release_perf_check.py matrix`: three sizes (the corpus's hanfu-512-s42, hanfu-1024-s42, neon_sign-wide-s42 at 1344×768) under three budgets, each request twice in one process, with an empty inductor cache at the start. Seconds from the request to the image, measured (predicted); the first image of each size includes its compiles. Evidence in [evidence/release-perf](evidence/release-perf/) (`matrix.jsonl`).
+RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack downloaded from the page into an empty models directory, then Triton installed, checked and measured from the page. `tools/release_perf_check.py matrix`: three sizes (the corpus's hanfu-512-s42, hanfu-1024-s42, neon_sign-wide-s42 at 1344×768) under three budgets, each request twice in one process, with an empty inductor cache at the start. Seconds from the request to the image, measured (predicted); the first image of each size includes its compiles. Evidence in [evidence/release-perf](evidence/release-perf/) (`matrix.jsonl`). This matrix predates the prompt fix, when each size compiled its own graphs: since then the first ConvRot image of a process compiles once, or only loads the graph compiled at install time ([below](#measured-after-the-prompt-fix)).
 
 | Size | VRAM / RAM | Chosen | First image | Second image | Resident blocks | Peak VRAM | RSS after the image |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -120,9 +133,24 @@ RTX 3060 Laptop 6 GB, Windows 11, NVMe at about 2 GB/s, the performance pack dow
 - **Choices:** ConvRot everywhere; the step cache except at 512² with 5.5 GiB, where the time skipping step 7 saves does not pay its loss.
 - **Against 0.1.0:** at 1024², exact mode takes 31–42 s on this laptop and FP8 29–31 s (above); ConvRot with skip 7 takes 13 s.
 
+### Measured after the prompt fix
+
+The laptop and the VAST, the same day as the fix ([evidence/prompt-graphs](evidence/prompt-graphs/README.md)):
+
+| | Laptop | VAST (6 GiB cap) |
+|---|---|---|
+| Install-time compile, empty cache | 46.8 s | 28.2 s |
+| A new server's first 1024² image after it, 4 / 6 GiB | 22.1 s, of which 2.9 s loads the graph | 19.2 s, of which 1.6 s |
+| Later images, 1024², prompts of 17 to 499 tokens | 15.1–19.3 s, 0 compiles | 12.3–13.4 s, 0 compiles |
+| Other sizes after them | 768², 720×1280, 1184×896, 1536²: 0 compiles | 768², 720×1280, 1184×896: 0 compiles |
+| Warm 1024², old against new code, same prompts | 18.4–18.5 s against 18.6 s (+0.6–1.1%) | block 35.6 against 36.1 ms (+1.4%) |
+| 8-item quality against exact, old against new | 23.79 / 0.876 against 24.21 / 0.879 | |
+
+The laptop's warm times are above this section's 12.7–12.9 s for both codes: it has had the FP8 text encoder installed since, so the planner now takes it too (planned 15.3 s), and its disk waits grew. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
+
 ### The inductor's cache on disk
 
-A second process (`release_perf_check.py quality`, the cache left by the matrix) loaded the graphs it had: the wide image's new graph cost 2.6 s over a warm image (15.2 s against 12.7; predicted 15.7), where the first process paid 11.7 s for it (24.4 s). A graph from the disk saves about 9 s; a cold first 1024² image costs about 16 s more than a warm one, a first image whose graphs are on disk 1–3 s. The calibration's single block: 9.8 s cold, 0.6 s cached.
+Measured before the prompt fix, with one graph per size and token count. A second process (`release_perf_check.py quality`, the cache left by the matrix) loaded the graphs it had: the wide image's new graph cost 2.6 s over a warm image (15.2 s against 12.7; predicted 15.7), where the first process paid 11.7 s for it (24.4 s). A graph from the disk saves about 9 s; a cold first 1024² image costs about 16 s more than a warm one, a first image whose graphs are on disk 1–3 s. The calibration's single block: 9.8 s cold, 0.6 s cached.
 
 ### Quality, checked again through the engine
 

@@ -653,7 +653,7 @@ const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= G
 const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed", damaged: "Damaged" };
 const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", check: "Checking the files already installed", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
                      quarantine: "Moving the damaged files aside",
-                     install: "Installing", test: "Testing", measure: "Measuring",
+                     install: "Installing", test: "Testing", measure: "Measuring", compile: "Compiling the performance mode for this GPU",
                      waiting: "Waiting for the images being made" };
 
 async function pollModels() {
@@ -692,13 +692,18 @@ function progressBar(task) {
   const track = el("div", "track"), fill = el("span");
   const total = task.total_bytes || task.file_total;
   const done = task.total_bytes ? task.done_bytes : task.file_done;
-  fill.style.width = total ? `${Math.min(100, done / total * 100)}%` : "100%";
-  if (!total) fill.style.opacity = ".35";
+  // The compile has no bytes: its time against its estimate (the plan of its image).
+  const compiling = task.phase === "compile" && task.compile_elapsed != null;
+  fill.style.width = total ? `${Math.min(100, done / total * 100)}%`
+    : compiling && task.estimate_s ? `${Math.min(95, task.compile_elapsed / task.estimate_s * 100)}%` : "100%";
+  if (!total && !(compiling && task.estimate_s)) fill.style.opacity = ".35";
   track.append(fill);
   const nums = el("div", "nums num");
   const left = `${PHASE_TEXT[task.phase] || "Waiting"}${task.file ? " · " + task.file.split("/").pop() : ""}`;
   const right = total ? `${gb(done)} of ${gb(total)}` + (task.speed_Bps ? ` · ${fmt(task.speed_Bps / 1e6, 0)} MB/s` : "") +
-    (task.eta_s ? ` · ${secs(task.eta_s)} left` : "") : (task.elapsed ? `${secs(task.elapsed)}` : "");
+    (task.eta_s ? ` · ${secs(task.eta_s)} left` : "")
+    : compiling ? `${secs(task.compile_elapsed)} of about ${task.estimate_s ? secs(task.estimate_s) : "a minute"}`
+    : (task.elapsed ? `${secs(task.elapsed)}` : "");
   nums.append(el("span", "", left), el("span", "", right));
   wrap.append(track, nums);
   return wrap;
@@ -732,6 +737,8 @@ function renderModels() {
     } else card.append(el("div", "what", pack.convrot_failed ? "Downloaded, but ConvRot failed in this process and no other transformer is installed. Install another transformer (below), or restart the server to try ConvRot again."
                                          : pack.restart ? "Downloaded, and Triton checked. Restart the server to use it: this one started before Triton was installed."
                                          : pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
+                                         : name === "performance" && running && (running.phase === "compile" || running.kind === "compile") ? "Downloaded. Compiling it for this GPU (below): the first image will not have to."
+                                         : name === "performance" && m.compile && m.compile.needed ? "Downloaded, not compiled for this GPU yet: its first image would compile it, about 10 s more. Compile it now (below)."
                                                          : "Everything this mode needs is here."));
     if (pack.extras && pack.extras.length)
       card.append(el("div", "what", `Optional: ${pack.extras.map(titleOf).join(", ")} (below), converted from the originals.`));
@@ -743,7 +750,8 @@ function renderModels() {
     const box = el("div", "pack"); box.style.marginTop = "12px";
     const head = el("div", "name");
     const what = running.kind === "install" ? `Installing ${running.components.map(titleOf).join(", ")}` :
-      running.kind === "verify" ? `Checking ${titleOf(running.target)}` : running.kind === "triton" ? "Installing Triton" : "Measuring this computer";
+      running.kind === "verify" ? `Checking ${titleOf(running.target)}` : running.kind === "triton" ? (running.phase === "compile" ? "Triton checked: compiling the performance mode" : "Installing Triton")
+      : running.kind === "compile" ? "Compiling the performance mode for this GPU" : "Measuring this computer";
     head.append(el("span", "", what), button("Cancel", () => modelsAction("/api/models/cancel", { task: running.id })));
     box.append(head, progressBar(running));
     if (running.log.length && running.phase !== "download") box.append(el("div", "task-log", running.log.join("\n")));
@@ -754,6 +762,8 @@ function renderModels() {
     const box = el("div", "refusal", `Last task failed: ${failed.error}`); box.style.marginTop = "10px";
     task.append(box);
   }
+  const noted = !running && m.recent[0] && m.recent[0].status === "done" && m.recent[0].note;
+  if (noted) { const box = el("div", "refusal", noted); box.style.marginTop = "10px"; task.append(box); }
 
   const list = $("components"); list.replaceChildren();
   for (const c of m.components) {
@@ -791,6 +801,25 @@ function renderModels() {
   if (m.engine && m.engine.convrot_error)
     trow.append(el("div", "sub refusal", `ConvRot failed to compile here, so the performance mode no longer uses it until the server restarts: ${m.engine.convrot_error}`));
   tr.append(trow);
+  // ConvRot's compiled blocks: compiled here once (after Triton's check), so that the
+  // first image loads them instead of compiling.
+  const k = m.compile;
+  if (k && k.ready) {
+    const krow = el("div", "comp");
+    const ktitle = el("div", "title", "Compiled for this GPU"); ktitle.append(el("span", "tag", "performance"));
+    const kbusy = running && (running.kind === "compile" || running.phase === "compile");
+    const ksub = el("div", "sub", k.state === "compiled"
+      ? `ConvRot's blocks are compiled for this GPU, PyTorch and Triton${k.seconds ? ` (in ${secs(k.seconds)})` : ""}: every image size and prompt uses them, and the first image only loads them from the disk.`
+      : k.state === "stale" ? "PyTorch or Triton changed since the last compile: compile again (about a minute on the GPU), or the first image compiles them, about 10 s more."
+      : "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.");
+    const kact = el("div", "act");
+    kact.append(el("span", `state ${kbusy ? "running" : k.state === "compiled" ? "available" : "missing"}`,
+                   kbusy ? "Compiling" : k.state === "compiled" ? "Compiled" : k.state === "stale" ? "Out of date" : "Not compiled"));
+    if (!kbusy && k.state !== "compiled") kact.append(button("Compile now", () => modelsAction("/api/models/compile")));
+    krow.append(ktitle, kact, ksub);
+    if (k.error && !kbusy) krow.append(el("div", "sub refusal", `The last compile failed: ${k.error}. ConvRot still works: its first image compiles them.`));
+    tr.append(krow);
+  }
 
   const cal = $("calibration"); cal.replaceChildren();
   const crow = el("div", "comp");

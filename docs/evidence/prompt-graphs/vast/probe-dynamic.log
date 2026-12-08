@@ -1,0 +1,10 @@
+W1208 04:48:23.591000 645867 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_inductor/utils.py:2143] [0/0] Not enough SMs to use max_autotune_gemm mode
+4096 {'first_s': 9.087, 'block_ms': 36.134, 'compiles': 1}
+4160 {'first_s': 0.038, 'block_ms': 37.581, 'compiles': 0}
+4128 {'first_s': 0.038, 'block_ms': 37.443, 'compiles': 0}
+4224 {'first_s': 0.038, 'block_ms': 37.415, 'compiles': 0}
+4384 {'first_s': 0.04, 'block_ms': 40.056, 'compiles': 0}
+4608 {'first_s': 0.042, 'block_ms': 42.318, 'compiles': 0}
+1056 {'first_s': 0.008, 'block_ms': 7.804, 'compiles': 0}
+4032 {'first_s': 0.036, 'block_ms': 36.09, 'compiles': 0}
+{"kind": "dynamic", "4096": {"first_s": 9.087, "block_ms": 36.134, "compiles": 1}, "4160": {"first_s": 0.038, "block_ms": 37.581, "compiles": 0}, "4128": {"first_s": 0.038, "block_ms": 37.443, "compiles": 0}, "4224": {"first_s": 0.038, "block_ms": 37.415, "compiles": 0}, "4384": {"first_s": 0.04, "block_ms": 40.056, "compiles": 0}, "4608": {"first_s": 0.042, "block_ms": 42.318, "compiles": 0}, "1056": {"first_s": 0.008, "block_ms": 7.804, "compiles": 0}, "4032": {"first_s": 0.036, "block_ms": 36.09, "compiles": 0}}

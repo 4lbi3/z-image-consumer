@@ -1,0 +1,18 @@
+[0/1] [__recompiles] Recompiling function block in zimage_consumer/compiled.py:463
+[0/1] [__recompiles]     triggered by the following guard failure(s):
+[0/1] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4160
+[0/2] [__recompiles] Recompiling function block in zimage_consumer/compiled.py:463
+[0/2] [__recompiles]     triggered by the following guard failure(s):
+[0/2] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4128
+[0/2] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4128
+[0/3] [__recompiles] Recompiling function block in zimage_consumer/compiled.py:463
+[0/3] [__recompiles]     triggered by the following guard failure(s):
+[0/3] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4192
+[0/3] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4192
+[0/3] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4192
+[0/4] [__recompiles] Recompiling function block in zimage_consumer/compiled.py:463
+[0/4] [__recompiles]     triggered by the following guard failure(s):
+[0/4] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4384
+[0/4] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4384
+[0/4] [__recompiles]     - 0/3: tensor 'x' size mismatch at index 1. expected 4192, actual 4384
+[0/4] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4384

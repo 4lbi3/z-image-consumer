@@ -28,6 +28,8 @@ import sys
 # PyTorch minor version -> the triton-windows release built for it.
 PINS = {"2.15": "3.9.0.post30"}
 TEST = """
+import os
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")  # as zimage_consumer pins it
 import torch
 def f(x):
     return torch.relu(x) * 2.0 + 1.0

@@ -27,6 +27,7 @@ The models (docs/models.md):
     POST /api/models/verify     {component} -> {task}: hashes its files
     POST /api/models/triton     {} -> {task}: installs and checks Triton (ConvRot)
     POST /api/models/calibrate  {} -> {task}: measures this computer (tools/calibrate.py)
+    POST /api/models/compile    {} -> {task}: compiles ConvRot's blocks (zimage_consumer.precompile)
 
 These POSTs are answered only when the server listens on the loopback address (the
 default): elsewhere the host is not checked, and they download, install and use the GPU.
@@ -307,13 +308,15 @@ class App:
                 return {"cancelled": manager.cancel(None if task is None else int(task))}
             if path == "/api/models/verify":
                 return {"task": manager.verify(data.get("component")).id}
-            if path in ("/api/models/triton", "/api/models/calibrate"):
+            if path in ("/api/models/triton", "/api/models/calibrate", "/api/models/compile"):
                 with self.changed:
                     making = self.current is not None or bool(self.queue)
                 if making:  # they need the GPU to themselves
                     raise NotReady("an image is being made: try again when it is done")
                 if path == "/api/models/triton":
                     return {"task": manager.install_triton().id}
+                if path == "/api/models/compile":
+                    return {"task": manager.precompile().id}
                 return {"task": manager.calibrate().id}
         except Refused as error:
             raise NotReady(str(error)) from None

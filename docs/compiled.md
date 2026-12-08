@@ -1,6 +1,6 @@
 # Compiled transformer blocks for the performance mode (prototype)
 
-> Wired in 0.2.0 for ConvRot's transformer: see [performance.md](performance.md#profiles). The compiled bf16 and the W8A8 variants measured here are not. The study below is kept as it was written.
+> Wired in 0.2.0 for ConvRot's transformer: see [performance.md](performance.md#profiles). The compiled bf16 and the W8A8 variants measured here are not. The study below is kept as it was written. It compiled with `dynamic=False`, one graph per token count; 0.2.0 marks the token dimension dynamic instead, one graph for every size and prompt ([performance.md](performance.md#before-the-prompt-fix-one-graph-per-token-count)).
 
 December 7, 2026, the laptop (RTX 3060 Laptop 6 GB, Ampere sm_86, torch 2.15.0+cu132). A prototype on the branch `exp/compiled`, not wired into the engine, the planner or the UI. Evidence in [evidence/compiled](evidence/compiled/).
 

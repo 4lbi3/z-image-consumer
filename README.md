@@ -9,12 +9,12 @@ Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B paramet
 Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of RAM, on Windows 11.
 
 - **Bit-exact on a 6 GB card.** The original bf16 transformer alone is 12.3 GB. The exact mode streams it from the disk and gives the original diffusers pipeline's image bit for bit on the same GPU: 109 intermediate tensors, the pixels and the PNG file are identical ([how](#how-exact-is-verified)). It is also **5–7 times faster** than the original run with diffusers' own offload: 37 s instead of 213 s for a 1024² image.
-- **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps. A 1024² image takes about 13–15 s with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact. The image stays a close variant of the exact one (25.5 dB on average), closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles)).
+- **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps. A 1024² image takes about 13–15 s with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact. The image stays a close variant of the exact one (25.5 dB on average), closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles)). One compiled graph serves every size and every prompt up to 512 tokens, and it is compiled while the performance mode installs (about 47 s on the laptop): no image waits for a compile, the first one included.
 - **You set the budget; the planner keeps to it.** Two sliders say how much VRAM and RAM the program may take. Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks. In the release's measurements of the performance mode the predicted time had a median error of 2.5%, and every measured peak stayed within its budget. A request that cannot fit is refused at once, with the least it needs ([budget](docs/budget.md)).
 - **No silent loss of quality.** The exact mode never trades bits: a tight budget costs time, not bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **One click on Windows.** `install.bat` installs the program; `start.bat` opens the page. Its Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels. 474 tests run on the CPU, and 138 negative controls each bring back a past bug to show its test catches it. The release went through an internal review and four external ones; the measurements and logs are in [docs/evidence](docs/evidence/).
+- **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels. 500 tests run on the CPU, and 153 negative controls each bring back a past bug to show its test catches it. The release went through an internal review and four external ones; the measurements and logs are in [docs/evidence](docs/evidence/).
 
 ## What it does
 
@@ -99,7 +99,7 @@ uv sync --inexact
 
 `--inexact` keeps packages the lock does not list: Triton, which the Models panel installs for the ConvRot transformer, is one of them (a plain `uv sync` removes it).
 
-The page's Models panel ([docs/models.md](docs/models.md)) does steps 4 to 6 per mode: it downloads a pack, measures this computer ("Measure now"), converts the optional FP8 weights (listed per component, below the packs), and installs and checks Triton for the ConvRot transformer; restart the server after the Triton install. From the command line, `uv run python -m zimage_consumer models install pack:exact` (or `pack:performance`) replaces step 4 only: step 5 is still needed, and Triton is installed from the page. For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder). The FP8 weights of step 6 are an optional extra that no pack installs.
+The page's Models panel ([docs/models.md](docs/models.md)) does steps 4 to 6 per mode: it downloads a pack, measures this computer ("Measure now"), converts the optional FP8 weights (listed per component, below the packs), and installs and checks Triton for the ConvRot transformer, then compiles ConvRot for this GPU (about a minute, once, so that no image pays it); restart the server after the Triton install. From the command line, `uv run python -m zimage_consumer models install pack:exact` (or `pack:performance`) replaces step 4 only: step 5 is still needed, and Triton is installed from the page. Once Triton is checked, `pack:performance` also compiles ConvRot for this GPU, as `uv run python -m zimage_consumer models compile` does. For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder). The FP8 weights of step 6 are an optional extra that no pack installs.
 
 **3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
@@ -158,7 +158,7 @@ reach it. In the page:
 - set the VRAM and RAM budgets: the time estimate follows the sliders;
 - press **Generate**.
 
-The first image also loads the runtime, so it takes a few seconds more. In the performance mode with ConvRot, an image whose size, or whose prompt length in steps of 32 tokens, this computer has not made before also compiles the transformer for it: about 8–10 s more, once. The page's estimate includes it. The compiled graphs are kept on the disk, so a later start reuses them. Stop the server with Ctrl+C in the terminal.
+The first image also loads the runtime, so it takes a few seconds more. In the performance mode with ConvRot, the first image after a start also loads ConvRot's compiled blocks from the disk, about 3 s; they were compiled when the mode was installed, once for every size and prompt. If that compile was skipped or failed, or after a PyTorch or Triton upgrade, the first image compiles them instead, about 8–10 s more (the Models panel offers to compile them again). The page's estimate includes it. Stop the server with Ctrl+C in the terminal.
 
 ![The web UI on the laptop](docs/images/ui-page.png)
 
@@ -285,7 +285,7 @@ Performance mode on the same laptop, against exact mode with the same budget (ge
 
 The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
 
-With ConvRot and the step cache (version 0.2.0), the same laptop, the performance pack only, seconds from the request to the image once the size is compiled ([docs/performance.md](docs/performance.md#profiles)):
+With ConvRot and the step cache (version 0.2.0), the same laptop, the performance pack only, seconds from the request to the image, warm ([docs/performance.md](docs/performance.md#profiles)):
 
 | Image | VRAM / RAM budget | Performance | Chosen | Quality vs exact |
 |---|---|---:|---|---|
@@ -294,7 +294,7 @@ With ConvRot and the step cache (version 0.2.0), the same laptop, the performanc
 | 1024² | 4.0 / 6 GiB | 12.7–12.9 s | ConvRot, step 7 reused | the same |
 | 1344×768 | 5.5 / 4 GiB | 13.2–13.4 s | ConvRot, step 7 reused | the same |
 
-The first image of each size also compiles the transformer's blocks for it: about 8–10 s per graph, two for a new size, one for a new prompt length (in steps of 32 tokens). A cold first 1024² image took about 45 s. Compiled graphs are kept on the disk, in `models/.zic-compile`; a later process loads them in 1–3 s ([performance](docs/performance.md#the-first-image-pays-the-compile)).
+ConvRot's blocks run through one compiled graph for every size and prompt. The Models panel compiles it when the performance mode is installed: 46.8 s on the laptop, once. A server started after that loads it from `models/.zic-compile` at its first image: 22.1 s for that first 1024² image at 4 / 6 GiB, of which 2.9 s loads the graph. No later image compiles, whatever its size or prompt length ([performance](docs/performance.md#measured-after-the-prompt-fix)). Before this fix, each new size and each new prompt length (in steps of 32 tokens) compiled for 8–10 s.
 
 ### Exact against performance
 

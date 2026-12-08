@@ -100,11 +100,11 @@ One task at a time runs on a server thread (`downloads.Manager`), in the order a
 
 **Not beside an image.** The server's image queue and these steps share one lock (`App.exclusive`):
 - the conversions (the bf16 cast, `convert_fp8.py`, `convert_lossless.py`, the ConvRot import) and the quarantine of damaged files, for their RAM: the engine's runtime is dropped first, with its pinned RAM cache (up to the RAM budget) and its GPU memory;
-- the Triton test and the measure, which also need the GPU: the runtime is dropped the same way.
+- the Triton test, the measure and the compile, which also need the GPU: the runtime is dropped the same way.
 
 The next image builds the runtime again (`rebuild_s`).
 
-Such a step waits (phase `waiting`) until no image is being made or queued. New images wait in the queue until it is done. Downloads run beside images. `POST /api/models/triton` and `/api/models/calibrate` are refused (409) while an image is being made or queued.
+Such a step waits (phase `waiting`) until no image is being made or queued. New images wait in the queue until it is done. Downloads run beside images. `POST /api/models/triton`, `/api/models/calibrate` and `/api/models/compile` are refused (409) while an image is being made or queued.
 
 **After a task.** The server re-reads which weights are installed (`Engine.refresh_weights`) and the machine profile (`Engine.reload_machine`: a measure from the page writes a new `profile.json`), or builds the engine if it did not exist yet.
 
@@ -140,12 +140,24 @@ ConvRot runs through `torch.compile`, whose kernels are Triton's. On Linux, PyTo
 2. **Pinned to the installed PyTorch.** `triton_setup.PINS` maps the PyTorch minor version to a release: today `2.15 → triton-windows==3.9.0.post30`. A PyTorch without a pin is refused, with the reason. The package goes into the project's environment, through `uv pip install --python <the environment's python>`, or `python -m pip` when uv is not found.
 3. **Checked.** A subprocess compiles one small function with `torch.compile` on the GPU and compares it with eager. It is stopped after `triton_setup.TEST_SECONDS` (15 minutes: the first compile on Windows builds Triton's runtime), and that counts as a failed check. The result, with the PyTorch and Triton versions, goes into `.zic-models.json`. Triton counts as available only after a check that passed with the versions installed now. A PyTorch upgrade asks for a new check.
 4. **Measured.** After a check that passed, with ConvRot installed and `profile.json` there, the task runs `tools/calibrate.py SNAPSHOT PROFILE --convrot-only` (GPU to itself, same deadline): ConvRot's compiled block at three token counts and the seconds of one compile, cold and from the inductor's cache on disk, into the machine profile. A failed measure is only logged: the planner then uses `budget.CONVROT_BLOCK_RATIO` (0.48 of the bf16 block) and the default compile times.
-5. **A clear failure.** If the install or the check fails, the panel shows the error, with what happens instead: "without Triton the performance mode uses the FP8 transformer if installed, otherwise the exact weights". ConvRot is not offered then.
-6. **`pyproject.toml` and `uv.lock` are not changed.** Re-locking with the installed uv rewrites the NVIDIA markers of the lock. Two consequences:
+5. **Compiled.** Then the same task compiles ConvRot's blocks for this GPU, so that the first image does not: [The compile](#the-compile), below.
+6. **A clear failure.** If the install or the check fails, the panel shows the error, with what happens instead: "without Triton the performance mode uses the FP8 transformer if installed, otherwise the exact weights". ConvRot is not offered then.
+7. **`pyproject.toml` and `uv.lock` are not changed.** Re-locking with the installed uv rewrites the NVIDIA markers of the lock. Two consequences:
    - `uv sync` (exact by default) would remove Triton: `install.bat` now runs `uv sync --inexact`. `uv run` does not remove packages.
    - After an exact sync, the panel finds Triton missing and offers it again.
 
    A safe way to put Triton in the project, left for later: a dependency group with a Windows marker, locked by the same uv version that made the current lock, and checked by diffing the lock for the NVIDIA markers.
+
+## The compile
+
+ConvRot's blocks run through one compiled graph that serves every image size and prompt ([performance.md](performance.md#the-first-image-pays-the-compile)). Compiled cold, it takes about 8–10 s on the laptop; a process that finds it in the inductor's cache on disk (`models/.zic-compile`) loads it in 1–2 s. The model manager compiles it when the performance mode is installed, so the user's first image, their first contact with the program, only loads it.
+
+- **What runs.** `python -m zimage_consumer.precompile SNAPSHOT PROFILE`, a subprocess with the GPU to itself (the server's runtime dropped, no image beside it), with Triton's deadline. It makes one 512² performance-mode image through the engine, ConvRot forced, not saved: the graph a real image makes, by the same code. Then it calls that graph at the token counts of every size the page offers (512², 768², 1024², 1536², 2048², 3:4, 4:3, 2:3, 3:2, 9:16, 16:9) and of the custom sizes' extremes (256², 256×2048, 2048×256): the noise refiners' count (image tokens) and the main layers' with the shortest (32) and the longest (512) caption, 28 counts. None may compile another graph: if one did, the task fails (exit 3), since the planner prices one graph. Every custom size from 256 to 2048 in steps of 16 lies within the graph's token range, so no size compiles later.
+- **When.** At the end of Triton's install and check, after the measure. Alone: "Compile now" in the panel's "Compiled for this GPU" row (`POST /api/models/compile`), or `python -m zimage_consumer models compile`. `python -m zimage_consumer models install pack:performance` compiles once the pack is there and Triton is checked; without Triton it says what to do.
+- **Its record.** `models/.zic-compile/graphs.json` holds the graph's name (`budget.COMPILED_GRAPH`) with the PyTorch and Triton versions it was compiled for. The panel's row says Compiled, Not compiled, or Out of date when either version changed since (an upgrade); "Compile now" compiles it again. A PyTorch upgrade also asks for a new Triton check, which compiles again at its end. The task's result goes into `.zic-models.json` (`compile`: ok, seconds or the error).
+- **The estimate.** The subprocess plans its image first and reports the planned seconds, plus the check's; the page shows "N s of about M s" from then, "about a minute" before.
+- **Cancel and failure.** Cancel stops the subprocess; the inductor's cache keeps what was written, and the next run starts over from it. If the compile fails, Triton stays checked and ConvRot stays usable: the panel says that its first image compiles instead, about 10 s more, and offers to compile again.
+- **Measured.** From an empty cache: 46.8 s on the laptop (its estimate said 45.9 s), 28.2 s on the VAST. A server started after it loads the graph at its first image in 2.9–3.7 s on the laptop (1.6 s on the VAST), and compiles nothing after that, at any size or prompt length ([evidence/prompt-graphs](evidence/prompt-graphs/README.md#the-compile-at-install-time)).
 
 ## Calibration
 
@@ -161,12 +173,13 @@ The engine is built when the base files and `profile.json` are there. Until then
 
 | Request | Answer |
 |---|---|
-| `GET /api/models` | every component's state and sizes, the packs (ready, plan, download, disk at most and after), the running task (phase, file, bytes, speed, time left, log), Triton, whether `profile.json` exists, free disk, and the engine (ready, building, error, modes) |
+| `GET /api/models` | every component's state and sizes, the packs (ready, plan, download, disk at most and after), the running task (phase, file, bytes, speed, time left, the compile's estimate, log), Triton, the compile (`compiled`, `missing` or `stale`; whether it is needed), whether `profile.json` exists, free disk, and the engine (ready, building, error, modes) |
 | `POST /api/models/install` `{target}` | `{task}`; 409 when there is nothing to do, or not enough disk |
 | `POST /api/models/cancel` `{task?}` | `{cancelled}` |
 | `POST /api/models/verify` `{component}` | `{task}` |
 | `POST /api/models/triton` | `{task}` |
 | `POST /api/models/calibrate` | `{task}` |
+| `POST /api/models/compile` | `{task}`; 409 without ConvRot, a checked Triton or `profile.json` |
 
 The same rules as the rest of the API apply: the host checked, JSON bodies. In addition, the `POST /api/models/*` requests are answered only when the server listens on the loopback address (the default). With `--host` set to another address they are refused (403), because they download about 40 GB, run `pip install` and use the GPU, and without a loopback address the host is not checked. `GET /api/models` still answers. A token printed at start was the alternative; the simpler rule was chosen because the models are installed once, from the computer itself.
 
@@ -176,6 +189,7 @@ The same rules as the rest of the API apply: the host checked, JSON bodies. In a
 uv run python -m zimage_consumer models list
 uv run python -m zimage_consumer models install pack:exact      # or a component id
 uv run python -m zimage_consumer models verify transformer-bf16
+uv run python -m zimage_consumer models compile                 # ConvRot's blocks, for this GPU (once Triton is checked)
 ```
 
 `tools/fetch_weights.py` still downloads the whole original in one go. The manager recognizes what it installs, and the other way round, since both keep `CONVERSION.json`.
