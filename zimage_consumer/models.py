@@ -949,7 +949,8 @@ def copy_config_problem(snapshot, directory, name):
         return "missing"
     except (OSError, ValueError) as error:
         return f"unreadable ({type(error).__name__})"
-    if actual != expected:
+    # Constructors distinguish integer sizes from floats and booleans, including inside lists.
+    if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
         return f"differs from the base snapshot's {name} config"
     if name == "transformer" and not transformer_config_ok(actual):
         return f"lacks {', '.join(TRANSFORMER_CONFIG_KEYS)}"

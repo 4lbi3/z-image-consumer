@@ -422,7 +422,7 @@ MUTATIONS = [
      "        stored = index_directory(directory, packed=False)\n",
      "        stored = index_directory(directory, packed=False)\n", "tests.test_copy_configs"),
     ("R3-1c a copy's config judged by its keys alone", "zimage_consumer/models.py",
-     "    if actual != expected:\n        return f\"differs from the base snapshot's {name} config\"",
+     "    if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):\n        return f\"differs from the base snapshot's {name} config\"",
      "    if False:\n        return f\"differs from the base snapshot's {name} config\"", "tests.test_copy_configs"),
     ("R3-1d Verify skips a copy's config", "zimage_consumer/models.py",
      "            if path.name in own_files(comp):  # a copy's config (and ConvRot's index)\n"

@@ -197,6 +197,23 @@ class Copies(unittest.TestCase):
                 self.assertIsNone(budget.lossless_component(self.snapshot, self.root / f"{S}-lossless",
                                                             "transformer"))
 
+    def test_fp8_text_with_float_layer_count_keeps_bf16_available(self):
+        from types import SimpleNamespace
+        from zimage_consumer.engine import Engine
+
+        path = self.root / f"{S}-fp8/text_encoder/config.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config["num_hidden_layers"] = float(config["num_hidden_layers"])
+        path.write_text(json.dumps(config), encoding="utf-8")
+        engine = SimpleNamespace(snapshot=self.snapshot, fp8_dir=Path(f"{self.snapshot}-fp8"),
+                                 lossless_dir=Path(f"{self.snapshot}-lossless"), lossless_wanted=True,
+                                 convrot_dir=Path(f"{self.snapshot}-convrot"), convrot_error=None,
+                                 triton_ready=lambda: False)
+        Engine.refresh_weights(engine)
+        self.assertIn("bf16", engine.allowed["text"])
+        self.assertNotIn("fp8", engine.allowed["text"])
+        self.assertFalse(self.registry.verify("text-encoder-fp8")["ok"])
+
     def test_the_engine_does_not_offer_it(self):
         from types import SimpleNamespace
         from zimage_consumer.engine import Engine
