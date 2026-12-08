@@ -65,6 +65,28 @@ With 0.9 GiB held the plan counted about 0.8 GiB, the RAM cache gave it up befor
 
 The VAST columns are from a second run, on 2026-12-08, for external review 5. It used the planner that reserves a new runtime's staging buffers (see the VRAM section below) and the same sequences. The working-set peaks are within 0.06 GiB of the first run's. In both runs the 2048² exact image at 5.5 / 14 peaked at 13.8 GiB against 13.58 planned: within the budget, inside the 0.25 GiB margin of the planner's check.
 
+## What the plan credits (external review 6)
+
+`Machine.base_rss` is a peak: the calibration's fresh process, with its CUDA context, making a 512² image with no cache. The plan compares the RSS with the process's own start instead (`start_rss`, measured with the CUDA context, before any runtime and the warm-up), and credits what runtimes bring by the end of their first image, one number capped at `base_rss - start_rss`: a runtime's growth while it is there, and after its close what it left of what it had brought. Everything else above the start is held and goes into the plan (`held_MiB`, `held_from`).
+
+Measured on the VAST on 2026-12-08 (RTX 3060, `base_rss` 2.448 GiB, 512² bf16 at 4 / 14 GiB, one process, each reading after `release_host_memory`):
+
+| Point | RSS GiB |
+|---|---|
+| after the imports / `Engine(...)` with its CUDA context (`start_rss`) | 0.51 / 0.93 |
+| first runtime: image start / peak / RAM cache / quiet after | 0.93 / 13.56 / 11.08 / 13.55 |
+| after its close | 1.73 |
+| second runtime: image start / peak / RAM cache / quiet after | 1.73 / 12.77 / 10.29 / 12.76 |
+| after the closes of runtimes 2 to 5 | 1.73, 1.74, 1.74, 1.74 |
+
+The peak less the cache is 2.48 GiB for every runtime: the 0.80 GiB the first runtime left (the CUDA libraries and kernels its image loaded) is reused by every later one, and does not grow. Counted as held, it took 0.79 GiB of RAM cache from every plan after a swap (11.08 → 10.29 GiB); credited, the plans after a swap are the first one's. `tests/test_held_ram.py` (`Credit`) runs this sequence.
+
+The same five runtimes with the credit ([credit_check.py](credit_check.py), [vast/credit-5-runtimes.jsonl](vast/credit-5-runtimes.jsonl), 135 s): every runtime planned with nothing held, took the same 11.08 GiB RAM cache and peaked at 13.56 GiB against 14; the credit was 0.785 GiB after the first close and 0.791 after the fifth, under its cap of 1.524.
+
+Not credited: what arrives between runtimes (ConvRot's graph after the warm-up, 410 MiB; a tool run in the same process), what arrives after a runtime's first image or its cancel, what a runtime whose first image did not end leaves, and ConvRot's graph when a first image loads it (512 MiB of that image's growth, `WARM_UP_RAM`). The residual risk: a leak inside a runtime's first image is credited up to what is left of the cap (here 1.52 GiB, less the 0.80 GiB left and the next runtime's staging), and so is any other memory a first image loads that a runtime of other weights does not reuse. Growth beyond the cap is counted in full.
+
+The laptop's own figures are not measured yet: [credit_check.py](credit_check.py) prints them (the start, each runtime's peak less its cache, the RSS after each close, the credit).
+
 ## VRAM: the device against the allocator
 
 External review 5 asked what the 2048² exact image at 4 GiB of VRAM used. Its VRAM figure, `gpu_peak_GiB`, is PyTorch's reserved peak: 4.14 GiB on the VAST and 4.16 on the laptop, above the 4 GiB budget. The exact decoder runs a convolution whose cuDNN workspace does not fit in VRAM in an overflow pool, which puts it in mapped host RAM (`cudaHostAlloc`). PyTorch counts that pool's segments as reserved device memory. The reserved peak alone therefore cannot say how much VRAM the process used.
@@ -88,6 +110,7 @@ The VAST, both sequences ([vast/held-4-6](vast/held-4-6.jsonl), [vast/held-5.5-8
 
 - **The 4.14 GiB is mostly not VRAM.** At 4 GiB the 2048² exact decode held 4.00 GiB of cuDNN workspace in mapped host RAM. The device peaked at 3.57 GiB, within the budget and under the plan's 3.62. At 5.5 GiB the workspace fit in VRAM, and nothing went to host RAM.
 - **Every image's device peak was within its budget and under the plan's figure.** The device figure is higher than the allocator's when nothing is mapped, by about 0.17 GiB. Most likely this is the CUDA context and the kernels the driver loaded, which the allocator does not count.
+- **Which GPU.** Since external review 6 the tool reads the GPU the engine runs on: it reads every GPU's used memory before the process makes its CUDA context, then matches PyTorch's device to its NVML device by UUID and checks their PCI bus ids (`device_identity` on the first line). Until then it read NVML's first GPU, whatever `CUDA_VISIBLE_DEVICES` chose: on a host with two GPUs, an idle first one could have given `within_vram: true` for an image over its budget on the second. When the identity does not match, or a sample fails, the line has no device figure and no `within_vram` (null, with `device_error`). The VAST's 2048² exact image at 4 GiB again, with the GPU matched ([vast/held-2048-4-matched](vast/held-2048-4-matched.jsonl)): allocator 4.14, mapped host 4.00, device 3.57 GiB, as in the run above. The VAST has one GPU, so the earlier runs read the right one.
 - **What this does not show.** The device figure is sampled. A peak shorter than 2 ms could fall between two samples. This is a bound of the sampling, not a proof. It counts the whole GPU less what was used before the process started (377 MiB on the VAST at that moment). The VAST's GPU lock kept other GPU work off it during the run, but a process that started or stopped during the run would shift the figure. The laptop's 4.16 GiB was not measured again: the laptop is shared, and these runs are on the VAST only. Its decode makes the same placement decisions for the same shapes and limit, but its device peak there is not established.
 
 The server on the laptop ([warm-up/laptop/server-first](../warm-up/laptop/server-first.jsonl)), four 1024² images at 4 / 6: working set at most 5.61 GiB, private 5.39, VRAM 2.35 GiB (the allocator's peak).

@@ -545,7 +545,7 @@ MUTATIONS = [
      "    from . import budget\n    if not force and budget.COMPILED_GRAPH in engine.compiled_cached():\n",
      "tests.test_warmup"),
     ("WU12 the runtime's first build priced as a rebuild", "zimage_consumer/engine.py",
-     "            cost = self.machine.build_s if self.runtime is None else self.machine.rebuild_s\n",
+     "            cost = self.machine.build_s if self.runtime is None and not replacing else self.machine.rebuild_s\n",
      "            cost = self.machine.rebuild_s\n", "tests.test_warmup"),
     # The RAM measure (docs/performance.md#memory, docs/evidence/ram-peak).
     ("RP1 the private peak not sampled", "zimage_consumer/engine.py",
@@ -565,21 +565,22 @@ MUTATIONS = [
      "        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine\n",
      "        machine = self.machine\n", "tests.test_held_ram"),
     ("RP7 nothing released before an image", "zimage_consumer/engine.py",
-     "        release_host_memory()\n        plan = self.plan(request)\n", "        plan = self.plan(request)\n",
+     "        release_host_memory()\n        plan = self._admitted(requests)\n", "        plan = self._admitted(requests)\n",
      "tests.test_held_ram"),
     ("RP8 the RAM cache counted as held", "zimage_consumer/engine.py",
-     "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache - prompts\n",
-     "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - prompts\n", "tests.test_held_ram"),
+     "        return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts\n",
+     "        return rss - self.start_rss - self.credit - prompts, rss, cache, prompts\n", "tests.test_held_ram"),
     ("RP9 a smaller cache given back only inside the image", "zimage_consumer/engine.py",
      "        if target < held:\n            runtime.configure_cache(", "        if False:\n            runtime.configure_cache(",
      "tests.test_held_ram"),
     # 0.2.0's Codex review of 8052d6a, the engine's findings (tests/test_codex_engine.py).
     ("CX-E2 no runtime: the RSS above the base not counted", "zimage_consumer/engine.py",
-     "            return self.machine, 0, {\"cold_rss\": int(_rss_gib() * 2**30)}\n",
-     "            return self.machine, 0, {}\n", "tests.test_held_ram tests.test_codex_engine"),
+     "        return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts\n",
+     "        return (rss - self.start_rss - self.credit - cache - prompts if self.runtime is not None else 0), rss, "
+     "cache, prompts\n", "tests.test_held_ram tests.test_codex_engine"),
     ("CX-E3 a switch of weights keeps the outgoing runtime into the measure", "zimage_consumer/engine.py",
-     "            self.drop_runtime()\n            release_host_memory()\n            return\n",
-     "            return\n", "tests.test_held_ram"),
+     "            self.drop_runtime()\n            release_host_memory()\n            return True\n",
+     "            return True\n", "tests.test_held_ram"),
     ("CX-E4a a compile run again keeps the earlier run's mark", "zimage_consumer/precompile.py",
      "    set_validated(engine.compile_dir, None)\n", "", "tests.test_codex_engine"),
     ("CX-E4b the compile marked before its check's outcome", "zimage_consumer/precompile.py",
@@ -665,18 +666,14 @@ MUTATIONS = [
     ("CX-L1 a compile with nothing to do recorded as a compile", "zimage_consumer/downloads.py",
      "        if result.get(\"already\"):\n", "        if False:\n", "tests.test_precompile"),
     # External review 5 of 3128fe4, the plan (tests/test_held_ram.py).
-    ("X5-P1a no runtime: its staging buffers taken as allocated", "zimage_consumer/budget.py",
-     "max(0, int(cold_rss) + staging * inventory.staging_unit - base)", "max(0, int(cold_rss) - base)",
-     "tests.test_held_ram"),
-    ("X5-P1b no runtime: the performance profiles planned without the RSS", "zimage_consumer/budget.py",
-     "                                               images, steps, cold_rss=cold_rss)",
-     "                                               images, steps)", "tests.test_held_ram"),
-    ("X5-P1c no runtime: the RAM refusal checked without the RSS", "zimage_consumer/budget.py",
-     "                     staging=staging, images=images, step_cache=step_cache, cold_rss=cold_rss)\n    need = probe",
-     "                     staging=staging, images=images, step_cache=step_cache)\n    need = probe",
-     "tests.test_held_ram"),
+    # X5-P1b and X5-P1c (budget.py's cold_rss, gone with external review 6's baseline) removed.
+    ("X5-P1a no runtime: its staging buffers taken as allocated", "zimage_consumer/engine.py",
+     "        cache = prompts = 0\n        if self.runtime is not None:\n            try:\n"
+     "                cache = int(self.runtime.engine.cache_bytes)",
+     "        cache, prompts = self.machine.base_rss - self.start_rss - self.credit, 0\n        if self.runtime is not None:\n"
+     "            try:\n                cache = int(self.runtime.engine.cache_bytes)", "tests.test_held_ram"),
     ("X5-P2 the group chosen without the RAM held", "zimage_consumer/engine.py",
-     "        machine, _, cold = self._held()\n", "        machine, cold = self.machine, {}\n", "tests.test_held_ram"),
+     "        machine, _, _ = self._held()\n", "        machine = self.machine\n", "tests.test_held_ram"),
     ("X5-P3 a group refused at its start ends the command", "zimage_consumer/__main__.py",
      "            if len(chunk) == 1:\n                sys.exit(f\"does not fit: {error.reason}\")\n",
      "            if True:\n                sys.exit(f\"does not fit: {error.reason}\")\n", "tests.test_held_ram"),
@@ -852,6 +849,95 @@ MUTATIONS = [
      "    if (modelsKey !== null && key !== modelsKey) schedulePlan();\n", "", "tests.test_ui_page.PageScript"),
     ("X6-U11 the events back after a restart with the page kept as it was", "zimage_consumer/ui/index.html",
      "  events.onopen = () => { if (lost) location.reload(); };", "", "tests.test_ui_page.PageScript"),
+    # X6-E: external review 6 (Codex, f51aaa5), the admission gate (P1-1) and the VRAM
+    # evidence tool's GPU (P2-6), tests/test_held_ram.py.
+    ("X6-E1 a runtime swap built on the plan made with the old runtime there", "zimage_consumer/engine.py",
+     "            plan = self._admitted(requests, replacing=True)\n", "            pass\n", "tests.test_held_ram"),
+    ("X6-E2 the admission made before the old runtime is closed", "zimage_consumer/engine.py",
+     "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
+     "            plan = self._admitted(requests, replacing=True)\n",
+     "        again = self._admitted(requests, replacing=True)\n"
+     "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
+     "            plan = again\n", "tests.test_held_ram"),
+    ("X6-E3 the rebuild after a swap priced as a first build", "zimage_consumer/engine.py",
+     "self.machine.build_s if self.runtime is None and not replacing else", "self.machine.build_s if self.runtime is None else",
+     "tests.test_held_ram.ReviewersCase"),
+    ("X6-E4 the build closes a runtime of other weights itself and builds over it", "zimage_consumer/engine.py",
+     "        if self.runtime is not None and weights != self.loaded:\n            raise RuntimeError(",
+     "        if self.runtime is not None and weights != self.loaded:\n            self.runtime.close()\n"
+     "            self.runtime = None\n        if False:\n            raise RuntimeError(",
+     "tests.test_held_ram.ReviewersCase"),
+    ("X6-E5 the warm-up allocates with no check", "zimage_consumer/engine.py",
+     "                self._admit_warm_up(call)\n", "                pass\n", "tests.test_held_ram.WarmUpGate"),
+    ("X6-E6 the warm-up's RAM not checked", "zimage_consumer/engine.py",
+     "        if budget.WARM_UP_RAM + budget.RAM_MARGIN > available:\n", "        if False:\n",
+     "tests.test_held_ram.WarmUpGate"),
+    ("X6-E7 the evidence tool reads NVML's first GPU", "docs/evidence/ram-peak/held_check.py",
+     "        return self.nvml.used(self.handle)\n", "        return self.nvml.used(self.nvml.handle(0))\n",
+     "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E8 the evidence tool gives a verdict after a failed sample", "docs/evidence/ram-peak/held_check.py",
+     "        if self.error is not None:\n            self.peak = None\n", "",
+     "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E9 the evidence tool trusts the UUID without the PCI bus id", "docs/evidence/ram-peak/held_check.py",
+     "        if tuple(self.nvml.pci(handle)) != cuda_pci:\n", "        if False:\n",
+     "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E10 the evidence tool keeps its verdict when another program gave VRAM back",
+     "docs/evidence/ram-peak/held_check.py",
+     "    if device.peak is None or others is None or not baseline:\n",
+     "    if device.peak is None or others is None:\n", "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E11 a RAM budget above what the machine has admitted as asked", "zimage_consumer/engine.py",
+     "        if room < asked:\n            requests = [replace(",
+     "        if False:\n            requests = [replace(", "tests.test_held_ram.Gate"),
+    ("X6-E12 a half-built runtime kept for the next image", "zimage_consumer/engine.py",
+     "            self.drop_runtime()  # a half-built runtime is not kept for the next image\n", "",
+     "tests.test_held_ram.FailedBuild"),
+    ("X6-E13 a recorded call without inputs stops the warm-up with an error", "zimage_consumer/engine.py",
+     "        except (KeyError, IndexError, TypeError, ValueError):\n            raise budget.Infeasible(\"the recorded call",
+     "        except ():\n            raise budget.Infeasible(\"the recorded call", "tests.test_held_ram.WarmUpGate"),
+    ("X6-E14 the compressed weights' decoder first checked beside an image", "zimage_consumer/engine.py",
+     "        self._lossless()\n        try:\n            budget.plan(self.inventory",
+     "        try:\n            budget.plan(self.inventory", "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X6-E15 the RSS compared with base_rss a peak (the ext5 rule)", "zimage_consumer/engine.py",
+     "        return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts\n",
+     "        return rss - (self.machine.base_rss if self.runtime is not None else self.start_rss + self.credit) "
+     "- cache - prompts, rss, cache, prompts\n", "tests.test_held_ram"),
+    ("X6-E16 the credit not capped at what base_rss gives a runtime", "zimage_consumer/engine.py",
+     "        return max(0, self.machine.base_rss - self.start_rss)\n", "        return 2**62\n",
+     "tests.test_held_ram.Credit"),
+    ("X6-E17 memory that arrived between runtimes credited as reused", "zimage_consumer/engine.py",
+     "            left = max(0, int(_rss_gib() * 2**30) - built[\"rss\"] - during)\n",
+     "            left = max(0, int(_rss_gib() * 2**30) - self.start_rss - built[\"credit\"] - during)\n",
+     "tests.test_held_ram.Credit"),
+    ("X6-E18 a refusal does not say what the held RAM is", "zimage_consumer/engine.py",
+     "            raise budget.Infeasible(f\"{refused.reason}; {source}\"", "            raise budget.Infeasible(f\"{refused.reason}\"",
+     "tests.test_held_ram.Baseline"),
+    ("X6-E19 the process's start measured after the warm-up", "zimage_consumer/engine.py",
+     "        self.device_view = DeviceView()  # before anything else touches the GPU\n"
+     "        self.start_rss = self._baseline_rss()\n",
+     "        self.device_view = DeviceView()  # before anything else touches the GPU\n",
+     "tests.test_held_ram.Baseline"),
+    ("X6-E20 a first image that did not end credits what its runtime left", "zimage_consumer/engine.py",
+     "            reused = min(left, built[\"growth\"]) if built[\"first_image\"] else 0\n",
+     "            reused = min(left, built[\"growth\"])\n", "tests.test_held_ram.Credit"),
+    ("X6-E21 what arrived after the first image credited at the close", "zimage_consumer/engine.py",
+     "            left = max(0, int(_rss_gib() * 2**30) - built[\"rss\"] - during)\n",
+     "            left = max(0, int(_rss_gib() * 2**30) - built[\"rss\"])\n", "tests.test_held_ram.Credit"),
+    ("X6-E22 the first image's growth not measured", "zimage_consumer/engine.py",
+     "        if built is None or built[\"first_image\"] or self.start_rss is None:\n",
+     "        if built is None or built[\"first_image\"] or self.start_rss is None or first_image:\n",
+     "tests.test_held_ram.Credit"),
+    ("X6-E23 ConvRot's graph loaded by a first image credited as reused", "zimage_consumer/engine.py",
+     "            growth -= budget.WARM_UP_RAM\n", "            pass\n", "tests.test_held_ram.Credit"),
+    ("X6-E24 a new machine profile leaves the credit above its cap", "zimage_consumer/engine.py",
+     "                self.credit = min(self.credit, self._credit_cap())\n", "                pass\n",
+     "tests.test_held_ram.Credit"),
+    ("X6-E25 the start measured later starts CUDA in the planner's preview", "zimage_consumer/engine.py",
+     "        has none stays without one, and its start is lower (the plan counts more).\"\"\"\n"
+     "        release_host_memory()\n",
+     "        has none stays without one, and its start is lower (the plan counts more).\"\"\"\n"
+     "        torch.cuda.mem_get_info()\n"
+     "        release_host_memory()\n",
+     "tests.test_held_ram.Held"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
@@ -943,7 +1029,8 @@ def main():
         return 2
     copy = Path(tempfile.mkdtemp(prefix="zic-negative-"))
     try:
-        for name in ("zimage_consumer", "tools", "tests", "benchmarks"):
+        # The VRAM evidence tool too: tests/test_held_ram.py tests it (X6-E7 to E9).
+        for name in ("zimage_consumer", "tools", "tests", "benchmarks", "docs/evidence/ram-peak"):
             shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
         (copy / "logs").mkdir()
         for name in ("laptop-calibrated3.json",) if weights else ():
