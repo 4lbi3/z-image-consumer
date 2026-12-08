@@ -1,0 +1,244 @@
+"""The warm-up at start (docs/performance.md#the-warm-up-at-start): the engine records
+the compiled call of its first ConvRot image in graphs.json, and a later process calls the
+graph once with inputs laid out as it, before any image. On the CPU, with the blocks faked
+(tests/test_compiled.py checks the graph's guards with inductor stubbed)."""
+
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from zimage_consumer import budget, precompile
+from zimage_consumer.engine import Engine
+from zimage_consumer.server import App
+
+from tests.test_precompile import VERSIONS, versions
+
+CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": True,
+        "inputs": [{"shape": [1, 4096, 3840], "stride": [15728640, 3840, 1], "dtype": "bfloat16", "device": "cuda",
+                    "parameter": False, "requires_grad": False, "inference": True}, None]}
+
+
+class FakeBlocks:
+    def __init__(self, fail=None, hold=None):
+        self.fail, self.hold = fail, hold
+        self.warmed = []
+        self.spec = None
+
+    def warm(self, call):
+        self.warmed.append(call)
+        if self.hold is not None:
+            self.hold.wait(10)
+        if self.fail:
+            raise RuntimeError(self.fail)
+        return 1
+
+
+def engine_at(directory, blocks=None, convrot=True, allowed=("bf16", "convrot")):
+    engine = Engine.__new__(Engine)
+    engine.compile_dir = Path(directory)
+    engine.convrot = object() if convrot else None
+    engine.allowed = {"dit": set(allowed), "text": {"bf16"}}
+    engine.convrot_error = None
+    engine.compiled_keys = set()
+    engine.blocks = blocks
+    engine.compiled_blocks = lambda: engine.blocks
+    engine.lock = threading.Lock()
+    return engine
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for patch in versions():
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def write(self, **record):
+        (self.dir / precompile.GRAPHS).write_text(json.dumps(record), encoding="utf-8")
+
+    def read(self):
+        return json.loads((self.dir / precompile.GRAPHS).read_text(encoding="utf-8"))
+
+
+class Record(Base):
+    def test_the_first_image_records_its_call(self):
+        engine = engine_at(self.dir, FakeBlocks())
+        engine.blocks.spec = CALL
+        engine._remember_compiled({budget.COMPILED_GRAPH})
+        self.assertEqual(self.read()["call"], CALL)
+        self.assertEqual(precompile.recorded_call(self.dir), CALL)
+
+    def test_a_graph_compiled_before_the_warm_up_gets_its_call_at_the_next_image(self):
+        # The upgrade: graphs.json lists the graph (an earlier compile) but no call.
+        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH])
+        engine = engine_at(self.dir, FakeBlocks())
+        engine.compiled_keys = {budget.COMPILED_GRAPH}
+        engine.blocks.spec = CALL
+        engine._remember_compiled({budget.COMPILED_GRAPH})  # nothing new compiled
+        self.assertEqual(self.read()["call"], CALL)
+        self.assertEqual(self.read()["graphs"], [budget.COMPILED_GRAPH])
+
+    def test_a_call_for_other_versions_or_graphs_is_not_used(self):
+        self.write(**{**VERSIONS, "triton": "3.8.0"}, graphs=[budget.COMPILED_GRAPH], call=CALL)
+        self.assertIsNone(precompile.recorded_call(self.dir))
+        self.write(**VERSIONS, graphs=[4096, 4160], call=CALL)  # 0.2.0's static graphs
+        self.assertIsNone(precompile.recorded_call(self.dir))
+        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH], call={"inputs": "?"})
+        self.assertIsNone(precompile.recorded_call(self.dir))
+        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH])
+        self.assertIsNone(precompile.recorded_call(self.dir))
+
+
+class Warm(Base):
+    def setUp(self):
+        super().setUp()
+        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH], call=CALL)
+
+    def test_the_graph_is_warmed_and_the_planner_prices_no_start(self):
+        engine = engine_at(self.dir, FakeBlocks())
+        state = engine.warm_compiled()
+        self.assertEqual(state["state"], "warm")
+        self.assertEqual(state["graphs"], 1)
+        self.assertEqual(engine.blocks.warmed, [CALL])
+        self.assertIn(budget.COMPILED_GRAPH, engine.compiled_keys)
+        # What the plan is given (Engine._plan_options): the graph as this process's.
+        options = Engine._plan_options.__get__(engine)
+        with mock.patch.object(Engine, "caption_tokens", lambda self, prompt: 64), \
+                mock.patch.object(Engine, "_lossless", lambda self: None), \
+                mock.patch.object(Engine, "compiled_cached", lambda self: {budget.COMPILED_GRAPH}):
+            engine.runtime, engine.prompt_cache, engine.encoded, engine.cached_now = None, (16, None), {}, set()
+            engine.fp8 = None
+            request = mock.Mock(mode="performance", prompt="a cat")
+            self.assertEqual(options([request], True)["compiled"], {budget.COMPILED_GRAPH})
+
+    def test_nothing_to_warm(self):
+        for engine, reason in ((engine_at(self.dir, FakeBlocks(), convrot=False), "offered"),
+                               (engine_at(self.dir, FakeBlocks(), allowed=("bf16",)), "offered")):
+            self.assertEqual(engine.warm_compiled()["state"], "off")
+            self.assertIn(reason, engine.warm_state["reason"])
+            self.assertEqual(engine.blocks.warmed, [])
+        failed = engine_at(self.dir, FakeBlocks())
+        failed.convrot_error = "RuntimeError: Triton"
+        self.assertEqual(failed.warm_compiled()["state"], "off")
+        self.write(**VERSIONS, graphs=[budget.COMPILED_GRAPH])  # compiled before the warm-up existed
+        engine = engine_at(self.dir, FakeBlocks())
+        self.assertEqual(engine.warm_compiled()["state"], "off")
+        self.assertEqual(engine.blocks.warmed, [])
+        self.assertEqual(engine.compiled_keys, set())
+
+    def test_a_failed_warm_up_leaves_the_first_image_to_load_the_graph(self):
+        engine = engine_at(self.dir, FakeBlocks(fail="guard mismatch"))
+        state = engine.warm_compiled()
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("guard mismatch", state["error"])
+        self.assertEqual(engine.compiled_keys, set())  # the planner still prices the load
+        self.assertFalse(engine.lock.locked())
+
+    def test_an_image_asked_for_meanwhile_waits_for_it(self):
+        hold = threading.Event()
+        engine = engine_at(self.dir, FakeBlocks(hold=hold))
+        seen = []
+        warming = threading.Thread(target=engine.warm_compiled, kwargs={"on_change": lambda: seen.append(
+            engine.warm_state["state"])})
+        warming.start()
+        deadline = time.monotonic() + 5
+        while not seen and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(seen, ["warming"])
+        self.assertFalse(engine.lock.acquire(timeout=0.2))  # generate takes this lock
+        hold.set()
+        self.assertTrue(engine.lock.acquire(timeout=5))
+        engine.lock.release()
+        warming.join(5)
+        self.assertEqual(engine.warm_state["state"], "warm")
+
+    def test_an_image_that_took_the_lock_first_leaves_nothing_to_warm(self):
+        engine = engine_at(self.dir, FakeBlocks())
+        engine.lock.acquire()
+        warming = threading.Thread(target=engine.warm_compiled)
+        warming.start()
+        time.sleep(0.1)
+        engine.compiled_keys.add(budget.COMPILED_GRAPH)  # the image loaded the graph itself
+        engine.lock.release()
+        warming.join(5)
+        self.assertEqual(engine.blocks.warmed, [])
+        self.assertEqual(engine.warm_state["state"], "warm")
+
+
+class ServerEngine:
+    machine = mock.Mock(name="machine")
+    fp8 = None
+
+    def __init__(self):
+        self.hold = threading.Event()
+        self.warm_state = {"state": "off"}
+        self.phases = []
+
+    def defaults(self):
+        return {"vram_gib": 5.0, "ram_gib": 8.0}
+
+    def warm(self):
+        pass
+
+    def warm_compiled(self, on_change=None):
+        self.warm_state = {"state": "warming"}
+        on_change()
+        self.hold.wait(10)
+        self.warm_state = {"state": "warm"}
+        return self.warm_state
+
+    def generate(self, request, progress, cancel):
+        raise budget.Infeasible("not here", {})
+
+
+class Server(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_the_page_is_told_while_it_warms_up_and_a_job_says_it_waits(self):
+        engine = ServerEngine()
+        app = App(engine, self.tmp)
+        deadline = time.monotonic() + 5
+        while not app.state()["warming"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(app.state()["warming"])
+        self.assertTrue(app.ready)  # the planner warmed first: the page can plan meanwhile
+        phases = []
+
+        class Job:
+            request, cancel, plan, step = None, False, None, 0
+
+            def __setattr__(self, name, value):
+                if name == "phase":
+                    phases.append(value)
+                object.__setattr__(self, name, value)
+
+        app._run(Job())
+        self.assertEqual(phases[:1], ["warming"])
+        engine.hold.set()
+        while app.state()["warming"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(app.state()["warming"])
+
+    def test_a_warm_up_that_raises_does_not_stop_the_server(self):
+        engine = ServerEngine()
+        engine.warm_compiled = mock.Mock(side_effect=RuntimeError("no GPU"))
+        with mock.patch("zimage_consumer.server.traceback.print_exc") as printed:
+            app = App(engine, self.tmp)
+            deadline = time.monotonic() + 5
+            while not printed.called and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertTrue(printed.called)
+        self.assertTrue(app.ready)
+        self.assertFalse(app.state()["warming"])
+
+
+if __name__ == "__main__":
+    unittest.main()

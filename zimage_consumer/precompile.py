@@ -59,6 +59,20 @@ def cached_graphs(compile_dir):
     return {key for key in record.get("graphs", []) if key == budget.COMPILED_GRAPH}
 
 
+def recorded_call(compile_dir):
+    """The compiled call ``graphs.json`` records (``CompiledBlocks.spec``: what the blocks'
+    first call was given), when it lists the graph for the PyTorch and Triton installed
+    now; None otherwise. The server's warm-up builds its inputs from it."""
+    from . import budget
+    if budget.COMPILED_GRAPH not in cached_graphs(compile_dir):
+        return None
+    try:
+        call = json.loads((Path(compile_dir) / GRAPHS).read_text(encoding="utf-8")).get("call")
+    except (OSError, ValueError):
+        return None
+    return call if isinstance(call, dict) and isinstance(call.get("inputs"), list) else None
+
+
 def state(compile_dir):
     """What the page shows: ``compiled`` when the cache serves the performance mode with
     the PyTorch and Triton installed now, ``stale`` when it was compiled for other versions

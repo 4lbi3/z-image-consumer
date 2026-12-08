@@ -274,6 +274,7 @@ class Engine:
     compiled_keys = frozenset()  # budget.compile_keys compiled in this process
     triton_restart = False  # Triton checked, but this process started without it
     convrot_error = None  # ConvRot's compile failed in this process: not offered again
+    warm_state = {"state": "off"}  # warm_compiled's: off, warming, warm or failed
 
     def __init__(self, snapshot, machine, fp8_dir=None, prompt_cache_entries=16, prompt_cache_dir=None,
                  io="direct", lossless_dir=None, lossless=True, convrot_dir=None, compile_dir=None):
@@ -354,10 +355,16 @@ class Engine:
         return cached_graphs(self.compile_dir)
 
     def _remember_compiled(self, keys):
+        """After a ConvRot image: the graphs it compiled, and the compiled call it made
+        (``CompiledBlocks.spec``, for the warm-up at start), written to ``graphs.json``
+        when either is new."""
+        from .precompile import recorded_call
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
-        if not new:
+        call = self.blocks.spec if self.blocks is not None else None
+        recorded = recorded_call(self.compile_dir)
+        if not new and (call is None or call == recorded):
             return
         graphs = self.compiled_cached() | self.compiled_keys
         try:
@@ -365,11 +372,54 @@ class Engine:
             path = self.compile_dir / GRAPHS
             temporary = path.with_name(path.name + ".tmp")
             torch_version, triton_version = versions()
-            temporary.write_text(json.dumps({"torch": torch_version, "triton": triton_version,
-                                             "graphs": sorted(graphs)}), encoding="utf-8")
+            record = {"torch": torch_version, "triton": triton_version, "graphs": sorted(graphs)}
+            if call is not None or recorded is not None:
+                record["call"] = call if call is not None else recorded
+            temporary.write_text(json.dumps(record), encoding="utf-8")
             os.replace(temporary, path)
         except OSError:
             pass
+
+    def warm_compiled(self, on_change=None):
+        """The warm-up at start (docs/performance.md#the-warm-up-at-start): when ConvRot
+        may run and its graph is compiled for this PyTorch and Triton, call the graph once
+        with zero inputs laid out as the recorded call's (``graphs.json``), so the first
+        image does not load it. Holds the engine's lock: an image asked for meanwhile waits
+        for it. Then the planner prices no start for the graph. A failure leaves the first
+        image to load the graph, as without the warm-up. ``on_change()`` is called when
+        the warm-up starts. Returns ``warm_state``."""
+        from .precompile import recorded_call
+        allowed = self.allowed["dit"] if self.allowed is not None else {"convrot"}
+        if self.convrot is None or "convrot" not in allowed or self.convrot_error is not None:
+            self.warm_state = {"state": "off", "reason": "ConvRot is not offered"}
+            return self.warm_state
+        if budget.COMPILED_GRAPH in self.compiled_keys:
+            self.warm_state = {"state": "warm", "reason": "compiled in this process"}
+            return self.warm_state
+        call = recorded_call(self.compile_dir)
+        if call is None:
+            self.warm_state = {"state": "off", "reason": "no compiled call recorded for this PyTorch and Triton"}
+            return self.warm_state
+        with self.lock:
+            if budget.COMPILED_GRAPH in self.compiled_keys:  # an image took the lock first
+                self.warm_state = {"state": "warm", "reason": "compiled in this process"}
+                return self.warm_state
+            self.warm_state = {"state": "warming"}
+            if on_change is not None:
+                on_change()
+            started = time.monotonic()
+            try:
+                graphs = self.compiled_blocks().warm(call)
+                self.compiled_keys.add(budget.COMPILED_GRAPH)
+                self.warm_state = {"state": "warm", "seconds": round(time.monotonic() - started, 2),
+                                   "graphs": graphs}
+            except Exception as error:
+                self.warm_state = {"state": "failed", "seconds": round(time.monotonic() - started, 2),
+                                   "error": error_line(error)}
+            finally:
+                gc.collect()
+                torch.cuda.empty_cache()
+        return self.warm_state
 
     def _compile_failed(self, plan, error):
         """A ConvRot image failed in its compiled blocks (torch.compile, or a Triton kernel

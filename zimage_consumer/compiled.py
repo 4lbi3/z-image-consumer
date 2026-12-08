@@ -561,6 +561,30 @@ def mark_tokens(x, freqs):
         torch._dynamo.mark_dynamic(freqs, 1, min=MIN_ROWS, max=MAX_TOKENS)
 
 
+def describe_input(t):
+    """What dynamo guards of a compiled call's input, besides its values: shape, strides,
+    dtype, device, whether it is a Parameter, needs a gradient, or is an inference
+    tensor. None stays None. ``make_input`` builds a tensor that passes the same guards."""
+    if t is None:
+        return None
+    return {"shape": list(t.shape), "stride": list(t.stride()), "dtype": str(t.dtype).removeprefix("torch."),
+            "device": t.device.type, "parameter": isinstance(t, torch.nn.Parameter),
+            "requires_grad": bool(t.requires_grad), "inference": bool(t.is_inference())}
+
+
+def make_input(spec, device=None):
+    """A zero-filled tensor as ``describe_input`` described it (None for None)."""
+    if spec is None:
+        return None
+    dtype = getattr(torch, spec["dtype"])
+    with torch.inference_mode(spec["inference"]):
+        t = torch.empty_strided(spec["shape"], spec["stride"], dtype=dtype, device=device or spec["device"])
+        t.zero_()
+        if spec["parameter"]:
+            t = torch.nn.Parameter(t, requires_grad=spec["requires_grad"])
+    return t
+
+
 class CompiledBlocks:
     """One compiled block function for every modulated transformer block of a model.
 
@@ -586,7 +610,13 @@ class CompiledBlocks:
     input).
 
     ``compiles`` counts the graphs inductor compiled; ``seconds`` the time spent in
-    calls that compiled (dynamo and inductor, the first run included)."""
+    calls that compiled (dynamo and inductor, the first run included).
+
+    ``spec``: what the process's first compiled call was given (``describe_input`` of
+    each input, the block's heads and norms' eps). ``warm(spec)`` calls the function once
+    with zero inputs built from it, before any image: dynamo traces and inductor loads
+    the graph from its cache, and the kernels load, then the first image finds them
+    (docs/performance.md#the-warm-up-at-start)."""
 
     def __init__(self, mode="bf16", sage=False, recompile_limit=64, real_rope=True, policy=None,
                  simulate=False, smoothing=None, probe=False, calibrate=False, outliers=None, outlier_k=0,
@@ -626,6 +656,7 @@ class CompiledBlocks:
         # that ``check_tokens`` can call the same graph at other token counts.
         self.keep_inputs = False
         self.last_inputs = None
+        self.spec = None
 
     def prepare(self, blocks):
         if self.mode != "w8a8" or self.simulate:
@@ -647,7 +678,13 @@ class CompiledBlocks:
                     linear._parameters["weight_outlier"] = torch.nn.Parameter(
                         torch.empty(n, self.outlier_k, dtype=torch.bfloat16, device="meta"), requires_grad=False)
 
-    def _compile(self, block):
+    @staticmethod
+    def shape_of(block):
+        """The block function's constants: heads and the norms' eps."""
+        attention = block.attention
+        return {"heads": attention.heads, "eps": block.attention_norm1.eps, "qk_eps": attention.norm_q.eps}
+
+    def _compile(self, block=None, shape=None):
         import torch._dynamo
         from torch._inductor.compile_fx import compile_fx
 
@@ -655,8 +692,8 @@ class CompiledBlocks:
         torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, self.recompile_limit)
         torch._dynamo.config.accumulated_recompile_limit = max(
             torch._dynamo.config.accumulated_recompile_limit, 8 * self.recompile_limit)
-        attention = block.attention
-        function = make_block_function(attention.heads, block.attention_norm1.eps, attention.norm_q.eps, self.mode,
+        shape = shape or self.shape_of(block)
+        function = make_block_function(shape["heads"], shape["eps"], shape["qk_eps"], self.mode,
                                        sage_attention() if self.sage else None, self.real_rope,
                                        act_group=self.act_group, rotate=self.rotate, kitchen=self.kitchen)
 
@@ -755,6 +792,9 @@ class CompiledBlocks:
         self.patterns.add(tuple(t is None for t in tensors[9::2]))
         if self.keep_inputs:
             self.last_inputs = (x, attn_mask, freqs_cis, adaln_input, tensors)
+        if self.spec is None:
+            self.spec = {**self.shape_of(block), "mode": self.mode, "dynamic": self.dynamic,
+                         "inputs": [describe_input(t) for t in (x, attn_mask, freqs_cis, adaln_input, *tensors)]}
         try:
             out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
         except torch.OutOfMemoryError:
@@ -818,6 +858,33 @@ class CompiledBlocks:
                 del x_new, freqs_new
         if x.is_cuda:
             torch.cuda.synchronize()
+        return self.compiles - before
+
+    def warm(self, spec, device=None):
+        """Call the compiled function once with zero inputs built from ``spec`` (the
+        ``spec`` of an earlier process's first call): the graph loads from inductor's cache
+        and its kernels load here, not at the first image. Returns the graphs compiled or
+        loaded (1 when the cache served it; it also counts a cold compile). ValueError when
+        ``spec`` is for another mode or token handling: a call that would not pass the
+        real call's guards is not made."""
+        if spec.get("mode") != self.mode or spec.get("dynamic") != self.dynamic:
+            raise ValueError(f"the recorded call is for {spec.get('mode')} (dynamic {spec.get('dynamic')}), "
+                             f"these blocks are {self.mode} (dynamic {self.dynamic})")
+        if self.function is None:
+            self._compile(shape=spec)
+        before = self.compiles
+        started = time.perf_counter()
+        with torch.inference_mode():
+            inputs = [make_input(s, device) for s in spec["inputs"]]
+            x, attn_mask, freqs, adaln_input, *tensors = inputs
+            if self.dynamic:
+                mark_tokens(x, freqs)
+            self.function(x, attn_mask, freqs, adaln_input, *tensors)
+            if x.is_cuda:
+                torch.cuda.synchronize()
+        del inputs, x, attn_mask, freqs, adaln_input, tensors
+        if self.compiles != before:
+            self.seconds += time.perf_counter() - started
         return self.compiles - before
 
     def _observe(self, group, x):

@@ -384,7 +384,7 @@ const MODE_TITLES = {
   exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
   performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
 };
-const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
+const PHASES = { warming: "Waiting for ConvRot's warm-up", plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
 // The budget presets. Fastest and Balanced follow the memory free when they are chosen
 // (and when the page loads); Lightest follows the size and the mode through the plan's
 // minimum. A budget set by hand is Custom, and is kept as it is.
@@ -771,7 +771,7 @@ function onState(state) {
   lastState = state;
   lastState.received = performance.now();
   if (previous && previous.engine === false && state.engine) { location.reload(); return; }
-  $("warming").textContent = state.ready ? "" : "warming up the planner…";
+  $("warming").textContent = !state.ready ? "warming up the planner…" : state.warming ? "warming up ConvRot…" : "";
   const current = state.current;
   $("progress").hidden = !current;
   const queued = state.queue.length;

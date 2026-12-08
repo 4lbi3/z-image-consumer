@@ -69,6 +69,25 @@ All blocks share one compiled function, and its token dimension is dynamic: `Com
 - the compile is in the predicted time of the image that pays it (`seconds["compile"]`, a segment of its own on the page);
 - Triton's floating-point fusion is pinned on: see [below](#tritons-fp-fusion).
 
+#### The warm-up at start
+
+A new server would still load the graph at its first ConvRot image: dynamo traces the function, inductor loads the graph from its cache, and the kernels load. That took 2.9 s on the laptop, and the first denoise step another ~2.9 s. So, once the planner has run, the server calls the graph once in the background (`Engine.warm_compiled`), when ConvRot may run here and `graphs.json` lists the graph for the PyTorch and Triton installed now:
+- **Its inputs are the first image's.** The engine records what its first compiled call was given, in `graphs.json` (`call`): each input's shape, strides, dtype, device, whether it is a Parameter, needs a gradient, or is an inference tensor (`compiled.describe_input`), with the block's heads and eps. The warm-up builds zero tensors from that record (`compiled.make_input`) and marks their token dimension dynamic, as an image does. Dynamo guards every one of these properties; an input that missed one would warm a graph no image uses, and the image would load its own. The tests check that a recorded call leaves the next images 0 graphs to compile, and that a record without the Parameter type or the inference flag does not. A graph compiled before the warm-up existed gets its record at its next image.
+- **An image asked for meanwhile waits.** The warm-up holds the engine's lock, as an image does; the page says "warming up ConvRot…", and a job that waits shows "Waiting for ConvRot's warm-up". No image runs beside it, and none compiles a second time.
+- **Then the planner prices no start** for the graph: it is the process's (`Engine.compiled_keys`), as after a first image.
+- **A failed warm-up changes nothing:** the first image loads the graph, as before (`warm_state` says why).
+- **What it does not take away.** The first image of a runtime still builds it (`load`, 0.75–1.2 s) and fills the RAM cache from the disk: the first image read 3.3 GB more than the next ones on the VAST. That is in its plan.
+
+Measured on the VAST at 4 / 6 GiB, 1024², 6 prompts of 32 to 512 tokens in a new process ([evidence/warm-up](evidence/warm-up/README.md)):
+
+| | Warm-up | First image | Graphs at the first image | Later images |
+|---|---:|---:|---:|---:|
+| Without the warm-up | — | 19.3 s (step 1: 5.5 s) | 1 loaded | 12.4–13.4 s |
+| With it | 2.8 s | 16.5 s (step 1: 2.9 s) | 0 | 12.4–13.4 s |
+| Asked for during it | 2.9 s | 19.6 s from the request, waiting included | 0 | 12.4–13.5 s |
+
+The pixels were the same with and without the warm-up, image for image.
+
 #### Triton's FP fusion
 
 Triton 3.9 fuses a multiply and an add into one FMA by default, and warns that 3.10 will not (`TRITON_DEFAULT_FP_FUSION`). The fusion changes the rounding of ConvRot's kernels, so a Triton upgrade would change its pixels, and maybe its speed, without a word. `zimage_consumer/__init__.py` sets `TRITON_DEFAULT_FP_FUSION=1` when the user has not set it, before Triton is imported: in the server, the command line, the Triton check's subprocess, `tools/calibrate.py` and the install-time compile. Every measurement of ConvRot in this documentation ran with the fusion on (Triton 3.9's default, or the variable set to 1), so nothing measured changes. A value the user set is kept; with another value, delete `models/.zic-compile` so that the kernels are compiled again with it.

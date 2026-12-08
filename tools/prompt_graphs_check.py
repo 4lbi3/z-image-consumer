@@ -11,6 +11,10 @@ sequence of caption lengths of the user's report (0.2.0), then lengths up to 512
 
 ``--thread``: every image on one worker thread, as the web server makes them.
 
+``--warm``: the server's warm-up at start first (``Engine.warm_compiled``, on its own
+thread), its state and dynamo's graphs on a first line; ``--overlap``: the first image is
+asked for while the warm-up runs, and waits for it, as a request made then does.
+
 One JSON line per image: the caption tokens (raw and padded), the planned compile keys
 and seconds, the measured seconds, phases and steps, the graphs dynamo compiled during
 the image (``torch._dynamo.utils.counters``: ``dynamo_graphs``; its ``recompiles`` counter
@@ -97,6 +101,8 @@ def main():
     parser.add_argument("--label", default="")
     parser.add_argument("--thread", action="store_true",
                         help="make every image on one worker thread, as the web server does")
+    parser.add_argument("--warm", action="store_true", help="the server's warm-up at start first")
+    parser.add_argument("--overlap", action="store_true", help="the first image asked for during the warm-up")
     args = parser.parse_args()
 
     import torch
@@ -120,7 +126,35 @@ def main():
         worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="images")
     last = {}
     start = 0
+    warming = None
+    if args.warm:
+        import threading
+        warm_before = counters()
+        warm_started = time.monotonic()
+        warm_done = {}
+
+        def warm():
+            engine.warm_compiled()
+            warm_done["s"] = time.monotonic() - warm_started
+
+        warming = threading.Thread(target=warm, name="warm-up")
+        warming.start()
+        if args.overlap:
+            while engine.warm_state.get("state") != "warming" and warming.is_alive():
+                time.sleep(0.01)
+        else:
+            warming.join()
     with open(args.out, "a", encoding="utf-8") as out:
+        def warm_line():
+            warming.join()
+            record = {"label": args.label, "warm": engine.warm_state, "warm_wall_s": round(warm_done["s"], 2),
+                      "dynamo_graphs": counters()["unique_graphs"] - warm_before["unique_graphs"],
+                      "overlap": args.overlap}
+            out.write(json.dumps(record) + "\n")
+            print(json.dumps(record), flush=True)
+
+        if warming is not None and not args.overlap:
+            warm_line()
         for index, item in enumerate(parse(args.sequence)):
             if item["repeat"] and item["tokens"] in last:
                 prompt = last[item["tokens"]]
@@ -171,6 +205,8 @@ def main():
             out.write(json.dumps(record) + "\n")
             out.flush()
             print(json.dumps(record), flush=True)
+            if warming is not None and args.overlap and index == 0:
+                warm_line()
 
 
 if __name__ == "__main__":

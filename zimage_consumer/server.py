@@ -233,6 +233,7 @@ class App:
             self.gpu_lock.release()
 
     def refresh_engine(self):
+        built = False
         with self.engine_lock:
             if self.engine is not None:
                 errors = []
@@ -259,9 +260,12 @@ class App:
                     self.engine_error = f"{type(error).__name__}: {error}"
                 finally:
                     self.building = False
-                if self.engine is not None:
-                    self._warm()
+                built = self.engine is not None
         self.notify()
+        if built:
+            self._warm()
+        elif self.engine is not None:  # Triton or the compile may have just been installed
+            self._warm_compiled()
 
     def models(self):
         if self.manager is None:
@@ -331,6 +335,7 @@ class App:
 
     def state(self):
         return {"version": self.version, "ready": self.ready, "engine": self.engine is not None,
+                "warming": self.warming(),
                 "current": self.current.state() if self.current else None,
                 "queue": [job.state() for job in self.queue],
                 "recent": [job.state() for job in self.recent]}
@@ -353,6 +358,23 @@ class App:
         self.engine.warm()
         self.ready = True
         self.notify()
+        self._warm_compiled()
+
+    def _warm_compiled(self):
+        """ConvRot's graph loaded before the first image (``Engine.warm_compiled``): the
+        page says "warming up" meanwhile, and an image asked for waits for it."""
+        warm = getattr(self.engine, "warm_compiled", None)
+        if warm is None:
+            return
+        try:
+            warm(on_change=self.notify)
+        except Exception:  # never stop the server for it: the first image loads the graph
+            traceback.print_exc()
+        self.notify()
+
+    def warming(self):
+        engine = self.engine
+        return engine is not None and (getattr(engine, "warm_state", None) or {}).get("state") == "warming"
 
     # ---- planning -------------------------------------------------------------------
 
@@ -464,6 +486,8 @@ class App:
             self.notify()
 
         try:
+            if self.warming():  # generate waits for the warm-up's end
+                progress({"phase": "warming"})
             result = self.engine.generate(job.request, progress, cancel=lambda: job.cancel)
             path = result.save(self.out)
         except budget.Infeasible as error:
