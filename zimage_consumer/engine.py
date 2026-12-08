@@ -401,8 +401,8 @@ class Engine:
             record["call"] = call if call is not None else recorded
         if cached and precompile.validated(earlier):
             record["validated"] = earlier["validated"]
-        if cached and not precompile.graph_entries(precompile.inductor_dir(self.compile_dir), cache_keys):
-            cache_keys = earlier["keys"]  # nothing of its own: the record's, which hold here
+        if cached and not cache_keys:
+            cache_keys = earlier["keys"]  # no lookup of its own: the record's, which hold here
         precompile.write_record(self.compile_dir, record, cache_keys)
 
     def warm_compiled(self, on_change=None):

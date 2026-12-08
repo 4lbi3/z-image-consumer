@@ -1,11 +1,20 @@
-"""The leader of a tool's process group on POSIX (``downloads.ProcessTree``).
+"""The keeper of a tool's processes on POSIX (``downloads.ProcessTree``).
 
-``python process_guard.py PARENT_PID COMMAND...`` runs COMMAND in its own process group,
-which this guard leads, and exits with its status. When PARENT_PID is no longer its parent
-(the server or ``models`` command that started it died, even by SIGKILL, which no handler
-sees), it ends the whole group: SIGTERM, then SIGKILL after ``GRACE`` seconds. So no process
-the model manager started outlives it (0.2.0's external review 6). Windows needs no guard:
-the tool's Job Object is closed by the system with its last handle.
+``python process_guard.py PARENT_PID GRACE COMMAND...`` runs COMMAND in the process group
+this guard leads, and exits with its status once none of the processes COMMAND started is
+left. The guard ends them all, SIGTERM then SIGKILL after GRACE seconds, when
+
+- COMMAND has exited and left some behind;
+- it is told to stop (SIGTERM, which ``ProcessTree.stop`` sends to the whole group: the
+  guard does not die of it, it stays until the others are gone);
+- PARENT_PID is no longer its parent: the server or ``models`` command that started it
+  died, even by SIGKILL, which no handler sees.
+
+"The others" are every descendant of the guard (on Linux the guard is their subreaper, so
+one that left its parent, or its process group by ``setsid``, is still found under it) and
+every member of its group. So no process the model manager started outlives the guard,
+and the guard outlives none of them while it runs (0.2.0's external review 6). Windows
+needs no guard: the tool's Job Object is closed by the system with its last handle.
 
 Run as a file, not a module: the standard library only, and nothing of the package to import
 in a process whose interpreter may not be the server's."""
@@ -16,28 +25,97 @@ import subprocess
 import sys
 import time
 
-GRACE = 5.0  # seconds the group has to exit on SIGTERM once its parent is gone
 POLL = 0.25  # seconds between two looks at the parent
+KILL_WAIT = 5.0  # seconds SIGKILL has to take effect
 
 
 def main(argv):
-    parent, command = int(argv[0]), argv[1:]
+    parent, grace, command = int(argv[0]), float(argv[1]), argv[2:]
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda number, frame: stopping.append(number))
+    _subreaper()
     child = subprocess.Popen(command)  # the guard's stdio and process group
-    while True:
+    while child.poll() is None and not stopping and os.getppid() == parent:
         try:
-            status = child.wait(timeout=POLL)
-            return status if status >= 0 else 128 - status
+            child.wait(timeout=POLL)
         except subprocess.TimeoutExpired:
             pass
-        if os.getppid() != parent:  # orphaned: whoever started it is gone
-            break
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the group's SIGTERM is for the others
-    os.killpg(0, signal.SIGTERM)
-    deadline = time.monotonic() + GRACE
-    while child.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.05)
-    os.killpg(0, signal.SIGKILL)  # this guard too: nothing of the group is left
-    return 1
+    _end_all(child, grace)
+    status = child.poll()
+    return 1 if status is None else status if status >= 0 else 128 - status
+
+
+def _subreaper():
+    """Linux: the guard made the subreaper of its descendants, so that one whose parent
+    exits is re-parented to the guard, not to init. Elsewhere nothing (the group only)."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        pass
+
+
+def _end_all(child, grace):
+    """Every process but the guard ended: SIGTERM, up to ``grace`` seconds, SIGKILL."""
+    if not os.path.isdir("/proc"):  # no /proc to list them by: the group, the guard spared
+        if child.poll() is None:
+            os.killpg(0, signal.SIGTERM)
+            deadline = time.monotonic() + grace
+            while child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        return
+    for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, KILL_WAIT)):
+        others = _others(child)
+        if not others:
+            return
+        for pid in others:
+            try:
+                os.kill(pid, number)
+            except OSError:
+                pass
+        deadline = time.monotonic() + wait
+        while _others(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+
+def _others(child):
+    """The processes still running, but the guard, of its group or under it (zombies of
+    the guard reaped on the way: the tool by its Popen, the re-parented ones here)."""
+    me = os.getpid()
+    child.poll()
+    table = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as stat:
+                fields = stat.read().rsplit(b")", 1)[1].split()
+            table[int(name)] = (fields[0], int(fields[1]), int(fields[2]))  # state, parent, group
+        except (OSError, IndexError, ValueError):
+            continue
+    under, grew = {me}, True
+    while grew:
+        found = {pid for pid, (_, parent, _) in table.items() if parent in under} - under
+        under |= found
+        grew = bool(found)
+    running = set()
+    for pid, (state, parent, group) in table.items():
+        if pid == me or not (pid in under or group == me):
+            continue
+        if state in (b"Z", b"X"):
+            if parent == me and pid != child.pid:
+                try:
+                    os.waitpid(pid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+            continue
+        running.add(pid)
+    return running
 
 
 if __name__ == "__main__":

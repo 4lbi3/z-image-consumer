@@ -344,8 +344,14 @@ class Manager:
         """The compile queued, once, when it can run and the record does not say it is
         compiled here (``compile_state``'s ``needed``). Asked after every task but a
         compile's own (``_work``): whichever task brought the compile's last need queues
-        it. Returns the compile task, or None."""
-        if self.closed or not self.compile_state()["needed"]:
+        it. Not after a compile that failed (``error``): the next task's end would try it
+        again, a minute of the GPU each time, for a failure no install changes (the
+        planner refusing ConvRot in the memory free, ...); the Models panel shows the error
+        and offers Compile now. Returns the compile task, or None."""
+        if self.closed:
+            return None
+        state = self.compile_state()
+        if not state["needed"] or state["error"]:
             return None
         return self._enqueue(Task("compile", "transformer-convrot"), once=True)
 
@@ -460,12 +466,13 @@ class Manager:
             except Exception as error:  # the next state() reads it again
                 self._summary = None
                 task.log.append(f"reading the models' state: {type(error).__name__}: {error}")
-            # The compile's readiness asked again after every task that finished, whatever
-            # it installed, repaired or measured, but a compile's own (a failed compile is
-            # not tried again): the task that brought the compile's last need queues it,
+            # The compile's readiness asked again after every task that ended, done, failed
+            # or cancelled, whatever it installed, repaired or measured (a failed install
+            # may have installed the compile's last need before its own failure), but a
+            # compile's own: the task that brought the compile's last need queues it,
             # before it is seen finished. Only some tasks asked, and installing the text
             # encoder last left it unqueued (0.2.0's external reviews 5 and 6).
-            if status == "done" and task.kind != "compile":
+            if task.kind != "compile":
                 try:
                     self._schedule_compile()
                 except Exception as error:  # the Models panel still offers Compile now
@@ -1319,6 +1326,7 @@ def _unlink(path, tries=50):
 
 
 STOP_WAIT = 20.0  # seconds a stopped tool's processes have to exit on SIGTERM, before SIGKILL (POSIX)
+KILL_WAIT = 5.0  # ... and the system, to end them once killed (SIGKILL, the job terminated)
 
 
 class ProcessTree:
@@ -1331,62 +1339,67 @@ class ProcessTree:
     The one way the model manager starts a process (``Manager._run``). A server that dies
     without its shutdown (killed outright, its console window closed) takes the tools'
     processes with it: on Windows the system closes the job's handle, on POSIX the guard
-    sees its parent gone and ends its group. ``process`` is the guard on POSIX."""
+    sees its parent gone and ends them. ``process`` is the guard on POSIX: it exits only
+    once every process under it or of its group has (process_guard.py), so waiting for it
+    waits for them all, a descendant that left the group by ``setsid`` among them."""
 
     def __init__(self, command, **options):
         self.job = None
+        self.grace = STOP_WAIT
         if os.name == "nt":
             self.job = _job()
             options["creationflags"] = options.get("creationflags", 0) | (_SUSPENDED if self.job else 0)
         else:
-            # Led by a guard that ends the group when this process dies without stopping it
-            # (SIGKILL): process_guard.py.
+            # Led by a guard that ends them all when the tool exits, when it is stopped, and
+            # when this process dies without stopping it (SIGKILL): process_guard.py.
             options["start_new_session"] = True
             command = [sys.executable, str(Path(__file__).with_name("process_guard.py")), str(os.getpid()),
-                       *command]
+                       str(self.grace), *command]
         self.process = subprocess.Popen(command, **options)
         if self.job is not None and not _enter_job(self.job, self.process):
             _close(self.job)  # not in it (a job that allows none): taskkill /T stops the tree
             self.job = None
 
-    def stop(self, wait=None):
+    def stop(self):
         """Every process of the tree ended and waited for, the tool's own reaped. POSIX:
-        SIGTERM to the group, then the whole group watched (``_group_alive``) through the
-        grace period ``wait`` (``STOP_WAIT``), not the tool alone: a descendant that
-        ignores SIGTERM outlived a tool that exited at once (0.2.0's external review 6);
-        then SIGKILL to the group. Windows: the job terminated (``taskkill /T`` when it
-        could not be made). Nothing to do when everything has exited."""
-        wait = STOP_WAIT if wait is None else wait
+        SIGTERM to the group, and the guard waited for: it outlives that SIGTERM, ends
+        whatever is left under it or in its group (SIGKILL after its grace) and exits last,
+        so the tool alone was not taken for the whole: a descendant that ignores SIGTERM
+        outlived a tool that exited at once (0.2.0's external review 6); SIGKILL to the
+        group if the guard has not exited in its grace and the system's time. Windows: the
+        job terminated, and waited for until none of its processes is left
+        (``_job_empty``): the tool may be a launcher whose interpreter is its child (a
+        venv's python.exe); ``taskkill /T`` when the job could not be made. Nothing to do
+        when everything has exited."""
         if os.name == "nt":
             self._stop_windows()
             return
         import signal
-        group = self.process.pid
-        if self.process.poll() is not None and not _group_alive(group):
-            return
+        if self.process.poll() is not None:
+            return  # the guard exits last: nothing of the tree is left
         try:
-            os.killpg(group, signal.SIGTERM)
+            os.killpg(self.process.pid, signal.SIGTERM)
         except OSError:
             pass
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
-            if self.process.poll() is not None and not _group_alive(group):
-                return
-            time.sleep(0.05)
         try:
-            os.killpg(group, signal.SIGKILL)
+            self.process.wait(timeout=self.grace + 2 * KILL_WAIT)  # the guard's grace, then its SIGKILL's
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)  # a guard that hangs: its group at least
         except OSError:
             pass
         self.process.wait()
-        deadline = time.monotonic() + 5  # SIGKILL is not refused: only the system's own time
-        while _group_alive(group) and time.monotonic() < deadline:
-            time.sleep(0.05)
 
     def _stop_windows(self):
         if self.job is not None:
             import ctypes
             from ctypes import wintypes
             ctypes.windll.kernel32.TerminateJobObject(wintypes.HANDLE(self.job), 1)
+            deadline = time.monotonic() + KILL_WAIT  # terminating is asked, not waited for
+            while not _job_empty(self.job) and time.monotonic() < deadline:
+                time.sleep(0.05)
             _close(self.job)
             self.job = None
         elif self.process.poll() is None:
@@ -1398,30 +1411,6 @@ class ProcessTree:
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait()
-
-
-def _group_alive(group):
-    """Whether process group ``group`` still has a process that runs (a zombie, exited and
-    not yet reaped, does not). Read from /proc where there is one, else by signal 0."""
-    if os.path.isdir("/proc"):
-        for name in os.listdir("/proc"):
-            if not name.isdigit():
-                continue
-            try:
-                with open(f"/proc/{name}/stat", "rb") as stat:
-                    fields = stat.read().rsplit(b")", 1)[1].split()
-            except (OSError, IndexError):
-                continue
-            if len(fields) > 2 and int(fields[2]) == group and fields[0] not in (b"Z", b"X"):
-                return True
-        return False
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
 
 
 _SUSPENDED = 0x00000004  # CREATE_SUSPENDED
@@ -1459,6 +1448,25 @@ def _job():
     return job
 
 
+def _job_empty(job):
+    """Whether no process of ``job`` is left (its accounting's ActiveProcesses is 0); True
+    when it cannot be asked."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Accounting(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                    ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                    ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                    ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+    accounting = Accounting()
+    if not ctypes.windll.kernel32.QueryInformationJobObject(wintypes.HANDLE(job), 1, ctypes.byref(accounting),
+                                                            ctypes.sizeof(accounting), None):
+        return True
+    return accounting.ActiveProcesses == 0
+
+
 def _close(handle):
     import ctypes
     from ctypes import wintypes
@@ -1487,8 +1495,10 @@ def stopped_on_exit(stop):
     the block; they killed the process before, leaving a compile running in its own
     session (0.2.0's external review 6). Windows: closing the console window, logging
     off or shutting down calls ``stop()`` from the system's handler thread before the
-    process is ended (the Job Objects, ``ProcessTree``, are the backstop). The handlers
-    are those of the main thread only, and restored after."""
+    process is ended (the Job Objects, ``ProcessTree``, are the backstop). Once the block
+    is left, SIGTERM, SIGHUP and Ctrl+C are ignored until ``stop()`` returns: a second one
+    raised in the middle of the shutdown and cut it short. The handlers are those of the
+    main thread only, and restored after."""
     restore = []
     if threading.current_thread() is threading.main_thread():
         if os.name == "nt":
@@ -1509,6 +1519,13 @@ def stopped_on_exit(stop):
         yield
     finally:
         try:
+            if threading.current_thread() is threading.main_thread():
+                import signal
+                for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+                    if hasattr(signal, name):
+                        number = getattr(signal, name)
+                        previous = signal.signal(number, signal.SIG_IGN)
+                        restore.insert(0, lambda number=number, previous=previous: signal.signal(number, previous))
             stop()
         finally:
             for undo in restore:

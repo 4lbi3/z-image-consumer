@@ -217,8 +217,9 @@ class CacheMoved(TempDir):
         with mock.patch.object(precompile, "device", return_value="GPU B sm_89"):
             self.assertEqual(precompile.state_reason(self.dir), ("stale", "the GPU changed since the compile"))
             self.assertEqual(precompile.cached_graphs(self.dir), set())
-        with mock.patch.object(precompile, "device", return_value=None):  # CUDA not initialised here
-            self.assertEqual(precompile.state(self.dir), "compiled")
+        with mock.patch.object(precompile, "device", return_value=None):  # neither CUDA nor nvidia-smi can tell
+            self.assertEqual(precompile.state_reason(self.dir),
+                             ("stale", "this process cannot tell which GPU it compiles for"))
 
     def test_a_record_of_an_earlier_build_says_nothing_of_the_cache(self):
         for missing in (("inductor", "entries", "keys"), ("keys",)):  # 0.2.0 before external reviews 5, 6

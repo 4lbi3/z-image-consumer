@@ -12,6 +12,7 @@
 """
 
 import argparse
+import contextlib
 from pathlib import Path
 import sys
 import time
@@ -201,11 +202,14 @@ def serve(args):
 def models_command(args):
     from .downloads import Manager
     from .downloads import stopped_on_exit
-    manager = Manager(args.models)
+    manager = Manager(args.models, profile=args.machine)
     # Whatever ends the command (its end, an error, sys.exit, Ctrl+C, SIGTERM, the window
     # closed): the manager's task and every process it started stopped, as the server's.
-    with stopped_on_exit(manager.shutdown):
-        _models_command(manager, args)
+    try:
+        with stopped_on_exit(manager.shutdown):
+            _models_command(manager, args)
+    except KeyboardInterrupt:  # Ctrl+C, SIGTERM, SIGHUP: the task cancelled, nothing after it run
+        sys.exit(130)
 
 
 def _models_command(manager, args):
@@ -225,11 +229,12 @@ def _models_command(manager, args):
         return
     performance = args.action == "install" and args.target in ("pack:performance", "transformer-convrot")
     # Installed already: the compile may still be missing (a cancel, an upgrade).
-    _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
-              already_ok=performance)
-    # After any of them, as the manager asks after every task (Manager.compile_blockers):
-    # the component installed last may be the compile's last need (the text encoder,
-    # 0.2.0's external review 6).
+    failed = _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
+                       already_ok=performance, exit_on_failure=False)
+    # After any of them, failed too, as the manager asks after every task
+    # (Manager.compile_blockers): the component installed last may be the compile's last
+    # need (the text encoder, 0.2.0's external review 6), and a failed install may have
+    # installed it before its own failure (the FP8 conversion after the bf16 encoder).
     if manager.compile_ready():
         # Always asked when it can run: this process has not initialised CUDA, so its
         # reading of the record cannot see another GPU (precompile.device); the
@@ -240,11 +245,16 @@ def _models_command(manager, args):
     elif performance and manager.registry.available("transformer-convrot"):
         print("ConvRot is installed, not compiled yet: " + "; ".join(manager.compile_blockers()) + ". The page's "
               "Models panel compiles it once it can; or then run: python -m zimage_consumer models compile")
+    if failed:
+        sys.exit(failed)
 
 
-def _run_task(manager, ask, *arguments, already_ok=False):
+def _run_task(manager, ask, *arguments, already_ok=False, exit_on_failure=True):
     """Ask for a task, show its progress until it ends; exit with its error if it failed
-    (``already_ok``: not when it was refused as already installed)."""
+    (``already_ok``: not when it was refused as already installed; ``exit_on_failure``
+    False: return the error instead, None when it is done). Ctrl+C, SIGTERM or SIGHUP
+    cancel the task, wait for its end and are raised again: the command stops there,
+    nothing after the task runs (stopped_on_exit)."""
     from . import models
     from .downloads import Refused
     try:
@@ -268,10 +278,16 @@ def _run_task(manager, ask, *arguments, already_ok=False):
     except KeyboardInterrupt:
         manager.cancel(task.id)
         manager.wait(task)
+        with contextlib.suppress(OSError):  # the terminal closed (SIGHUP)
+            print(f"\n{task.status}")
+        raise
     print()
     if task.status != "done":
-        sys.exit(f"{task.status}: {task.error or ''}")
+        if exit_on_failure:
+            sys.exit(f"{task.status}: {task.error or ''}")
+        return f"{task.status}: {task.error or ''}"
     print(task.note or "done")
+    return None
 
 
 def main(argv=None):
@@ -315,6 +331,8 @@ def main(argv=None):
     m.add_argument("action", choices=["list", "install", "verify", "compile"])
     m.add_argument("target", nargs="?", help="a component id, or pack:exact / pack:performance")
     m.add_argument("--models", type=Path, default=Path("models"), help="the models directory")
+    m.add_argument("--machine", type=Path, default=Path("profile.json"),
+                   help="machine profile from tools/calibrate.py (the one serve uses: the compile plans with it)")
     m.set_defaults(run=models_command)
 
     args = parser.parse_args(argv)

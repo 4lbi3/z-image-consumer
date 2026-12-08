@@ -20,11 +20,15 @@ from zimage_consumer.downloads import Manager, Refused
 from zimage_consumer.engine import MAX_SIDE, MIN_SIDE
 
 VERSIONS = {"torch": "2.15.0+cu132", "triton": "3.9.0.post30"}
+GPU = "Test GPU sm_89"  # the GPU the tests' process compiles for (precompile.device)
 
 
 def versions():
+    """This process's PyTorch, Triton and GPU, as the tests' records are written for them:
+    a process that cannot tell its GPU trusts no record (0.2.0's external review 6)."""
     return (mock.patch.object(triton_setup, "torch_version", return_value=VERSIONS["torch"]),
-            mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])))
+            mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])),
+            mock.patch.object(precompile, "device", return_value=GPU))
 
 
 def complete(directory, keys=None, **fields):
@@ -243,7 +247,7 @@ class ManagerTask(unittest.TestCase):
 
     def test_the_page_is_told_when_the_compile_is_needed(self):
         with mock.patch.object(type(self.manager.registry), "triton_ok", return_value=True), \
-                versions()[0], versions()[1]:
+                versions()[0], versions()[1], versions()[2]:
             state = self.manager.state()["compile"]
             self.assertEqual((state["state"], state["needed"]), ("missing", True))
             directory = self.root / ".zic-compile"
@@ -290,7 +294,7 @@ class CommandLine(unittest.TestCase):
         asked = []
 
         class FakeManager:
-            def __init__(self, root):
+            def __init__(self, root, profile=None):
                 self.registry = mock.Mock(available=lambda id_: True)
 
             def install(self, target):

@@ -37,7 +37,7 @@ from zimage_consumer import budget, compiled, downloads, precompile
 from zimage_consumer.downloads import Manager, ProcessTree, Refused, Task
 
 from tests.test_codex_engine import TempDir
-from tests.test_precompile import VERSIONS, complete
+from tests.test_precompile import GPU, VERSIONS, complete
 from tests.test_warmup import CALL, FakeBlocks, engine_at
 
 REPO = Path(__file__).resolve().parents[1]
@@ -110,6 +110,10 @@ class Trust(TempDir):
             self.write(complete(self.dir, keys=["k"], device=None))
             self.gpu = "GPU A sm_86"
 
+        def gpu_unknown_here():  # no CUDA in this process, no nvidia-smi to say (the command line, setup mode)
+            self.write(complete(self.dir, keys=["k"]))
+            self.gpu = None
+
         def another_directory():
             self.write(complete(self.dir, keys=["k"], inductor=str(self.dir / "elsewhere")))
 
@@ -128,7 +132,8 @@ class Trust(TempDir):
         return [("own", own, True), ("reviewer's case", reviewers_case, False), ("eager", eager, False),
                 ("others named", others_named, False), ("earlier build", earlier_build, False),
                 ("file gone", file_gone, False), ("another GPU", another_gpu, False),
-                ("no GPU recorded", no_gpu_recorded, False), ("another directory", another_directory, False),
+                ("no GPU recorded", no_gpu_recorded, False), ("GPU unknown here", gpu_unknown_here, False),
+                ("another directory", another_directory, False),
                 ("other versions", other_versions, False), ("static graphs", static_graphs, False),
                 ("malformed", malformed, False), ("missing", missing, False)]
 
@@ -137,7 +142,7 @@ class Trust(TempDir):
             with self.subTest(case=name):
                 shutil.rmtree(self.cache, ignore_errors=True)
                 self.entry("aotautograd/k/e")
-                self.gpu = None
+                self.gpu = GPU
                 make()
                 with mock.patch.object(precompile, "device", return_value=self.gpu):
                     record, why = precompile.load(self.dir)
@@ -237,6 +242,16 @@ class Images(TempDir):
         engine._remember_compiled({GRAPH})
         self.assertEqual(self.read()["keys"], ["k"])
         self.assertEqual(precompile.state(self.dir), "compiled")
+
+    def test_an_image_whose_own_keys_name_no_file_drops_the_records(self):
+        # The record's key k has its file; this process looked the graph up under k2 and
+        # left nothing (its cache write failed): k is not the key used here.
+        self.entry("aotautograd/k/e")
+        self.write(complete(self.dir, keys=["k"]))
+        self.image(keys=["k2"])
+        self.assertEqual(self.read()["keys"], ["k2"])
+        self.assertEqual(precompile.cached_graphs(self.dir), set())
+        self.assertEqual(precompile.state(self.dir), "stale")
 
     def test_an_image_whose_key_left_no_file(self):
         self.image(keys=["k"])  # the cache disabled
@@ -358,19 +373,27 @@ class Readiness(unittest.TestCase):
                     self.assertIsNone(self.manager._schedule_compile())
 
     def test_asked_again_after_every_kind_of_task(self):
-        # Each task brings the compile's last need (or, for the others, finds it all there):
-        # the compile is queued once after it, whatever the task.
+        # Each task brings the compile's last need (or, for the others, finds it all there),
+        # then ends done, failed or cancelled (the bf16 encoder installed, then the FP8
+        # conversion failing): the compile is queued once after it, whatever the task.
         steps = {"install": "_install_all", "verify": "_verify", "triton": "_triton", "calibrate": "_calibrate"}
-        for kind, method in steps.items():
+        ends = {"done": None, "failed": Refused("the FP8 conversion failed"), "cancelled": downloads.Cancelled()}
+        for (kind, method), (status, error) in itertools.product(steps.items(), ends.items()):
             for target in (("text-encoder-bf16", "transformer-fp8") if kind == "install" else (kind,)):
-                with self.subTest(kind=kind, target=target):
+                with self.subTest(kind=kind, target=target, status=status):
                     self.commands.clear()
                     self.give(NEEDS[:3])
-                    with mock.patch.object(self.manager, method, side_effect=lambda task: self.give(NEEDS)):
+
+                    def bring(task, error=error):
+                        self.give(NEEDS)
+                        if error is not None:
+                            raise error
+
+                    with mock.patch.object(self.manager, method, side_effect=bring):
                         task = self.manager._enqueue(Task(kind, target, [target]))
                         self.assertTrue(self.manager.wait(task, timeout=30))
                         self.idle()
-                    self.assertEqual(task.status, "done", task.error)
+                    self.assertEqual(task.status, status, task.error)
                     self.assertEqual(self.compiles(), 1)
 
     def test_not_after_a_failed_compile(self):
@@ -385,6 +408,18 @@ class Readiness(unittest.TestCase):
             self.assertTrue(self.manager.wait(task, timeout=30))
             self.idle()
         self.assertEqual((task.status, self.compiles()), ("failed", 1))
+        # Nor after the next task: the panel shows the error and offers Compile now.
+        with mock.patch.object(self.manager, "_verify", side_effect=lambda task: None):
+            verify = self.manager._enqueue(Task("verify", "base", ["base"]))
+            self.assertTrue(self.manager.wait(verify, timeout=30))
+            self.idle()
+        self.assertEqual(self.compiles(), 1)
+        state = self.manager.compile_state()
+        self.assertEqual((state["needed"], state["error"]), (True, "zimage_consumer.precompile stopped (exit 3)"))
+        task = self.manager.precompile()  # asked for: it runs
+        self.assertTrue(self.manager.wait(task, timeout=30))
+        self.idle()
+        self.assertEqual((task.status, self.compiles()), ("done", 2))
 
     def idle(self):
         deadline = time.monotonic() + 30
@@ -395,10 +430,15 @@ class Readiness(unittest.TestCase):
         return sum(c[1:3] == ["-m", "zimage_consumer.precompile"] for c in self.commands)
 
     def test_the_command_line_after_any_install(self):
+        # Done or failed (the FP8 conversion after the bf16 encoder): the readiness asked,
+        # and a failure is the command's status after it.
         from zimage_consumer import __main__ as cli
-        for target, ready in (("text-encoder-bf16", True), ("transformer-fp8", True), ("text-encoder-bf16", False)):
-            with self.subTest(target=target, ready=ready):
+        for target, ready, status in (("text-encoder-bf16", True, "done"), ("transformer-fp8", True, "done"),
+                                      ("text-encoder-fp8", True, "failed"), ("text-encoder-bf16", False, "done"),
+                                      ("text-encoder-fp8", False, "failed")):
+            with self.subTest(target=target, ready=ready, status=status):
                 asked = []
+                exits = []
 
                 class FakeManager:
                     def __init__(self, root, profile=None):
@@ -406,7 +446,7 @@ class Readiness(unittest.TestCase):
 
                     def install(self, target):
                         task = Task("install", target, [target])
-                        task.status = "done"
+                        task.status = status
                         return task
 
                     def compile_blockers(self):
@@ -430,22 +470,94 @@ class Readiness(unittest.TestCase):
                 with mock.patch("zimage_consumer.downloads.Manager", FakeManager), mock.patch("builtins.print"):
                     try:
                         cli.main(["models", "install", target])
-                    except SystemExit:
-                        pass
+                    except SystemExit as exit:
+                        exits.append(exit.code)
                 self.assertEqual(asked, (["compile"] if ready else []) + ["shutdown"])
+                self.assertEqual(bool(exits and exits[0]), status == "failed", exits)
+
+    def test_the_command_line_plans_with_the_servers_profile(self):
+        from zimage_consumer import __main__ as cli
+        profiles = []
+
+        class FakeManager:
+            def __init__(self, root, profile=None):
+                profiles.append(profile)
+
+            def precompile(self):
+                raise Refused("Triton is not checked")
+
+            def shutdown(self):
+                pass
+
+        with mock.patch("zimage_consumer.downloads.Manager", FakeManager), self.assertRaises(SystemExit):
+            cli.main(["models", "compile", "--machine", str(self.profile)])
+        self.assertEqual(profiles, [self.profile])
+
+    def test_the_command_line_stops_at_ctrl_c(self):
+        # Ctrl+C (or SIGTERM, SIGHUP) during the install: cancelled, waited for, and nothing
+        # after it, the compile neither.
+        from zimage_consumer import __main__ as cli
+        asked = []
+
+        class FakeManager:
+            def __init__(self, root, profile=None):
+                self.registry = mock.Mock(available=lambda id_: True)
+
+            def install(self, target):
+                return Task("install", target, [target])
+
+            def wait(self, task, timeout=None):
+                if timeout is not None:
+                    raise KeyboardInterrupt
+                task.status = "done"  # it ended meanwhile
+                return True
+
+            def cancel(self, task_id):
+                asked.append("cancel")
+
+            def compile_blockers(self):
+                return []
+
+            def compile_ready(self):
+                return True
+
+            def precompile(self):
+                asked.append("compile")
+
+            def shutdown(self):
+                asked.append("shutdown")
+
+        with mock.patch("zimage_consumer.downloads.Manager", FakeManager), mock.patch("builtins.print"), \
+                self.assertRaises(SystemExit) as exit:
+            cli.main(["models", "install", "text-encoder-bf16"])
+        self.assertEqual((asked, exit.exception.code), (["cancel", "shutdown"], 130))
 
 
 # ---- P2-5: nothing the manager started outlives it ---------------------------------------
 
-# A tool that starts a grandchild, which ignores SIGTERM (POSIX) and records its pid; the tool
-# then waits (``wait``) or exits at once (``exit``).
+# A tool that starts a grandchild, which records its pid; the tool then waits (``wait``) or
+# exits at once (``exit``). The grandchild (third argument): ``stubborn`` ignores SIGTERM
+# (POSIX); ``polite`` takes half a second to exit on it, and writes ``.clean`` beside its pid
+# then; ``daemon`` ignores it, in a session of its own, started by a parent that exits at
+# once (it leaves the group, and its parent: a daemon's double fork).
 TREE = textwrap.dedent("""
     import subprocess, sys, time
+    kind = sys.argv[3] if len(sys.argv) > 3 else "stubborn"
     child = ("import os, signal, sys, time\\n"
-             "signal.signal(signal.SIGTERM, signal.SIG_IGN) if os.name != 'nt' else None\\n"
+             "def polite(number, frame):\\n"
+             "    time.sleep(0.5)\\n"
+             "    open(sys.argv[1] + '.clean', 'w').close()\\n"
+             "    sys.exit(0)\\n"
+             "if os.name != 'nt':\\n"
+             "    signal.signal(signal.SIGTERM, polite if sys.argv[2] == 'polite' else signal.SIG_IGN)\\n"
              "open(sys.argv[1], 'w').write(str(os.getpid()))\\n"
              "time.sleep(120)\\n")
-    subprocess.Popen([sys.executable, "-c", child, sys.argv[1]])
+    if kind == "daemon":
+        launcher = ("import subprocess, sys\\n"
+                    "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], 'daemon'], start_new_session=True)\\n")
+        subprocess.run([sys.executable, "-c", launcher, child, sys.argv[1]])
+    else:
+        subprocess.Popen([sys.executable, "-c", child, sys.argv[1], kind])
     deadline = time.time() + 30
     while time.time() < deadline:
         try:
@@ -506,17 +618,74 @@ class ProcessTrees(unittest.TestCase):
             time.sleep(0.05)
         return not _alive(pid)
 
-    def tree(self, mode):
-        return ProcessTree([sys.executable, "-c", TREE, str(self.pidfile), mode], stdout=subprocess.DEVNULL)
+    def tree(self, mode, kind="stubborn"):
+        return ProcessTree([sys.executable, "-c", TREE, str(self.pidfile), mode, kind], stdout=subprocess.DEVNULL)
 
     def test_a_grandchild_outliving_its_tool_is_stopped(self):
-        # The tool exits at once; its grandchild ignores SIGTERM (external review 6).
+        # The tool exits at once; its grandchild ignores SIGTERM (external review 6). POSIX:
+        # the guard, the process waited for, exits once none is left under it; Windows: the
+        # job ends them. stop() returns once they are all gone, not before (Windows: the
+        # job's own count of its processes).
         tree = self.tree("exit")
         grandchild = self.grandchild()
         tree.process.wait(30)
-        self.assertTrue(_alive(grandchild))
+        self.assertEqual(_alive(grandchild), not POSIX)
         tree.stop()
-        self.assertTrue(self.gone(grandchild, within=1))
+        self.assertFalse(_alive(grandchild))
+
+    def test_stop_returns_once_they_are_gone(self):
+        tree = self.tree("wait")
+        grandchild = self.grandchild()
+        tree.stop()
+        self.assertFalse(_alive(grandchild))
+        self.assertIsNotNone(tree.process.poll())
+
+    @unittest.skipUnless(POSIX, "SIGTERM and its grace are POSIX's (Windows: the job ends them at once)")
+    def test_the_guard_outlives_its_groups_sigterm(self):
+        # The group's SIGTERM (ProcessTree.stop) leaves the guard running until the rest is
+        # gone: a server killed in the meantime still has it to end them.
+        tree = self.tree("wait")
+        grandchild = self.grandchild()
+        os.killpg(tree.process.pid, signal.SIGTERM)
+        time.sleep(0.3)
+        self.assertTrue(_alive(grandchild))
+        self.assertIsNone(tree.process.poll())
+        tree.process.wait(30)
+        self.assertFalse(_alive(grandchild))
+
+    @unittest.skipUnless(POSIX, "SIGTERM and its grace are POSIX's (Windows: the job ends them at once)")
+    def test_every_process_has_its_grace(self):
+        # A grandchild that takes its time to exit on SIGTERM is given it, after its tool
+        # exited too: SIGKILL comes only after the grace.
+        for mode in ("exit", "wait"):
+            with self.subTest(mode=mode):
+                self.pidfile.unlink(missing_ok=True)
+                clean = Path(str(self.pidfile) + ".clean")
+                clean.unlink(missing_ok=True)
+                tree = self.tree(mode, "polite")
+                grandchild = self.grandchild()
+                if mode == "wait":
+                    tree.stop()
+                else:
+                    tree.process.wait(30)
+                self.assertFalse(_alive(grandchild))
+                self.assertTrue(clean.exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the guard is its descendants' subreaper on Linux")
+    def test_a_daemon_that_left_the_group(self):
+        # A descendant in a session of its own, whose parent exited: not in the group, not
+        # under the tool; the guard, its subreaper, still finds it.
+        for mode in ("exit", "wait"):
+            with self.subTest(mode=mode):
+                self.pidfile.unlink(missing_ok=True)
+                tree = self.tree(mode, "daemon")
+                daemon = self.grandchild()
+                self.assertNotEqual(os.getpgid(daemon), tree.process.pid)
+                if mode == "wait":
+                    tree.stop()
+                else:
+                    tree.process.wait(30)
+                self.assertFalse(_alive(daemon))
 
     def test_a_grandchild_that_ignores_sigterm_beside_a_tool_that_exits_on_it(self):
         tree = self.tree("wait")
@@ -572,6 +741,46 @@ class StoppedOnExit(unittest.TestCase):
                 self.assertEqual(stops, [1])
                 self.assertLess(time.monotonic() - started, 4)
                 self.assertEqual({n: signal.getsignal(getattr(signal, n)) for n in before}, before)
+
+    def test_a_second_signal_does_not_cut_the_stop_short(self):
+        # Ctrl+C (and SIGTERM, SIGHUP) again while stop() runs: ignored until it returns.
+        names = ["SIGINT"] + (["SIGTERM", "SIGHUP"] if POSIX else [])
+        for first, second in itertools.product(["end", "Ctrl+C"], names):
+            with self.subTest(first=first, second=second):
+                before = {n: signal.getsignal(getattr(signal, n)) for n in names}
+                stopped = []
+
+                def stop():
+                    signal.raise_signal(getattr(signal, second))
+                    time.sleep(0.2)
+                    stopped.append(1)
+
+                with contextlib.suppress(KeyboardInterrupt):
+                    with downloads.stopped_on_exit(stop):
+                        if first == "Ctrl+C":
+                            raise KeyboardInterrupt
+                self.assertEqual(stopped, [1])
+                self.assertEqual({n: signal.getsignal(getattr(signal, n)) for n in names}, before)
+
+    def test_the_server_stops_with_its_terminal_closed(self):
+        # SIGHUP: the terminal is gone, a word written to it raises OSError; the stop runs.
+        from zimage_consumer import server
+        for name in ("app", "hosts"):
+            if name in vars(server.Handler):
+                self.addCleanup(setattr, server.Handler, name, vars(server.Handler)[name])
+        manager = mock.Mock()  # a task running (manager.current)
+        fake = mock.Mock()
+        fake.serve_forever.side_effect = KeyboardInterrupt
+
+        def print_(*args, **kwargs):
+            if args and "stopping" in str(args[0]):
+                raise OSError(5, "Input/output error")
+
+        with mock.patch.object(server, "Server", return_value=fake), \
+                mock.patch.object(server, "start_app", return_value=mock.Mock(out=Path("."))), \
+                mock.patch("builtins.print", side_effect=print_):
+            server.serve(lambda: None, manager=manager)
+        manager.shutdown.assert_called_once()
 
     def test_the_command_line_stops_its_manager(self):
         from zimage_consumer import __main__ as cli
@@ -641,8 +850,7 @@ class ServerKilled(unittest.TestCase):
         self.assertTrue(_alive(grandchild))
         server.kill()
         server.wait(30)
-        from zimage_consumer import process_guard
-        deadline = time.monotonic() + process_guard.GRACE + 10
+        deadline = time.monotonic() + 2.0 + 2 * downloads.KILL_WAIT + 10  # the SERVER's grace
         while _alive(grandchild) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(_alive(grandchild))

@@ -730,7 +730,8 @@ def serve(make_engine, host="127.0.0.1", port=7860, out="outputs", open_browser=
         if manager is None or not stopping.acquire(blocking=False):
             return
         if manager.current is not None:
-            print("z-image-consumer: stopping the models' task", flush=True)
+            with contextlib.suppress(OSError):  # its terminal closed (SIGHUP): no word, the stop all the same
+                print("z-image-consumer: stopping the models' task", flush=True)
         manager.shutdown()
 
     # Every way out leads to stop(): the end of serve_forever, an error, Ctrl+C, SIGTERM

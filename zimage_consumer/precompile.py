@@ -38,6 +38,7 @@ read of the record to its mark, and an image's update of the record takes it too
 
 import argparse
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -105,17 +106,49 @@ def cache_entries(directory):
 
 
 def device():
-    """The GPU this process compiles for (name and compute capability), when CUDA is
-    already initialised here; None otherwise (nothing here initialises it: the model
-    manager's page reads the record without touching the GPU)."""
+    """The GPU this process compiles for (name and compute capability): CUDA's own when
+    it is initialised here, else what nvidia-smi says of the device CUDA will call 0
+    (``_device_before_cuda``: nothing here initialises CUDA, the model manager's page reads
+    the record without touching the GPU). None when neither can tell: then no record is
+    trusted (``load``), and the compile's subprocess, which initialises CUDA, decides."""
     torch = sys.modules.get("torch")
     try:
-        if torch is None or not torch.cuda.is_initialized():
-            return None
-        major, minor = torch.cuda.get_device_capability(0)
-        return f"{torch.cuda.get_device_name(0)} sm_{major}{minor}"
+        if torch is not None and torch.cuda.is_initialized():
+            major, minor = torch.cuda.get_device_capability(0)
+            return f"{torch.cuda.get_device_name(0)} sm_{major}{minor}"
     except Exception:
         return None
+    return _device_before_cuda()
+
+
+@functools.lru_cache(maxsize=1)
+def _device_before_cuda():
+    """``device`` without a CUDA context, from nvidia-smi: the GPU ``CUDA_VISIBLE_DEVICES``
+    names first (by UUID, or by index when ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` numbers them as
+    nvidia-smi does), or the only kind of GPU there is. None when it cannot be told which
+    (no nvidia-smi, no GPU visible, several kinds of GPU in an order nvidia-smi does not
+    share). Asked once per process: the GPUs a process sees do not change."""
+    import subprocess
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    first = visible.split(",")[0].strip() if visible is not None else None
+    if first == "" or (first is not None and first.startswith("-")):
+        return None  # no GPU visible to CUDA
+    try:
+        done = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,compute_cap", "--format=csv,noheader"],
+                              capture_output=True, text=True, timeout=10)
+        rows = [[cell.strip() for cell in line.split(",")] for line in done.stdout.strip().splitlines()]
+        gpus = [(index, uuid, f"{name} sm_{cap.replace('.', '')}") for index, uuid, name, cap in rows]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0 or not gpus:
+        return None
+    if first is not None and first.startswith("GPU-"):
+        named = [gpu for _, uuid, gpu in gpus if uuid == first]
+    elif first is not None and first.isdigit() and os.environ.get("CUDA_DEVICE_ORDER") == "PCI_BUS_ID":
+        named = [gpu for index, _, gpu in gpus if index == first]
+    else:
+        named = sorted({gpu for _, _, gpu in gpus})
+    return named[0] if len(named) == 1 else None
 
 
 def environment(compile_dir, keys=()):
@@ -197,7 +230,7 @@ def load(compile_dir):
     The evidence: this PyTorch and Triton (the inductor keys its cache on them), this
     build's graph listed, the cache directory the one recorded, the graph's own cache keys
     named with files of those keys and no other (``_attributed``), still on the disk, for
-    this GPU when this process knows it (``device``)."""
+    this GPU (``device``: a process that cannot tell which GPU it has trusts no record)."""
     from . import budget
     if not (Path(compile_dir) / GRAPHS).is_file():
         return None, "not compiled yet"
@@ -222,7 +255,9 @@ def load(compile_dir):
     if not _attributed(record["entries"], record["keys"]):
         return None, "the record names cache files that are not its graph's own"
     now = device()
-    if now is not None and record.get("device") != now:
+    if now is None:
+        return None, "this process cannot tell which GPU it compiles for"
+    if record.get("device") != now:
         return None, "the GPU changed since the compile"
     return record, None
 

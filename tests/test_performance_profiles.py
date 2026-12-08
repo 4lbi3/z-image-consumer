@@ -301,6 +301,7 @@ class CompiledGraphs(Base):
         engine = self.engine(triton=True)
         versions = mock.patch("zimage_consumer.triton_setup.torch_version", return_value="2.15.0+cu132")
         triton = mock.patch("zimage_consumer.triton_setup.triton_version", return_value=("triton", "3.9.0"))
+        gpu = mock.patch.object(precompile, "device", return_value="Test GPU sm_89")  # a process that knows its GPU
         from tests.test_precompile import own_cache
         from tests.test_warmup import FakeBlocks
         own_cache(self, engine.compile_dir)  # this test's inductor cache, with the graph's file under its key
@@ -308,7 +309,7 @@ class CompiledGraphs(Base):
         graph.parent.mkdir(parents=True)
         graph.write_bytes(b"cached")
         engine.blocks = FakeBlocks(keys=["perf-key"])  # the image's compiled blocks (CompiledBlocks.cache_keys)
-        with versions, triton:
+        with versions, triton, gpu:
             self.assertEqual(engine.compiled_cached(), set())
             engine._remember_compiled([budget.COMPILED_GRAPH])  # plan["compile"]
             self.assertEqual(engine.compiled_keys, {budget.COMPILED_GRAPH})
