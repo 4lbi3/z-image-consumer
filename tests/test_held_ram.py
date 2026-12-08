@@ -31,6 +31,7 @@ def make_engine(cache_bytes=None, prompts=0):
     engine.cached_now, engine.encoded = set(), OrderedDict((f"p{i}", True) for i in range(prompts))
     engine.lock, engine.busy, engine.device_view = threading.Lock(), False, None
     engine.vram_free_gib = lambda: 6.0
+    engine.ram_room_gib = lambda: 64.0  # the machine's RAM is not the limit here (GateCase sets it)
     engine.caption_tokens = lambda prompt: 128
     return engine
 
@@ -377,10 +378,11 @@ class Built(Exception):
 
 
 class OldRuntime:
-    """A runtime of earlier weights: closing it gives back its staging and its RAM cache."""
+    """A runtime of earlier weights: closing it gives back its staging and its RAM cache
+    (``on_close``: what else changes meanwhile, as another program taking VRAM)."""
 
-    def __init__(self, rss, frees, cache=0):
-        self.rss, self.frees = rss, frees
+    def __init__(self, rss, frees, cache=0, on_close=None):
+        self.rss, self.frees, self.on_close = rss, frees, on_close
         self.engine = SimpleNamespace(cache_bytes=cache)
         self.ram_cache_bytes = cache
         self.closed = False
@@ -388,6 +390,8 @@ class OldRuntime:
     def close(self):
         self.closed = True
         self.rss[0] -= self.frees / GiB
+        if self.on_close is not None:
+            self.on_close()
 
     def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
         self.rss[0] -= max(0, self.ram_cache_bytes - ram_cache_bytes) / GiB
@@ -405,12 +409,21 @@ class GateCase(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def engine(self, rss, loaded=None, old_staging=0, cache=0, performance=False, lossless=False):
-        """An engine at ``rss`` GiB, with a runtime of ``loaded`` weights (None: none)."""
+    def engine(self, rss, loaded=None, old_staging=0, cache=0, performance=False, lossless=False, room=64.0,
+               vram_free=6.0, vram_after_close=None):
+        """An engine at ``rss`` GiB, with a runtime of ``loaded`` weights (None: none).
+        ``room``: the RAM the process can have (its RSS and the machine's available RAM);
+        ``vram_free``: the GPU's VRAM free for it, ``vram_after_close`` once the old
+        runtime is closed (another program took some meanwhile)."""
         engine = make_engine()
         self.rss[0] = rss
+        self.room = room
+        engine.ram_room_gib = lambda: room
+        free = [vram_free]
+        engine.vram_free_gib = lambda: free[0]
         if loaded is not None:
-            engine.runtime = OldRuntime(self.rss, old_staging + cache, cache)
+            on_close = None if vram_after_close is None else (lambda: free.__setitem__(0, vram_after_close))
+            engine.runtime = OldRuntime(self.rss, old_staging + cache, cache, on_close)
             engine.loaded = dict(loaded)
         if performance:
             engine.convrot = synthetic.convrot()
@@ -429,7 +442,8 @@ class GateCase(unittest.TestCase):
         self.builds = []
 
         def build(plan, request):
-            self.builds.append({"plan": plan, "rss": self.rss[0], "runtime": engine.runtime})
+            self.builds.append({"plan": plan, "rss": self.rss[0], "runtime": engine.runtime,
+                                "loaded": engine.loaded})
             raise Built()
 
         engine._runtime_for = build
@@ -455,14 +469,16 @@ class GateCase(unittest.TestCase):
         build = self.builds[0]
         plan, rss = build["plan"], build["rss"]
         memory = plan["memory"]
-        self.assertLessEqual(memory["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, request.ram_gib * GiB)
+        limit = min(request.ram_gib, getattr(self, "room", request.ram_gib))
+        self.assertLessEqual(memory["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, limit * GiB)
         self.assertLessEqual(memory["vram_peak_MiB"], request.vram_gib * 1024)
+        self.assertGreaterEqual(memory["ram_peak_MiB"] * MiB + MiB, rss * GiB)  # never below what it holds
         profile = plan["profile"]
         if build["runtime"] is None:  # a new runtime: its staging on top of the RSS measured now
             self.assertGreaterEqual(memory["ram_peak_MiB"] * MiB + MiB, rss * GiB + staging(profile["dit"],
                                                                                              profile["text"]))
         else:  # the runtime stays: its own weights
-            self.assertEqual({"dit": profile["dit"], "text": profile["text"]}, engine.loaded)
+            self.assertEqual({"dit": profile["dit"], "text": profile["text"]}, build["loaded"])
 
 
 def rows():
@@ -487,6 +503,11 @@ def rows():
         ("DF11 refused here, to bf16", df11, "exact", 5.69, 6.0, "refused", True),
         ("DF11 refused here, to bf16, room", df11, "exact", 5.69, 8.0, "built", False),
         ("the same weights kept", same, "exact", 3.5, 6.0, "built", False),
+        ("the machine's RAM below the budget: planned within it", {"room": 4.5}, "exact", 3.0, 14.0, "built", False),
+        ("the machine's RAM below the budget: refused", {"room": 3.2}, "exact", 3.0, 14.0, "refused", False),
+        ("VRAM held by other programs", {"vram_free": 3.0}, "exact", 3.0, 6.0, "refused", False),
+        ("ConvRot/FP8 to exact, VRAM taken meanwhile", {**convrot_fp8, "vram_after_close": 3.0}, "exact", 3.0, 8.0,
+         "refused", False),
     ]
 
 
@@ -504,7 +525,13 @@ class Gate(GateCase):
                 else:  # refused before anything was built, with what it needs
                     self.assertEqual(self.builds, [])
                     self.assertEqual(events, [])
-                    self.assertGreater(self.refused.needs["ram_GiB"], ram)
+                    needs = self.refused.needs
+                    if "vram_GiB" in needs:  # the VRAM free now, below the budget asked
+                        self.assertLess(needs["vram_GiB"], 5.5)
+                    else:
+                        self.assertGreater(needs["ram_GiB"], min(ram, options.get("room", ram)))
+                    if options.get("room", ram) < ram:
+                        self.assertIn("free for this process now", self.refused.reason)
 
     def test_one_image(self):
         self.check(1)
@@ -566,6 +593,37 @@ class ReviewersCase(GateCase):
                 Engine._runtime_for(engine, plan, Request("a cat", 512, 512, 7, 5.5, 6.0))
         built.assert_not_called()
         self.assertFalse(old.closed)
+
+
+class FailedBuild(GateCase):
+    def test_a_half_built_runtime_is_closed(self):
+        # The build fails after the runtime was made: it is not kept, unplanned, for the
+        # next image.
+        engine = self.engine(3.0)
+        half = OldRuntime(self.rss, 0)
+
+        def build(plan, request):
+            engine.runtime, engine.loaded = half, {"dit": "bf16", "text": "bf16"}
+            raise RuntimeError("the build failed (test)")
+
+        engine._runtime_for = build
+        with mock.patch("torch.cuda.empty_cache", lambda: None):
+            with self.assertRaises(RuntimeError):
+                engine._generate(Request("a cat", 512, 512, 7, 5.5, 6.0), lambda event: None, None)
+        self.assertTrue(half.closed)
+        self.assertIsNone(engine.runtime)
+
+
+class LosslessCheckedAtStart(unittest.TestCase):
+    def test_the_decoder_is_checked_before_the_server_takes_images(self):
+        # Its first check compiles and runs on the GPU: at the start, not in a page's
+        # plan beside a running image.
+        engine = make_engine()
+        order = []
+        engine._lossless = lambda: order.append("lossless")
+        with mock.patch.object(budget, "plan", lambda *a, **k: order.append("plan")):
+            engine.warm()
+        self.assertEqual(order, ["lossless", "plan"])
 
 
 class RetryWithoutConvRot(GateCase):
@@ -703,6 +761,13 @@ class WarmUpGate(unittest.TestCase):
         self.assertEqual(self.warmed, [])
         self.assertEqual(self.warm(self.engine(self.need() / GiB + 0.01, 8.0))["state"], "warm")
 
+    def test_a_call_without_inputs_is_a_refusal(self):
+        for call in ({"inputs": [None]}, {"inputs": []}, {}):
+            self.CALL = call
+            state = self.warm(self.engine(4.0, 8.0))
+            self.assertEqual(state["state"], "off")
+            self.assertEqual(self.warmed, [])
+
     def test_not_without_the_ram(self):
         state = self.warm(self.engine(4.0, (budget.WARM_UP_RAM + budget.RAM_MARGIN) / GiB - 0.01))
         self.assertEqual(state["state"], "off")
@@ -816,6 +881,22 @@ class DeviceIdentity(unittest.TestCase):
         with mock.patch.object(torch.cuda, "get_device_properties", lambda index: cuda_device(*self.B[:2])), \
                 mock.patch.object(torch.cuda, "current_device", lambda: 0):
             return self.tool.bind_device(None)
+
+    def test_no_verdict_when_the_other_programs_gave_memory_back(self):
+        # The other programs' use is read once, before the context: a program that frees
+        # VRAM during the run would be credited to the engine. A fall of the GPU's use
+        # outside the allocator below the run's first reading withholds the verdict.
+        tool, floor = self.tool, 2 * GiB
+        self.assertTrue(tool.baseline_holds(floor, floor, floor + 100 * MiB))
+        self.assertTrue(tool.baseline_holds(floor, floor - tool.DRIFT))
+        self.assertFalse(tool.baseline_holds(floor, floor, floor - tool.DRIFT - MiB))
+        self.assertFalse(tool.baseline_holds(floor, None))
+        self.assertFalse(tool.baseline_holds(None, floor))
+        nvml = FakeNvml([self.A, self.B])
+        memory, others, _ = self.bound(nvml, cuda_device(*self.B[:2]))
+        device, _ = self.peak(memory, others, 4.0)
+        self.assertEqual(tool.device_verdict(device, others, 4.0, baseline=False), (None, None))
+        self.assertIsNotNone(tool.device_verdict(device, others, 4.0)[1])
 
     def test_no_verdict_when_a_sample_fails(self):
         nvml = FakeNvml([self.A, self.B])

@@ -567,7 +567,7 @@ MUTATIONS = [
      "        machine = replace(self.machine, base_rss=self.machine.base_rss + held) if held else self.machine\n",
      "        machine = self.machine\n", "tests.test_held_ram"),
     ("RP7 nothing released before an image", "zimage_consumer/engine.py",
-     "        release_host_memory()\n        one = len(requests) == 1\n", "        one = len(requests) == 1\n",
+     "        release_host_memory()\n        plan = self._admitted(requests)\n", "        plan = self._admitted(requests)\n",
      "tests.test_held_ram"),
     ("RP8 the RAM cache counted as held", "zimage_consumer/engine.py",
      "        extra = int(_rss_gib() * 2**30) - self.machine.base_rss - cache - prompts\n",
@@ -748,12 +748,11 @@ MUTATIONS = [
     # X6-E: external review 6 (Codex, f51aaa5), the admission gate (P1-1) and the VRAM
     # evidence tool's GPU (P2-6), tests/test_held_ram.py.
     ("X6-E1 a runtime swap built on the plan made with the old runtime there", "zimage_consumer/engine.py",
-     "            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n",
-     "            pass\n", "tests.test_held_ram"),
+     "            plan = self._admitted(requests, replacing=True)\n", "            pass\n", "tests.test_held_ram"),
     ("X6-E2 the admission made before the old runtime is closed", "zimage_consumer/engine.py",
      "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
-     "            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n",
-     "        again = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)\n"
+     "            plan = self._admitted(requests, replacing=True)\n",
+     "        again = self._admitted(requests, replacing=True)\n"
      "        if self._shrink_cache(plan):  # closed for other weights: admitted again without it\n"
      "            plan = again\n", "tests.test_held_ram"),
     ("X6-E3 the rebuild after a swap priced as a first build", "zimage_consumer/engine.py",
@@ -778,6 +777,22 @@ MUTATIONS = [
     ("X6-E9 the evidence tool trusts the UUID without the PCI bus id", "docs/evidence/ram-peak/held_check.py",
      "        if tuple(self.nvml.pci(handle)) != cuda_pci:\n", "        if False:\n",
      "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E10 the evidence tool keeps its verdict when another program gave VRAM back",
+     "docs/evidence/ram-peak/held_check.py",
+     "    if device.peak is None or others is None or not baseline:\n",
+     "    if device.peak is None or others is None:\n", "tests.test_held_ram.DeviceIdentity"),
+    ("X6-E11 a RAM budget above what the machine has admitted as asked", "zimage_consumer/engine.py",
+     "        if room < asked:\n            requests = [replace(",
+     "        if False:\n            requests = [replace(", "tests.test_held_ram.Gate"),
+    ("X6-E12 a half-built runtime kept for the next image", "zimage_consumer/engine.py",
+     "            self.drop_runtime()  # a half-built runtime is not kept for the next image\n", "",
+     "tests.test_held_ram.FailedBuild"),
+    ("X6-E13 a recorded call without inputs stops the warm-up with an error", "zimage_consumer/engine.py",
+     "        except (KeyError, IndexError, TypeError, ValueError):\n            raise budget.Infeasible(\"the recorded call",
+     "        except ():\n            raise budget.Infeasible(\"the recorded call", "tests.test_held_ram.WarmUpGate"),
+    ("X6-E14 the compressed weights' decoder first checked beside an image", "zimage_consumer/engine.py",
+     "        self._lossless()\n        try:\n            budget.plan(self.inventory",
+     "        try:\n            budget.plan(self.inventory", "tests.test_held_ram.LosslessCheckedAtStart"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

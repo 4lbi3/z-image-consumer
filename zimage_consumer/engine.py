@@ -452,8 +452,11 @@ class Engine:
         Raises ``budget.Infeasible`` (0.2.0's external review 6: on the VAST it took
         742 MiB of VRAM and kept 410 MiB of RAM, with no check)."""
         import psutil
-        inputs = [spec for spec in call.get("inputs", ()) if spec and spec.get("device") == "cuda"]
-        tokens = call["inputs"][0]["shape"][1]
+        try:
+            inputs = [spec for spec in call["inputs"] if spec and spec.get("device") == "cuda"]
+            tokens = int(call["inputs"][0]["shape"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise budget.Infeasible("the recorded call has no input to size the warm-up by", {}) from None
         device = (sum(_storage_bytes(spec) for spec in inputs) + budget.activation_reserve(tokens)
                   + budget.compiled_reserve(tokens, True))
         others, total = self.vram_others_bytes()
@@ -524,6 +527,10 @@ class Engine:
         """Run the planner once: its first call builds the decode plans' meta model (seconds)."""
         if self.inventory is None:
             return
+        # The compressed weights' decoder compiles and checks itself on the GPU at the
+        # first plan that offers them: here, before the server takes images, rather than
+        # in a page's plan beside a running image.
+        self._lossless()
         try:
             budget.plan(self.inventory, self.machine, 1024, 1024, 6.0, 12.0)
         except budget.Infeasible:
@@ -716,7 +723,8 @@ class Engine:
     def _build(self, requests, progress):
         """The admission gate: the one way to a runtime for an image or a group. No runtime,
         weights or staging buffer is allocated unless a plan made from the state measured
-        at that moment accepts it (RAM: the process's RSS, VRAM: what the GPU has free).
+        at that moment accepts it (RAM: the process's RSS and what the machine has
+        available, VRAM: what the GPU has free).
 
         The planner chooses with the runtime there (its RAM cache, its prompts). When the
         plan keeps it, nothing is allocated between that plan and the build (a smaller
@@ -725,8 +733,10 @@ class Engine:
         measured without it: the new runtime's staging is reserved on top of what the
         process still holds (``_held``'s ``cold_rss``), and a plan that no longer fits
         chooses a smaller cache or other weights, or is refused (``budget.Infeasible``)
-        before anything is allocated. Every image passes here: one image, a group, the
-        retry without ConvRot, the command line, the server and the install-time compile.
+        before anything is allocated. Each of these plans is ``_admitted``'s: the RAM
+        budget is at most what the process can have now. Every image passes here: one
+        image, a group, the retry without ConvRot, the command line, the server and the
+        install-time compile.
 
         Emits the ``plan`` and ``load`` events and starts the measure window (before the
         build). Returns ``(plan, rss, load)``: the plan run, the RSS sampler, the seconds
@@ -738,10 +748,9 @@ class Engine:
         exact one built with no check: its 690.13 MiB of staging alone took the process
         to 6.02 GiB."""
         release_host_memory()
-        one = len(requests) == 1
-        plan = self.plan(requests[0]) if one else self.plan_group(requests)
+        plan = self._admitted(requests)
         if self._shrink_cache(plan):  # closed for other weights: admitted again without it
-            plan = self.plan(requests[0], replacing=True) if one else self.plan_group(requests, replacing=True)
+            plan = self._admitted(requests, replacing=True)
         progress({"phase": "plan", "plan": plan})
         progress({"phase": "load"})
         rss = self._start_measure()
@@ -749,8 +758,39 @@ class Engine:
             load = self._runtime_for(plan, requests[0])
         except BaseException:
             rss.stop()
+            self.drop_runtime()  # a half-built runtime is not kept for the next image
             raise
         return plan, rss, load
+
+    def _admitted(self, requests, replacing=False):
+        """The plan of ``requests`` (``plan`` or ``plan_group``) from the state measured
+        now, with a RAM budget of at most what this process can have now: its RSS and the
+        RAM the machine has available (``ram_room_gib``). A budget above it is planned at
+        it (a smaller RAM cache), and refused, with both figures, when even that does not
+        fit: the budget asked is a limit, not RAM the machine has (external review 6's
+        review of the gate: 64 GiB asked on a 16 GiB machine was admitted)."""
+        asked = requests[0].ram_gib
+        room = self.ram_room_gib()
+        if room < asked:
+            requests = [replace(request, ram_gib=room) for request in requests]
+        again = {"replacing": True} if replacing else {}
+        try:
+            if len(requests) == 1:
+                return self.plan(requests[0], **again)
+            return self.plan_group(requests, **again)
+        except budget.Infeasible as refused:
+            if room >= asked or "ram_GiB" not in refused.needs:
+                raise
+            raise budget.Infeasible(f"RAM: {asked:g} GiB asked, {room:.1f} GiB are free for this process now "
+                                    f"(other programs hold the rest); {refused.reason}",
+                                    {**refused.needs, "ram_free_GiB": room}) from refused
+
+    def ram_room_gib(self):
+        """The most RAM this process can hold now: its RSS and what the machine has
+        available (``psutil``), less ``budget.RAM_MARGIN``."""
+        import psutil
+        room = _rss_gib() + (psutil.virtual_memory().available - budget.RAM_MARGIN) / 2**30
+        return math.floor(room * 100) / 100
 
     def _shrink_cache(self, plan):
         """Before the image's measure starts: when the runtime stays and the plan keeps a

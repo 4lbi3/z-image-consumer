@@ -14,7 +14,10 @@ image started, its peak, the private peak, after the image; and its VRAM, three 
 - ``device_peak_gib``: the device's used memory as the driver counts it (NVML), sampled
   every 2 ms during the image, less what was used before this process made its CUDA
   context: VRAM only, this process's context included, as the VRAM budget counts it.
-  ``within_vram`` compares it with the budget. The NVML device is the one the engine
+  ``within_vram`` compares it with the budget. The other programs' use is read once,
+  before the context; when the GPU's use outside this process's allocator falls below
+  the run's first reading (by more than ``DRIFT``) before or after an image, another
+  program gave memory back, and the line has no verdict. The NVML device is the one the engine
   runs on: PyTorch's CUDA device matched to NVML by its UUID, with its PCI bus id
   checked (``device_identity``). When they do not match, or a sample fails, the line has
   no device figure and no ``within_vram`` (null): no verdict rather than one about
@@ -197,10 +200,35 @@ class DevicePeak:
             self.peak = None
 
 
-def device_verdict(device, others, vram_gib):
+# How far the GPU's use outside this process's allocator may fall below the run's first
+# reading before the other programs' use (``others``, read once) no longer holds.
+DRIFT = 64 * MiB
+
+
+def outside_allocator(memory):
+    """The matched GPU's used memory less PyTorch's reserved bytes: the other programs',
+    this process's context and what it holds outside the allocator. None without a
+    reading. It only grows with this process (kernels loaded, handles); a fall means
+    another program gave memory back, which the device figure would credit to the engine."""
+    import torch
+    if memory is None:
+        return None
+    try:
+        torch.cuda.synchronize()
+        return memory.used() - torch.cuda.memory_reserved()
+    except Exception:
+        return None
+
+
+def baseline_holds(floor, *readings):
+    """Whether ``others`` still holds: every reading at least ``floor`` less ``DRIFT``."""
+    return floor is not None and all(r is not None and r >= floor - DRIFT for r in readings)
+
+
+def device_verdict(device, others, vram_gib, baseline=True):
     """``(device_peak_gib, within_vram)``: both None without a whole sampling of the
-    matched GPU."""
-    if device.peak is None or others is None:
+    matched GPU, or when the other programs' use fell during the run (``baseline``)."""
+    if device.peak is None or others is None or not baseline:
         return None, None
     peak = device.peak - others
     return round(peak / GiB, 2), peak <= vram_gib * GiB
@@ -233,15 +261,22 @@ def mapped_check(memory):
     torch.cuda.empty_cache()
     pool, seen = overflow.OverflowPool(), {}
 
+    def used():
+        try:
+            return memory.used() if memory is not None else None
+        except Exception:  # no figure rather than no run
+            return None
+
     def allocate():
-        used = memory.used() if memory is not None else None
+        before = used()
         reserved = torch.cuda.memory_reserved()
         block = torch.empty(256 * MiB, dtype=torch.uint8, device="cuda")
         block.fill_(1)
         torch.cuda.synchronize()
+        after = used()
         seen.update(allocated_mib=256, mapped_host_mib=pool.host_bytes // MiB,
                     allocator_reserved_mib=(torch.cuda.memory_reserved() - reserved) // MiB,
-                    device_used_mib=(memory.used() - used) // MiB if memory is not None else None)
+                    device_used_mib=(after - before) // MiB if None not in (before, after) else None)
         del block
 
     pool.run(0, allocate)
@@ -264,6 +299,7 @@ def main():
     with open(out, "a", encoding="utf-8") as f:
         record = {"step": "check", "device_identity": identity,
                   "others_mib": others // MiB if others is not None else None, **mapped_check(memory)}
+        floor = outside_allocator(memory)  # the context made: the run's first reading
         f.write(json.dumps(record) + "\n")
         print(json.dumps(record), flush=True)
         kept = []
@@ -303,6 +339,7 @@ def main():
             info = process.memory_info()
             after_gc = {"rss": info.rss, "private": getattr(info, "private", None)}
             MAPPED["peak"] = 0
+            start = outside_allocator(memory)
             try:
                 with DevicePeak(memory) as device:
                     results = engine.generate_group(requests) if count > 1 else [engine.generate(requests[0])]
@@ -313,7 +350,11 @@ def main():
                 continue
             r = results[-1]
             m = r.memory
-            device_peak, within_vram = device_verdict(device, others, vram)
+            end = outside_allocator(memory)
+            baseline = baseline_holds(floor, start, end)
+            device_peak, within_vram = device_verdict(device, others, vram, baseline)
+            if memory is not None and not baseline and device.error is None:
+                device.error = "the other programs' use of the GPU fell during the run: no verdict"
             info = process.memory_info()
             record = {"index": index, "step": step, "profile": r.plan["profile"],
                       "planned_ram_peak_gib": round(r.plan["memory"]["ram_peak_MiB"] / 1024, 2),
