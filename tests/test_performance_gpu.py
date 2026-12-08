@@ -49,6 +49,11 @@ class ConvRotOnTheGPU(unittest.TestCase):
         engine = Engine(SNAPSHOT, PROFILE)
         if "convrot" not in engine.allowed["dit"]:
             self.skipTest("Triton is not checked in the models directory's record")
+        from zimage_consumer import precompile
+        if precompile.state(engine.compile_dir) != "compiled":
+            # Without the install-time compile (or with a record of 0.2.0's per-token graphs)
+            # the planner rightly prices a cold compile, and FP8 may win a small image.
+            self.skipTest("ConvRot's graph is not compiled here: run `python -m zimage_consumer models compile`")
         request = Request("a red fox in fresh snow", 512, 512, 42, 5.5, 8.0, "performance")
         for image in range(2):
             before = counters["stats"]["unique_graphs"]
