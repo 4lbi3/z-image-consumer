@@ -362,7 +362,7 @@ class Engine:
         keys = set(keys)
         new = keys - self.compiled_keys
         self.compiled_keys |= keys
-        call = self.blocks.spec if self.blocks is not None else None
+        call = (self.blocks.spec or None) if self.blocks is not None else None
         recorded = recorded_call(self.compile_dir)
         if not new and (call is None or call == recorded):
             return
@@ -899,17 +899,27 @@ def _memory_report(report, rss):
     (``torch.cuda.max_memory_reserved``): what this process's tensors held at most,
     rounded to the allocator's blocks; not the CUDA context, and not other processes
     (``nvidia-smi`` counts both). ``process_rss_peak_GiB`` is the RSS sampled every 50 ms
-    (``PeakRss``); ``process_rss_GiB`` the RSS after the image."""
+    (``PeakRss``): on Windows the working set, private and shared pages resident in RAM;
+    on Linux the RSS. It covers the whole process from before the runtime, so it includes
+    what the process held when the image started: ``process_rss_start_GiB``.
+    ``process_private_peak_GiB`` is the peak of the private memory sampled with it (Windows:
+    the commit charge; Linux: the RSS less its shared pages). ``process_rss_GiB`` is the
+    RSS after the image (docs/performance.md#memory)."""
     reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     return {"gpu_peak_GiB": reserved, "gpu_peak_metric": "torch.cuda.max_memory_reserved",
             "measured_from": "before the runtime",
             "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
             "torch_max_reserved_GiB": reserved,
             "ram_cache_GiB": round(report["ram_cache_MiB"] / 1024, 2),
-            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+            "process_rss_GiB": round(_rss_gib(), 2), "process_rss_peak_GiB": round(rss.peak / 2**30, 2),
+            "process_rss_start_GiB": round(rss.start / 2**30, 2),
+            "process_private_peak_GiB": round(rss.private_peak / 2**30, 2), "rss_metric": RSS_METRIC}
 
 
-PEAKS = ("gpu_peak_GiB", "torch_max_reserved_GiB", "torch_max_allocated_GiB", "process_rss_peak_GiB")
+PEAKS = ("gpu_peak_GiB", "torch_max_reserved_GiB", "torch_max_allocated_GiB", "process_rss_peak_GiB",
+         "process_private_peak_GiB")
+# What process_rss_peak_GiB is on this system (psutil's rss).
+RSS_METRIC = "working set" if os.name == "nt" else "rss"
 
 
 def _peaks(rss):
@@ -917,7 +927,8 @@ def _peaks(rss):
     reserved = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     return {"gpu_peak_GiB": reserved, "torch_max_reserved_GiB": reserved,
             "torch_max_allocated_GiB": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-            "process_rss_peak_GiB": round(rss.peak / 2**30, 2)}
+            "process_rss_peak_GiB": round(rss.peak / 2**30, 2),
+            "process_private_peak_GiB": round(rss.private_peak / 2**30, 2)}
 
 
 def _whole_request(result, failed, seconds):
@@ -951,15 +962,28 @@ def _rss_gib():
     return psutil.Process().memory_info().rss / 2**30
 
 
+def _private_bytes(info):
+    """The private part of ``psutil``'s ``memory_info()``: Windows' commit charge
+    (``private``), Linux's RSS less its shared pages, else the RSS."""
+    private = getattr(info, "private", None)
+    if private is not None:
+        return private
+    shared = getattr(info, "shared", None)
+    return info.rss - shared if shared is not None else info.rss
+
+
 class PeakRss:
     """The process's RSS, sampled every ``interval`` seconds on a thread from creation to
-    ``stop()``: ``peak`` in bytes. A transient freed before the end of an image (the
-    decode, a compile) shows here, not in the RSS read after it."""
+    ``stop()``: ``peak`` in bytes, ``start`` the first sample, ``private_peak`` the peak
+    of the private memory (``_private_bytes``). A transient freed before the end of an
+    image (the decode, a compile) shows here, not in the RSS read after it."""
 
     def __init__(self, interval=0.05):
         import psutil
         self._process = psutil.Process()
-        self.peak = self._process.memory_info().rss
+        info = self._process.memory_info()
+        self.start = self.peak = info.rss
+        self.private_peak = _private_bytes(info)
         self._stopped = threading.Event()
         self._thread = threading.Thread(target=self._sample, args=(interval,), daemon=True, name="rss")
         self._thread.start()
@@ -967,15 +991,19 @@ class PeakRss:
     def _sample(self, interval):
         while not self._stopped.wait(interval):
             try:
-                self.peak = max(self.peak, self._process.memory_info().rss)
+                self._take(self._process.memory_info())
             except Exception:  # never fail an image for a sample
                 return
+
+    def _take(self, info):
+        self.peak = max(self.peak, info.rss)
+        self.private_peak = max(self.private_peak, _private_bytes(info))
 
     def stop(self):
         self._stopped.set()
         self._thread.join(timeout=1)
         try:
-            self.peak = max(self.peak, self._process.memory_info().rss)
+            self._take(self._process.memory_info())
         except Exception:
             pass
         return self.peak

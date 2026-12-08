@@ -84,6 +84,13 @@ class Record(Base):
         self.assertEqual(self.read()["call"], CALL)
         self.assertEqual(self.read()["graphs"], [budget.COMPILED_GRAPH])
 
+    def test_a_call_that_could_not_be_read_is_not_written(self):
+        engine = engine_at(self.dir, FakeBlocks())
+        engine.blocks.spec = False  # CompiledBlocks could not describe its first call
+        engine._remember_compiled({budget.COMPILED_GRAPH})
+        self.assertNotIn("call", self.read())
+        self.assertIsNone(precompile.recorded_call(self.dir))
+
     def test_a_call_for_other_versions_or_graphs_is_not_used(self):
         self.write(**{**VERSIONS, "triton": "3.8.0"}, graphs=[budget.COMPILED_GRAPH], call=CALL)
         self.assertIsNone(precompile.recorded_call(self.dir))

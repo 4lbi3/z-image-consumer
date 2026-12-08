@@ -165,7 +165,7 @@ The laptop and the VAST, the same day as the fix ([evidence/prompt-graphs](evide
 | Warm 1024², old against new code, same prompts | 18.4–18.5 s against 18.6 s (+0.6–1.1%) | block 35.6 against 36.1 ms (+1.4%) |
 | 8-item quality against exact, old against new | 23.79 / 0.876 against 24.21 / 0.879 | |
 
-The laptop's warm times are above this section's 12.7–12.9 s for both codes: it has had the FP8 text encoder installed since, so the planner now takes it too (planned 15.3 s), and its disk waits grew. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
+The laptop's warm times are above this section's 12.7–12.9 s for both codes. The laptop has had the FP8 text encoder installed since, and earlier the same day it gave 14.6–15.3 s with the same packs; in these runs the early images matched that and the later ones slowed down, in old and new code alike, with slower disk reads for the streamed blocks ([where the time goes](evidence/prompt-graphs/README.md#where-the-time-goes)). The fix does not change that. The same cache gave the same pixels in two processes (6 of 6 images); every peak stayed within its budget, and every image compiled exactly when its plan said so.
 
 ### The inductor's cache on disk
 

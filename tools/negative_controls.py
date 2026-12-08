@@ -536,6 +536,20 @@ MUTATIONS = [
      "                self.warm_state = {\"state\": \"failed\", \"seconds\"",
      "                self.compiled_keys.add(budget.COMPILED_GRAPH)\n"
      "                self.warm_state = {\"state\": \"failed\", \"seconds\"", "tests.test_warmup"),
+    # The RAM measure (docs/performance.md#memory, docs/evidence/ram-peak).
+    ("RP1 the private peak not sampled", "zimage_consumer/engine.py",
+     "        self.private_peak = max(self.private_peak, _private_bytes(info))\n", "", "tests.test_measure_window"),
+    ("RP2 the start of the window reported as its peak", "zimage_consumer/engine.py",
+     "\"process_rss_start_GiB\": round(rss.start / 2**30, 2)", "\"process_rss_start_GiB\": round(rss.peak / 2**30, 2)",
+     "tests.test_measure_window"),
+    ("RP3 Windows' commit charge not read", "zimage_consumer/engine.py",
+     "    private = getattr(info, \"private\", None)\n", "    private = None\n", "tests.test_measure_window"),
+    ("RP4 a request's private peak only its last attempt's", "zimage_consumer/engine.py",
+     "\"process_rss_peak_GiB\",\n         \"process_private_peak_GiB\")", "\"process_rss_peak_GiB\")",
+     "tests.test_runtime_rereview"),
+    ("RP5 the quality tool's SSIM blurred along one axis", "tools/quality.py",
+     "        return F.conv2d(F.conv2d(t, g[None, None, :, None]), g[None, None, None, :])\n",
+     "        return F.conv2d(t, g[None, None, :, None])\n", "tests.test_gate"),
 ]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
     MUTATIONS.append(("R5 SO_REUSEADDR on Windows: two servers on one port", "zimage_consumer/server.py",

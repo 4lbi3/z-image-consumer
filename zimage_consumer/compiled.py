@@ -613,7 +613,8 @@ class CompiledBlocks:
     calls that compiled (dynamo and inductor, the first run included).
 
     ``spec``: what the process's first compiled call was given (``describe_input`` of
-    each input, the block's heads and norms' eps). ``warm(spec)`` calls the function once
+    each input, the block's heads and norms' eps; False when it could not be read).
+    ``warm(spec)`` calls the function once
     with zero inputs built from it, before any image: dynamo traces and inductor loads
     the graph from its cache, and the kernels load, then the first image finds them
     (docs/performance.md#the-warm-up-at-start)."""
@@ -793,8 +794,11 @@ class CompiledBlocks:
         if self.keep_inputs:
             self.last_inputs = (x, attn_mask, freqs_cis, adaln_input, tensors)
         if self.spec is None:
-            self.spec = {**self.shape_of(block), "mode": self.mode, "dynamic": self.dynamic,
-                         "inputs": [describe_input(t) for t in (x, attn_mask, freqs_cis, adaln_input, *tensors)]}
+            try:  # for the warm-up only: never fails an image
+                self.spec = {**self.shape_of(block), "mode": self.mode, "dynamic": self.dynamic,
+                             "inputs": [describe_input(t) for t in (x, attn_mask, freqs_cis, adaln_input, *tensors)]}
+            except Exception:
+                self.spec = False  # not recorded, not tried again
         try:
             out = self.function(x, attn_mask, freqs_cis, adaln_input, *tensors)
         except torch.OutOfMemoryError:

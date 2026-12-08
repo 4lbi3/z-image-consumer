@@ -4,6 +4,8 @@ for a group, so that a cold request's whole peak is seen; and the report names t
 metric (the PyTorch allocator's reserved peak)."""
 
 from collections import OrderedDict
+from pathlib import Path
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -13,8 +15,9 @@ import torch
 from zimage_consumer import engine as engine_module
 from zimage_consumer.engine import Engine, Request
 
-import synthetic
-from test_group import FakePipe, FakeRuntime
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # run as tests.test_measure_window too
+import synthetic  # noqa: E402
+from test_group import FakePipe, FakeRuntime  # noqa: E402
 
 
 class Window(unittest.TestCase):
@@ -65,6 +68,11 @@ class Window(unittest.TestCase):
             self.assertEqual(memory["gpu_peak_metric"], "torch.cuda.max_memory_reserved")
             self.assertEqual(memory["gpu_peak_GiB"], 3.0)
             self.assertEqual(memory["measured_from"], "before the runtime")
+            # docs/performance.md#memory: what the RSS peak is, what the process held at
+            # the start of the window, and the private memory beside it.
+            self.assertEqual(memory["rss_metric"], engine_module.RSS_METRIC)
+            self.assertLessEqual(memory["process_rss_start_GiB"], memory["process_rss_peak_GiB"])
+            self.assertGreater(memory["process_private_peak_GiB"], 0)
 
     def test_one_image(self):
         self.check([self.engine.generate(Request("a cat", 512, 512, 7, 5.5, 8.0))])
@@ -86,3 +94,44 @@ class Window(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Measures(unittest.TestCase):
+    """docs/performance.md#memory: the RSS peak and the private peak, per system."""
+
+    def test_the_private_part(self):
+        from types import SimpleNamespace as NS
+        windows = NS(rss=8 << 30, private=7 << 30)  # psutil on Windows: working set, commit
+        linux = NS(rss=8 << 30, shared=3 << 30)
+        other = NS(rss=8 << 30)
+        self.assertEqual(engine_module._private_bytes(windows), 7 << 30)
+        self.assertEqual(engine_module._private_bytes(linux), 5 << 30)
+        self.assertEqual(engine_module._private_bytes(other), 8 << 30)
+
+    def test_the_sampler_keeps_the_start_and_the_private_peak(self):
+        import time
+        sampler = engine_module.PeakRss(interval=0.01)
+        start, private = sampler.start, sampler.private_peak
+        transient = bytearray(256 << 20)
+        for offset in range(0, len(transient), 4096):
+            transient[offset] = 1
+        time.sleep(0.2)
+        del transient
+        sampler.stop()
+        self.assertEqual(sampler.start, start)  # the first sample, not moved by the peak
+        self.assertGreater(sampler.peak - start, 200 << 20)
+        self.assertGreater(sampler.private_peak - private, 200 << 20)
+
+    def test_the_report(self):
+        from types import SimpleNamespace as NS
+        GiB = 2**30
+        rss = NS(start=5 * GiB, peak=8 * GiB, private_peak=7 * GiB)
+        with mock.patch.object(torch.cuda, "max_memory_reserved", lambda *a, **k: 3 * GiB),                 mock.patch.object(torch.cuda, "max_memory_allocated", lambda *a, **k: 2 * GiB):
+            memory = engine_module._memory_report({"ram_cache_MiB": 1024}, rss)
+            peaks = engine_module._peaks(rss)
+        self.assertEqual((memory["process_rss_start_GiB"], memory["process_rss_peak_GiB"],
+                          memory["process_private_peak_GiB"]), (5.0, 8.0, 7.0))
+        self.assertEqual((peaks["process_rss_peak_GiB"], peaks["process_private_peak_GiB"]), (8.0, 7.0))
+
+    def test_the_metric_is_named(self):
+        self.assertEqual(engine_module.RSS_METRIC, "working set" if engine_module.os.name == "nt" else "rss")

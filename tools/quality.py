@@ -47,10 +47,13 @@ def ssim(a, b):
     coords = torch.arange(11, dtype=torch.float64) - 5
     g = torch.exp(-coords ** 2 / (2 * 1.5 ** 2))
     g = g / g.sum()
-    window = (g[:, None] * g[None, :])[None, None]
 
     def blur(t):
-        return F.conv2d(t, window)
+        # The 11x11 Gaussian window is g's outer product: two 1-D passes give the same
+        # values. A 2-D float64 conv2d on the CPU made a ~0.9 GiB temporary at 1024²,
+        # which the process could still hold when the next image's RAM was measured
+        # (docs/evidence/ram-peak).
+        return F.conv2d(F.conv2d(t, g[None, None, :, None]), g[None, None, None, :])
 
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
     mx, my = blur(x), blur(y)
