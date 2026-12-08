@@ -25,10 +25,11 @@ CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": T
 
 
 class FakeBlocks:
-    def __init__(self, fail=None, hold=None):
+    def __init__(self, fail=None, hold=None, keys=()):
         self.fail, self.hold = fail, hold
         self.warmed = []
         self.spec = None
+        self.cache_keys = list(keys)  # CompiledBlocks.cache_keys: its graph's keys in the inductor's cache
 
     def warm(self, call):
         self.warmed.append(call)
@@ -52,17 +53,30 @@ def engine_at(directory, blocks=None, convrot=True, allowed=("bf16", "convrot"))
     return engine
 
 
+KEY = "zic-warm-key"  # the graph's cache key in the tests' inductor cache
+
+
 class Base(unittest.TestCase):
     def setUp(self):
+        from tests.test_precompile import own_cache
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
         for patch in versions():
             patch.start()
             self.addCleanup(patch.stop)
+        own_cache(self, self.dir)
+        self.graph_file()
+
+    def graph_file(self):
+        """The graph's file in this test's inductor cache, under its key ``KEY``."""
+        entry = precompile.inductor_dir(self.dir) / "aotautograd" / KEY / "entry"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_bytes(b"cached")
 
     def write(self, **record):
-        # With this process's inductor cache (precompile.environment), as the engine writes it.
-        record = {**precompile.environment(self.dir), **record}
+        # With this process's inductor cache and the graph's key and file in it
+        # (precompile.environment), as the engine writes it.
+        record = {**precompile.environment(self.dir, [KEY]), **record}
         (self.dir / precompile.GRAPHS).write_text(json.dumps(record), encoding="utf-8")
 
     def read(self):
@@ -71,7 +85,7 @@ class Base(unittest.TestCase):
 
 class Record(Base):
     def test_the_first_image_records_its_call(self):
-        engine = engine_at(self.dir, FakeBlocks())
+        engine = engine_at(self.dir, FakeBlocks(keys=[KEY]))
         engine.blocks.spec = CALL
         engine._remember_compiled({budget.COMPILED_GRAPH})
         self.assertEqual(self.read()["call"], CALL)

@@ -37,11 +37,12 @@ class Count(unittest.TestCase):
             self.skipTest("no README.md (the negative controls' copy)")
         found = re.search(r"(\d+) negative controls \((\d+) on Windows\)", readme.read_text(encoding="utf-8"))
         self.assertIsNotNone(found, "README.md: 'N negative controls (M on Windows)'")
-        windows = sum(1 for m in negative_controls.MUTATIONS if m[0].startswith("R5 SO_REUSEADDR"))
-        here = len(negative_controls.MUTATIONS)
-        elsewhere = here - windows if os.name == "nt" else here
-        self.assertEqual((int(found[1]), int(found[2])), (elsewhere, elsewhere + 1),
-                         "README.md's count of negative controls: update it to the list's")
+        # Each platform's own: R5 and ONLY["nt"] on Windows, ONLY["posix"] elsewhere.
+        r5 = sum(1 for m in negative_controls.MUTATIONS if m[0].startswith("R5 SO_REUSEADDR"))
+        only = negative_controls.ONLY
+        common = len(negative_controls.MUTATIONS) - r5 - len(only["nt" if os.name == "nt" else "posix"])
+        self.assertEqual((int(found[1]), int(found[2])), (common + len(only["posix"]), common + len(only["nt"]) + 1),
+                         "README.md's count of negative controls: update it to the lists'")
 
 
 if __name__ == "__main__":

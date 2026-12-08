@@ -315,8 +315,14 @@ class InstallThenCompile(unittest.TestCase):
             def install(self, target):
                 raise Refused("already installed")
 
+            def compile_blockers(self):
+                return [] if convrot and triton and profile else ["something is missing"]
+
             def compile_ready(self):
-                return convrot and triton and profile
+                return not self.compile_blockers()
+
+            def shutdown(self):
+                pass
 
             def precompile(self):
                 asked.append("compile")
@@ -360,7 +366,7 @@ class CompileWhenReady(unittest.TestCase):
         own_cache(self, self.root / ".zic-compile")
         self.profile = self.root / "profile.json"
         self.manager = Manager(self.root, profile=self.profile)
-        self.have = {"convrot": False, "triton": False}
+        self.have = {"convrot": False, "triton": False, "text": False}
         self.commands = []
 
         def run(task, command, timeout=None, on_line=None):
@@ -373,6 +379,8 @@ class CompileWhenReady(unittest.TestCase):
         def install_all(task):
             if "transformer-convrot" in task.components:
                 self.have["convrot"] = True
+            if "text-encoder-bf16" in task.components:
+                self.have["text"] = True
 
         def triton(task):
             self.have["triton"] = True
@@ -382,7 +390,9 @@ class CompileWhenReady(unittest.TestCase):
                       mock.patch.object(self.manager, "_install_all", side_effect=install_all),
                       mock.patch.object(self.manager, "_triton", side_effect=triton),
                       mock.patch.object(self.manager, "_calibration_weights", return_value=self.root),
-                      mock.patch.object(self.manager.registry, "installed", return_value={"base"}),
+                      mock.patch.object(self.manager.registry, "installed",
+                                        side_effect=lambda: {"base"} | ({"text-encoder-bf16"} if self.have["text"]
+                                                                        else set())),
                       mock.patch.object(self.manager.registry, "available",
                                         side_effect=lambda id_: id_ == "transformer-convrot" and self.have["convrot"]),
                       mock.patch.object(type(self.manager.registry), "triton_ok",
@@ -394,6 +404,9 @@ class CompileWhenReady(unittest.TestCase):
     def step(self, name):
         if name == "convrot":
             task = Task("install", "pack:performance", ["transformer-convrot"])
+            self.manager._enqueue(task)
+        elif name == "text":
+            task = Task("install", "text-encoder-bf16", ["text-encoder-bf16"])
             self.manager._enqueue(task)
         elif name == "triton":
             task = self.manager.install_triton()
@@ -413,17 +426,19 @@ class CompileWhenReady(unittest.TestCase):
 
     def test_every_order(self):
         import itertools
-        for order in itertools.permutations(("convrot", "triton", "profile")):
+        # The text encoder among them: installed last, it left the compile unqueued
+        # (0.2.0's external review 6).
+        for order in itertools.permutations(("convrot", "triton", "profile", "text")):
             with self.subTest(order=order):
                 self.commands.clear()
-                self.have.update(convrot=False, triton=False)
+                self.have.update(convrot=False, triton=False, text=False)
                 self.profile.unlink(missing_ok=True)
                 for i, name in enumerate(order):
                     self.step(name)
-                    self.assertEqual(self.compiles(), 1 if i == 2 else 0, (order, name))
+                    self.assertEqual(self.compiles(), 1 if i == 3 else 0, (order, name))
 
     def test_queued_once(self):
-        self.have.update(convrot=True, triton=True)
+        self.have.update(convrot=True, triton=True, text=True)
         self.profile.write_text("{}", encoding="utf-8")
         gate = threading.Event()
         self.manager.exclusive = lambda task, drop=False: _waiting(gate)
@@ -435,10 +450,16 @@ class CompileWhenReady(unittest.TestCase):
         self.assertEqual(self.compiles(), 1)
 
     def test_nothing_queued_when_it_is_compiled(self):
-        self.have.update(convrot=True, triton=True)
+        self.have.update(convrot=True, triton=True, text=True)
         self.profile.write_text("{}", encoding="utf-8")
-        with mock.patch.object(Manager, "compile_state", return_value={"state": "compiled"}):
-            self.assertIsNone(self.manager._schedule_compile())
+        self.have.update(text=True)
+        self.assertIsNotNone(self.manager._schedule_compile())  # ready and not compiled: queued ...
+        self.idle()
+        self.commands.clear()
+        with mock.patch.object(precompile, "state_reason", return_value=("compiled", None)):
+            self.assertIsNone(self.manager._schedule_compile())  # ... compiled: not
+        self.idle()
+        self.assertEqual(self.compiles(), 0)
 
 
 @contextlib.contextmanager

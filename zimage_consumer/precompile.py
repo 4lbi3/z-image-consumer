@@ -25,12 +25,20 @@ memory or failed during the check leaves the record unchecked, which ``state`` r
 names the graph's files in the inductor's cache (``graph_entries``): a compile that left
 none (``TORCH_COMPILE_DISABLE``, the cache disabled) is not finished.
 
+The record names the graph's files by the cache keys the compiled blocks' own compile
+looked them up under (``CompiledBlocks.cache_keys``), never by what else the cache
+directory holds: a file of another graph, written there by another program sharing
+``TORCHINDUCTOR_CACHE_DIR``, does not stand for the blocks' graph. A record that names no
+file of the graph is unknown: stale, and its graph priced as a cold compile (0.2.0's
+external review 6).
+
 One writer at a time, across processes: the compile holds ``record_lock`` from its first
 read of the record to its mark, and an image's update of the record takes it too.
 """
 
 import argparse
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -98,24 +106,59 @@ def cache_entries(directory):
 
 
 def device():
-    """The GPU this process compiles for (name and compute capability), when CUDA is
-    already initialised here; None otherwise (nothing here initialises it: the model
-    manager's page reads the record without touching the GPU)."""
+    """The GPU this process compiles for (name and compute capability): CUDA's own when
+    it is initialised here, else what nvidia-smi says of the device CUDA will call 0
+    (``_device_before_cuda``: nothing here initialises CUDA, the model manager's page reads
+    the record without touching the GPU). None when neither can tell: then no record is
+    trusted (``load``), and the compile's subprocess, which initialises CUDA, decides."""
     torch = sys.modules.get("torch")
     try:
-        if torch is None or not torch.cuda.is_initialized():
-            return None
-        major, minor = torch.cuda.get_device_capability(0)
-        return f"{torch.cuda.get_device_name(0)} sm_{major}{minor}"
+        if torch is not None and torch.cuda.is_initialized():
+            major, minor = torch.cuda.get_device_capability(0)
+            return f"{torch.cuda.get_device_name(0)} sm_{major}{minor}"
     except Exception:
         return None
+    return _device_before_cuda()
 
 
-def environment(compile_dir):
+@functools.lru_cache(maxsize=1)
+def _device_before_cuda():
+    """``device`` without a CUDA context, from nvidia-smi: the GPU ``CUDA_VISIBLE_DEVICES``
+    names first (by UUID, or by index when ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` numbers them as
+    nvidia-smi does), or the only kind of GPU there is. None when it cannot be told which
+    (no nvidia-smi, no GPU visible, several kinds of GPU in an order nvidia-smi does not
+    share). Asked once per process: the GPUs a process sees do not change."""
+    import subprocess
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    first = visible.split(",")[0].strip() if visible is not None else None
+    if first == "" or (first is not None and first.startswith("-")):
+        return None  # no GPU visible to CUDA
+    try:
+        done = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,compute_cap", "--format=csv,noheader"],
+                              capture_output=True, text=True, timeout=10)
+        rows = [[cell.strip() for cell in line.split(",")] for line in done.stdout.strip().splitlines()]
+        gpus = [(index, uuid, f"{name} sm_{cap.replace('.', '')}") for index, uuid, name, cap in rows]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0 or not gpus:
+        return None
+    if first is not None and first.startswith("GPU-"):
+        named = [gpu for _, uuid, gpu in gpus if uuid == first]
+    elif first is not None and first.isdigit() and os.environ.get("CUDA_DEVICE_ORDER") == "PCI_BUS_ID":
+        named = [gpu for index, _, gpu in gpus if index == first]
+    else:
+        named = sorted({gpu for _, _, gpu in gpus})
+    return named[0] if len(named) == 1 else None
+
+
+def environment(compile_dir, keys=()):
     """What a record must match besides the versions: the inductor's cache directory, the
-    entries in it, and the GPU (``device``)."""
+    cache ``keys`` the compiled blocks' graph was looked up under
+    (``CompiledBlocks.cache_keys``), the graph's files in the cache (``graph_entries``:
+    those of the keys only) and the GPU (``device``)."""
     directory = inductor_dir(compile_dir)
-    return {"inductor": str(directory), "entries": cache_entries(directory), "device": device()}
+    keys = sorted({key for key in keys if isinstance(key, str) and key})
+    return {"inductor": str(directory), "keys": keys, "entries": graph_entries(directory, keys), "device": device()}
 
 
 def read_record(compile_dir):
@@ -130,9 +173,10 @@ def read_record(compile_dir):
         return None
     if not isinstance(record.get("graphs"), list):
         return None
-    entries = record.get("entries")
-    if entries is not None and not (isinstance(entries, list) and all(isinstance(e, str) for e in entries)):
-        return None
+    for field in ("entries", "keys"):
+        value = record.get(field)
+        if value is not None and not (isinstance(value, list) and all(isinstance(e, str) for e in value)):
+            return None
     return record
 
 
@@ -172,41 +216,57 @@ def record_lock(compile_dir, timeout=models.LOCK_TIMEOUT):
         _held.release()
 
 
-def _why_not_cached(record, compile_dir):
-    """Why ``record``'s graphs are not served by this process's inductor cache (None:
-    they are). The inductor keys its cache on the PyTorch and Triton versions and on the
-    GPU: another one compiles again. The cache's directory is the one recorded, and the
-    entries recorded are still in it (an emptied or other directory compiles again)."""
+def load(compile_dir):
+    """``(record, why)``: ``graphs.json`` read once, and trusted only on positive evidence
+    that the inductor's cache serves its graph to this process. ``record`` is the dict
+    when every check passes (``why`` None), None otherwise (``why`` says which failed: a
+    missing, unreadable or malformed record among them). Every reader of the record takes
+    it from here, and checks what else it needs (the call, the mark) in that same dict:
+    the planner's price (``cached_graphs``), the warm-up (``recorded_call``), the Models
+    panel and the command line (``state_reason``), the compile's mark (``mark``) and an
+    image's update (``Engine._record_compiled``). Read twice, the call of one record was
+    taken with the other's provenance (0.2.0's external review 6).
+
+    The evidence: this PyTorch and Triton (the inductor keys its cache on them), this
+    build's graph listed, the cache directory the one recorded, the graph's own cache keys
+    named with files of those keys and no other (``_attributed``), still on the disk, for
+    this GPU (``device``: a process that cannot tell which GPU it has trusts no record)."""
+    from . import budget
+    if not (Path(compile_dir) / GRAPHS).is_file():
+        return None, "not compiled yet"
+    record = read_record(compile_dir)
     if record is None:
-        return "the record is unreadable or malformed"
+        return None, "the record is unreadable or malformed"
     if (record.get("torch"), record.get("triton")) != versions():
-        return "PyTorch or Triton changed since the compile"
-    if record.get("inductor") is None or record.get("entries") is None:
-        return "the record does not say where the inductor's cache is (an earlier build)"
+        return None, "PyTorch or Triton changed since the compile"
+    # Only this version's graph: the token counts 0.2.0 compiled before its prompt fix
+    # (integers) were other graphs, which the dynamic one does not find in the cache.
+    if budget.COMPILED_GRAPH not in record["graphs"]:
+        return None, "the record lists no graph of this build"
+    if record.get("inductor") is None or record.get("entries") is None or record.get("keys") is None:
+        return None, "the record does not name the compiled graph's files in the inductor's cache (an earlier build)"
     directory = inductor_dir(compile_dir)
     if not _same_path(record["inductor"], directory):
-        return "the inductor's cache directory changed since the compile"
+        return None, "the inductor's cache directory changed since the compile"
     if any(not (directory / entry).is_file() for entry in record["entries"]):
-        return "the inductor's cache was cleared since the compile"
+        return None, "the inductor's cache was cleared since the compile"
     if not record["entries"]:  # nothing on the disk serves a graph: the next process compiles it
-        return "the inductor's cache held no compiled graph when the record was written"
+        return None, "the inductor's cache held no compiled graph when the record was written"
+    if not _attributed(record["entries"], record["keys"]):
+        return None, "the record names cache files that are not its graph's own"
     now = device()
-    if record.get("device") is not None and now is not None and record["device"] != now:
-        return "the GPU changed since the compile"
-    return None
+    if now is None:
+        return None, "this process cannot tell which GPU it compiles for"
+    if record.get("device") != now:
+        return None, "the GPU changed since the compile"
+    return record, None
 
 
 def cached_graphs(compile_dir):
-    """The graphs ``graphs.json`` lists that the inductor's cache serves here: for the
-    PyTorch, Triton and GPU of this process, in its cache directory (an empty set when
-    the record is missing, malformed, or for something else: ``_why_not_cached``)."""
+    """The graphs ``graphs.json`` lists that the inductor's cache serves here (``load``):
+    this build's graph, or an empty set (the planner prices it cold)."""
     from . import budget
-    record = read_record(compile_dir)
-    if _why_not_cached(record, compile_dir) is not None:
-        return set()
-    # Only this version's graph: the token counts 0.2.0 compiled before its prompt fix
-    # (integers) were other graphs, which the dynamic one does not find in the cache.
-    return {key for key in record["graphs"] if key == budget.COMPILED_GRAPH}
+    return {budget.COMPILED_GRAPH} if load(compile_dir)[0] is not None else set()
 
 
 def _call_of(record):
@@ -216,12 +276,9 @@ def _call_of(record):
 
 def recorded_call(compile_dir):
     """The compiled call ``graphs.json`` records (``CompiledBlocks.spec``: what the blocks'
-    first call was given), when it lists the graph the cache serves here
-    (``cached_graphs``); None otherwise. The server's warm-up builds its inputs from it."""
-    from . import budget
-    if budget.COMPILED_GRAPH not in cached_graphs(compile_dir):
-        return None
-    return _call_of(read_record(compile_dir))
+    first call was given), from a record ``load`` trusts; None otherwise. The server's
+    warm-up builds its inputs from it."""
+    return _call_of(load(compile_dir)[0])
 
 
 def validated(record):
@@ -230,28 +287,31 @@ def validated(record):
     return isinstance(record, dict) and isinstance(record.get("validated"), dict)
 
 
+def _attributed(entries, keys):
+    """Whether every one of ``entries`` is a file of one of the cache ``keys`` (the graph's
+    own), and there is at least one of each."""
+    prefixes = _prefixes(keys)
+    return bool(entries) and bool(prefixes) and all(entry.startswith(prefixes) for entry in entries)
+
+
 def _graph_in_cache(entries, record):
     """Whether ``entries`` (the mark's: the graph's files in the inductor's cache) name at
-    least one file, all of them among the record's entries (``_why_not_cached`` found
-    those on the disk)."""
+    least one file, all of them among the record's entries (``load`` found those on the
+    disk)."""
     return (isinstance(entries, list) and bool(entries) and all(isinstance(e, str) for e in entries)
             and set(entries) <= set(record.get("entries") or ()))
 
 
 def state_reason(compile_dir):
     """``(state, reason)``: ``compiled`` when the install-time compile ran to its end for
-    the graph the cache serves here, with the call the warm-up needs; ``missing`` without
-    a record; ``stale`` otherwise (the Models panel offers Compile now): another PyTorch,
-    Triton, GPU or cache directory, a record from an earlier build without the warm-up's
-    call, a compile that failed, was stopped or was never checked (a graph an image
-    compiled on its own), or a malformed record. ``reason`` says which (None: compiled)."""
-    from . import budget
-    if not (Path(compile_dir) / GRAPHS).is_file():
-        return "missing", "not compiled yet"
-    record = read_record(compile_dir)
-    why = _why_not_cached(record, compile_dir)
-    if why is None and budget.COMPILED_GRAPH not in record["graphs"]:
-        why = "the record lists no graph of this build"
+    the graph the cache serves here (``load``), with the call the warm-up needs;
+    ``missing`` without a record; ``stale`` otherwise (the Models panel offers Compile
+    now): another PyTorch, Triton, GPU or cache directory, a record from an earlier build,
+    a compile that failed, was stopped or was never checked (a graph an image compiled on
+    its own), or a malformed record. ``reason`` says which (None: compiled)."""
+    record, why = load(compile_dir)
+    if why == "not compiled yet":
+        return "missing", why
     if why is None and _call_of(record) is None:
         why = "the record has no call for the warm-up (an earlier build)"
     if why is None and not validated(record):
@@ -279,13 +339,13 @@ def _write(compile_dir, record):
         return False
 
 
-def write_record(compile_dir, record):
-    """``graphs.json`` written whole, with this process's ``environment`` (an image's
-    record: the graph it compiled or loaded here), under ``record_lock``. Returns whether
-    it was written."""
+def write_record(compile_dir, record, keys=()):
+    """``graphs.json`` written whole, with this process's ``environment`` for the graph's
+    cache ``keys`` (an image's record: the graph it compiled or loaded here), under
+    ``record_lock``. Returns whether it was written."""
     try:
         with record_lock(compile_dir):
-            now = environment(Path(compile_dir))
+            now = environment(Path(compile_dir), keys)
             if now["device"] is None:  # CUDA not initialised here: the GPU recorded stays
                 now["device"] = record.get("device")
             return _write(compile_dir, {**record, **now})
@@ -321,14 +381,11 @@ def mark(compile_dir, check, call=None):
     the graph and the compile image's ``call``, its entries among the record's. Another
     process may have written it since the image (0.2.0's external review 5). Returns why
     it was not marked (None: marked)."""
-    from . import budget
     try:
         with record_lock(compile_dir):
-            record = read_record(compile_dir)
-            why = _why_not_cached(record, compile_dir)
+            record, why = load(compile_dir)
             if why is None:
-                why = ("the record lists no graph of this build" if budget.COMPILED_GRAPH not in record["graphs"]
-                       else "the record has no call for the warm-up" if _call_of(record) is None
+                why = ("the record has no call for the warm-up" if _call_of(record) is None
                        else "the record's call is not this compile's (another process wrote it since)"
                        if call is not None and _call_of(record) != call
                        else "the record does not list the graph's files in the inductor's cache"
@@ -384,18 +441,23 @@ def cache_keys():
             logger.setLevel(level)
 
 
-def graph_entries(directory, keys, before=()):
+def _prefixes(keys):
+    """Where the files of the cache ``keys`` are, in the inductor's cache directory."""
+    keys = [key for key in keys if isinstance(key, str) and key]
+    return tuple(f"aotautograd/{key}/" for key in keys) + tuple(f"fxgraph/{key[1:3]}/{key}/" for key in keys)
+
+
+def graph_entries(directory, keys):
     """The graph's files in the inductor's cache ``directory``: those of the cache
-    ``keys`` it was looked up under (``cache_keys``), else the files new since ``before``
-    (a cold compile whose keys were not logged). An empty list when there are none: the
-    cache is disabled, or the graph was never compiled (``TORCH_COMPILE_DISABLE``)."""
-    now = cache_entries(directory)
-    prefixes = tuple(f"aotautograd/{key}/" for key in keys) + tuple(f"fxgraph/{key[1:3]}/{key}/" for key in keys)
-    found = [entry for entry in now if prefixes and entry.startswith(prefixes)]
-    if not found:
-        before = set(before)
-        found = [entry for entry in now if entry not in before]
-    return found
+    ``keys`` it was looked up under (``cache_keys``), and only those. An empty list when
+    there are none: the cache is disabled, the graph was never compiled
+    (``TORCH_COMPILE_DISABLE``), or its keys were not logged. The files new in the
+    directory since the image started were taken instead then, and a graph of another
+    program sharing the directory certified the compile (0.2.0's external review 6)."""
+    prefixes = _prefixes(keys)
+    if not prefixes:
+        return []
+    return [entry for entry in cache_entries(directory) if entry.startswith(prefixes)]
 
 
 def token_counts(sizes, captions=CAPTIONS):
@@ -471,18 +533,19 @@ def _compile(engine, emit, force, started):
     blocks = engine.compiled_blocks()
     blocks.keep_inputs = True
     directory = inductor_dir(engine.compile_dir)
-    before, graphs_before = cache_entries(directory), blocks.compiles
-    with cache_keys() as keys:
-        result = engine.generate(request, progress=lambda event: event.get("phase") in ("load", "encode", "decode")
-                                 and emit({"phase": event["phase"]}))
+    graphs_before, keys_before = blocks.compiles, len(blocks.cache_keys)
+    result = engine.generate(request, progress=lambda event: event.get("phase") in ("load", "encode", "decode")
+                             and emit({"phase": event["phase"]}))
     blocks.keep_inputs = False
     image_s = result.seconds["total"]
     # The graph the image compiled, or loaded from the cache: one, with its files in the
     # cache. With torch.compile disabled the image runs eagerly and compiles none; with
     # the cache disabled the graph is compiled again by every process (0.2.0's external
     # review 5: both passed for a finished compile).
+    # Its files: those of the keys the blocks' own compile looked the graph up under
+    # (``CompiledBlocks.cache_keys``), nothing else in the directory.
     image_graphs = blocks.compiles - graphs_before
-    entries = graph_entries(directory, keys, before)
+    entries = graph_entries(directory, blocks.cache_keys[keys_before:])
     # The inputs kept are views of the runtime's buffers: copied, so that the runtime's
     # memory is freed before the largest counts run.
     blocks.copy_kept_inputs()
@@ -505,8 +568,8 @@ def _compile(engine, emit, force, started):
             + ("torch.compile did not run (TORCH_COMPILE_DISABLE?)" if image_graphs == 0
                else "the planner prices one graph only"))})
     elif not entries:
-        report.update({"done": False, "error": "the graph left no file in the inductor's cache (the cache disabled?): "
-                                               "every process would compile it again"})
+        report.update({"done": False, "error": "the graph left no file of its own in the inductor's cache (the cache "
+                                               "disabled?): every process would compile it again"})
     elif recorded_call(engine.compile_dir) is None:
         # The image did not record the graph and its call for this cache (a write that
         # failed, a call that could not be described): not a finished compile.
