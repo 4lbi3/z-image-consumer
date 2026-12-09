@@ -28,6 +28,7 @@ import time
 
 POLL = 0.25  # seconds between two looks at the parent
 KILL_WAIT = 5.0  # seconds SIGKILL has to take effect
+LIST_WAIT = 5.0  # seconds ps has to list the processes (without /proc)
 
 
 def main(argv):
@@ -93,7 +94,8 @@ def _end_all(child, grace):
 
 def _table():
     """Every process as ``{pid: (state, parent, group)}``: from /proc (Linux), else from
-    ``ps`` (macOS, the BSDs); None when neither can be read."""
+    ``ps`` (macOS, the BSDs); None when neither can be read. A /proc that does not show the
+    guard itself (unreadable here) counts as none."""
     table = {}
     if os.path.isdir("/proc"):
         for name in os.listdir("/proc"):
@@ -105,14 +107,18 @@ def _table():
                 table[int(name)] = (fields[0], int(fields[1]), int(fields[2]))  # state, parent, group
             except (OSError, IndexError, ValueError):
                 continue
-        return table
+        if os.getpid() in table:
+            return table
+        table = {}
     try:
+        # In a session of its own: the group's SIGTERM (ProcessTree.stop) does not end it
+        # mid-listing; it is still the guard's child, left out below.
         listing = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL)
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return None
     try:
-        out, _ = listing.communicate(timeout=30)
+        out, _ = listing.communicate(timeout=LIST_WAIT)
     except subprocess.TimeoutExpired:
         listing.kill()
         listing.wait()
@@ -125,9 +131,9 @@ def _table():
             pid, parent, group = int(pid), int(parent), int(group)
         except ValueError:
             continue
-        if pid != listing.pid:  # ps itself, in the guard's group: exited and reaped
+        if pid != listing.pid:  # ps itself: exited and reaped
             table[pid] = (state[:1], parent, group)
-    return table or None
+    return table if os.getpid() in table else None
 
 
 def _others(child):

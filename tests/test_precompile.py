@@ -31,12 +31,25 @@ def versions():
             mock.patch.object(precompile, "device", return_value=GPU))
 
 
-# A call the warm-up can make (precompile.call_problem): the engine's W8A8 blocks, one
-# dynamic graph, the block function's inputs, the first with its token count.
+def _spec(shape, dtype="bfloat16", parameter=False):
+    stride, step = [], 1
+    for size in reversed(shape):
+        stride.insert(0, step)
+        step *= size
+    return {"shape": list(shape), "stride": stride, "dtype": dtype, "device": "cuda", "parameter": parameter,
+            "requires_grad": False, "inference": not parameter}
+
+
+# A call the warm-up can make (precompile.call_problem), laid out as a modulated block's
+# (compiled.make_block_function): x, no mask, the frequencies, the modulation's input, the
+# 6 norms, the modulation's weight and bias, each Linear's int8 weight and scale, no outliers.
 CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": True,
-        "inputs": [{"shape": [1, 4096, 3840], "stride": [15728640, 3840, 1], "dtype": "bfloat16", "device": "cuda",
-                    "parameter": False, "requires_grad": False, "inference": True},
-                   *[None] * (precompile.CALL_INPUTS - 1)]}
+        "inputs": [_spec([1, 4096, 3840]), None, _spec([1, 4096, 64, 2], "float32"), _spec([1, 256]),
+                   *[_spec([3840], parameter=True)] * 6, _spec([15360, 256], parameter=True),
+                   _spec([15360], parameter=True),
+                   *[spec for _ in range(7) for spec in (_spec([3840, 3840], "int8", True),
+                                                         _spec([3840], "float32", True))],
+                   None, None]}
 
 
 def complete(directory, keys=None, **fields):

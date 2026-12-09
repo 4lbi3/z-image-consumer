@@ -254,8 +254,9 @@ def _models_command(manager, args):
 
 def _run_task(manager, ask, *arguments):
     """Ask for a task and show its progress until it ends. Returns None when it is done or
-    had nothing to do (``NothingToDo``), else what went wrong: refused, failed or
-    cancelled. Exits at once on an argument that names no target (ValueError). Ctrl+C,
+    had nothing to do (``NothingToDo``), else what went wrong: refused (an OSError asking
+    included), failed or cancelled. Exits at once on an argument that names no target
+    (ValueError). Ctrl+C,
     SIGTERM or SIGHUP cancel the task, wait for its end and are raised again: the command
     stops there, nothing after the task runs (stopped_on_exit)."""
     from . import models
@@ -268,6 +269,9 @@ def _run_task(manager, ask, *arguments):
     except Refused as error:
         print(error)
         return str(error)
+    except OSError as error:  # the disk not readable (its free space, a file's size): failed, not stopped
+        print(error)
+        return f"{type(error).__name__}: {error}"
     except ValueError as error:
         sys.exit(str(error))
     try:

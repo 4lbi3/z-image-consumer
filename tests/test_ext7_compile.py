@@ -101,7 +101,8 @@ def compile_says_already(directory):
     "already" for ``directory``: it stops at its first step otherwise."""
     events = []
     engine = SimpleNamespace(compile_dir=Path(directory))
-    with contextlib.suppress(RuntimeError),             mock.patch.object(precompile, "set_validated", side_effect=RuntimeError("compiling")):
+    with contextlib.suppress(RuntimeError), \
+            mock.patch.object(precompile, "set_validated", side_effect=RuntimeError("compiling")):
         precompile._compile(engine, events.append, False, time.monotonic())
     return any(event.get("already") for event in events)
 
@@ -170,6 +171,25 @@ class CacheSettings(Readers):
                 self.assert_readers(False, "malformed")
 
 
+    def test_a_process_without_caches_writes_nothing(self):
+        # Its record would serve no process, and replace one that serves the others: the
+        # engine's image record (write_record) and the compile both stop before writing.
+        before = self.read()
+        for settings, reason in self.SETTINGS[:6]:
+            with self.subTest(settings=settings), mock.patch.dict(os.environ, settings):
+                self.assertFalse(precompile.write_record(self.dir, {"graphs": [GRAPH]}, ["other"]))
+                events = []
+                with mock.patch.object(precompile, "set_validated") as validated:
+                    status = precompile._compile(SimpleNamespace(compile_dir=self.dir), events.append, False,
+                                                 time.monotonic())
+                self.assertEqual(status, 3)
+                validated.assert_not_called()  # the record's mark kept
+                self.assertIn(reason, events[-1]["error"])
+                self.assertIn("in this process", events[-1]["error"])
+                self.assertEqual(self.read(), before)
+        self.assert_readers(True)
+
+
 class CachesAsPyTorchReadsThem(unittest.TestCase):
     """``caches_off`` reads the environment as PyTorch does (``torch.utils._config_module``):
     asked in a process that has not loaded PyTorch, then of PyTorch's own configuration."""
@@ -234,6 +254,23 @@ class Calls(Readers):
             "heads of zero": {**CALL, "heads": 0},
             "eps a string": {**CALL, "eps": "1e-5"},
             "not an object": [CALL],
+            # Found by the review of the fix: well formed, and still not a call the warm-up makes.
+            "x alone (every other input None)": {**CALL, "inputs": [x, *[None] * (precompile.CALL_INPUTS - 1)]},
+            "no modulation input": {**CALL, "inputs": [x, rest[0], rest[1], None, *rest[3:]]},
+            "a Linear's weight missing": {**CALL, "inputs": with_input(12, None)},
+            "an int8 weight without its scale": {**CALL, "inputs": with_input(13, None)},
+            "a bf16 weight with a scale": {**CALL, "inputs": with_input(12, {**CALL["inputs"][12],
+                                                                              "dtype": "bfloat16"})},
+            "half the outliers": {**CALL, "inputs": with_input(26, CALL["inputs"][12])},
+            "a negative stride": {**CALL, "inputs": [{**x, "stride": [-1, 3840, 1]}, *rest]},
+            "fewer tokens than the graph serves": {**CALL, "inputs": with_tokens(16)},
+            "more tokens than the graph serves": {**CALL, "inputs": with_tokens(40000)},
+            "frequencies of another count": {**CALL, "inputs": with_input(2, {**rest[1], "shape": [1, 8, 64, 2]})},
+            "frequencies without a token dimension": {**CALL, "inputs": with_input(2, {**rest[1], "shape": [2],
+                                                                                       "stride": [1]})},
+            "x on the CPU": {**CALL, "inputs": [{**x, "device": "cpu"}, *rest]},
+            "a weight that needs a gradient": {**CALL, "inputs": with_input(12, {**CALL["inputs"][12],
+                                                                                  "requires_grad": True})},
         }
 
     def test_every_malformed_call(self):
@@ -258,11 +295,42 @@ class Calls(Readers):
 
     def test_the_real_blocks_call_is_one(self):
         # The call the compiled blocks record (CompiledBlocks.spec), from a real block on
-        # the CPU with inductor stubbed: what call_problem asks is what they make.
-        from tests.test_compiled import WarmUp
-        spec = WarmUp().recorded()
-        self.assertIsNone(precompile.call_problem(spec))
-        self.assertEqual(len(spec["inputs"]), precompile.CALL_INPUTS)
+        # the CPU with inductor stubbed (on the GPU in the engine): what call_problem asks is
+        # what they make.
+        self.assertIsNone(precompile.call_problem(on_the_gpu(real_call())))
+        self.assertEqual(len(real_call()["inputs"]), precompile.CALL_INPUTS)
+
+    def test_every_call_it_accepts_the_warm_up_makes(self):
+        # Accepted means made: the real blocks' call, and each of its variants (one input
+        # dropped, needing a gradient, on the CPU, with a negative stride, its token count
+        # moved), either refused by call_problem or warmed up by the real CompiledBlocks.
+        from tests.test_compiled import StubbedInductor, WarmUp
+        real = on_the_gpu(real_call())
+        variants = {"as recorded": real}
+        for i, spec in enumerate(real["inputs"]):
+            variants[f"input {i} None"] = {**real, "inputs": swap(real, i, None)}
+            if spec is not None:
+                variants[f"input {i} needs a gradient"] = {**real, "inputs": swap(real, i, {**spec, "requires_grad": True})}
+                variants[f"input {i} on the CPU"] = {**real, "inputs": swap(real, i, {**spec, "device": "cpu"})}
+                variants[f"input {i} a negative stride"] = {**real, "inputs": swap(real, i, {
+                    **spec, "stride": [-1, *spec["stride"][1:]]})}
+        for i in precompile.CALL_LINEARS:  # a Linear the policy left in bf16
+            variants[f"Linear {i} in bf16"] = {**real, "inputs": swap({"inputs": swap(real, i, {
+                **real["inputs"][i], "dtype": "bfloat16"})}, i + 1, None)}
+        for tokens in (16, 31, 32, 96, 32769):  # 32768 is accepted too: too large a call for the CPU
+            variants[f"{tokens} tokens"] = {**real, "inputs": [
+                {**spec, "shape": [1, tokens, *spec["shape"][2:]]} if i in (0, 2) else spec
+                for i, spec in enumerate(real["inputs"])]}
+        made = 0
+        for name, call in variants.items():
+            with self.subTest(call=name):
+                if precompile.call_problem(call) is not None:
+                    continue
+                blocks, _ = WarmUp().new_process()
+                with StubbedInductor():
+                    self.assertEqual(blocks.warm(call, device="cpu"), 1)
+                made += 1
+        self.assertGreaterEqual(made, 3 + len(precompile.CALL_LINEARS))  # as recorded, in range, bf16 Linears
 
     def test_the_engines_blocks_are_the_calls(self):
         # Engine.compiled_blocks makes the blocks whose call the record keeps.
@@ -313,6 +381,27 @@ class OtherThreads(unittest.TestCase):
         self.assertEqual({name: list(logging.getLogger(name).filters) for name in precompile.CACHE_LOGGERS}, filters)
 
 
+def with_input(i, spec):
+    return [spec if j == i else s for j, s in enumerate(CALL["inputs"])]
+
+
+def with_tokens(tokens):
+    return [{**s, "shape": [1, tokens, *s["shape"][2:]]} if j in (0, 2) else s for j, s in enumerate(CALL["inputs"])]
+
+
+def swap(call, i, spec):
+    return [spec if j == i else s for j, s in enumerate(call["inputs"])]
+
+
+def real_call():
+    from tests.test_compiled import WarmUp
+    return WarmUp().recorded()
+
+
+def on_the_gpu(call):
+    return {**call, "inputs": [s if s is None else {**s, "device": "cuda"} for s in call["inputs"]]}
+
+
 # ---- P2-8: every install ends in the readiness --------------------------------------------
 
 class RepeatedInstall(unittest.TestCase):
@@ -344,7 +433,7 @@ class RepeatedInstall(unittest.TestCase):
         # the first failure (the install's, else the compile's).
         targets = ("text-encoder-bf16", "transformer-fp8", "pack:exact", "pack:performance", "transformer-convrot",
                    "base")
-        results = ("done", "failed", "cancelled", "nothing to do", "refused")
+        results = ("done", "failed", "cancelled", "nothing to do", "refused", "disk error")
         for action in ("install", "verify"):
             for target in targets:
                 for result in results:
@@ -388,6 +477,8 @@ def run_models(action, target, result, ready, compile_result="done"):
             raise NothingToDo("already installed")
         if result == "refused":
             raise Refused("not enough disk")
+        if result == "disk error":  # the manager's files unwritable: a failure, not a traceback
+            raise PermissionError(13, "Permission denied", "models/.zic-models.json")
         if result == "value error":
             raise ValueError(f"unknown component {target!r}")
         return task_ending(kind, result)
@@ -501,19 +592,35 @@ class Helpers(unittest.TestCase):
 
     def test_no_other_way_to_start_a_process(self):
         # The manager's modules start processes through ProcessTree only (its Popen), and
-        # the guard its tool and ps; the system's own taskkill is ProcessTree's stop.
-        allowed = {"downloads.py": {("ProcessTree.__init__", "Popen"), ("ProcessTree._stop_windows", "run")},
-                   "precompile.py": set(), "triton_setup.py": set(),
-                   "process_guard.py": {("main", "Popen"), ("_table", "Popen")}}
-        for name, expected in allowed.items():
-            with self.subTest(module=name):
-                self.assertEqual(process_starts(REPO / "zimage_consumer" / name), expected)
+        # the guard its tool and ps; the system's own taskkill is ProcessTree's stop. The
+        # whole package scanned: the others are not the manager's (named below).
+        allowed = {
+            "downloads.py": {("ProcessTree.__init__", "Popen"), ("ProcessTree._stop_windows", "run")},
+            "process_guard.py": {("main", "Popen"), ("_table", "Popen")},
+            # The engine's nvidia-smi readings (engine.py, the engine's owner): a follow-up
+            # of review 7, listed in the hand-over, not a manager helper.
+            "engine.py": {("device_used_bytes", "run"), ("_uuid_before_cuda", "run")},
+            "fileio.py": {("extents", "run")},  # Windows' fsutil, for a file's extents
+            "provenance.py": {("_git", "run")},  # git, for a capture's provenance
+        }
+        for path in sorted((REPO / "zimage_consumer").glob("**/*.py")):
+            with self.subTest(module=path.name):
+                self.assertEqual(process_starts(path), allowed.get(path.name, set()))
 
 
 def process_starts(path):
-    """``(function, call)`` of every ``subprocess.run``/``Popen``/``call``/``check_*`` and
-    ``os.system``/``os.spawn*``/``os.exec*`` in the module at ``path``."""
+    """``(function, call)`` of every ``subprocess.run``/``Popen``/``call``/``check_*``,
+    ``os.system``/``popen``/``spawn*``/``exec*``/``posix_spawn*`` and ``pty.spawn`` in the
+    module at ``path``; a name imported from those modules (``from subprocess import run``)
+    counts as its call."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    starts = {"subprocess": lambda a: a in ("run", "Popen", "call", "check_call", "check_output", "getoutput",
+                                            "getstatusoutput"),
+              "os": lambda a: a in ("system", "popen") or a.startswith(("spawn", "exec", "posix_spawn", "fork")),
+              "pty": lambda a: a in ("spawn", "fork")}
+    imported = {alias.asname or alias.name: alias.name for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module in starts
+                for alias in node.names if starts[node.module](alias.name)}
     found = set()
 
     def visit(node, where):
@@ -523,13 +630,13 @@ def process_starts(path):
                 inner = child.name
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 inner = f"{where}.{child.name}" if where and not where.islower() else child.name
-            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) \
-                    and isinstance(child.func.value, ast.Name):
-                owner, attribute = child.func.value.id, child.func.attr
-                if (owner == "subprocess" and attribute in ("run", "Popen", "call", "check_call", "check_output")) \
-                        or (owner == "os" and (attribute == "system" or attribute.startswith(("spawn", "exec",
-                                                                                                "popen")))):
-                    found.add((inner, attribute))
+            if isinstance(child, ast.Call):
+                function = child.func
+                if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name) \
+                        and function.value.id in starts and starts[function.value.id](function.attr):
+                    found.add((inner, function.attr))
+                elif isinstance(function, ast.Name) and function.id in imported:
+                    found.add((inner, imported[function.id]))
             visit(child, inner)
 
     visit(tree, "")
@@ -542,11 +649,13 @@ class GuardWithoutProc(unittest.TestCase):
     processes with ps. A tool that exits before its grandchild, in its group and deaf to
     SIGTERM, left it running: the fallback signalled only while the tool ran."""
 
-    # The guard run as a file, with /proc hidden from it.
+    # The guard run as a file, with /proc hidden from it and as on macOS (no subreaper: a
+    # process whose parent exits goes to init, found by its group alone).
     RUN = textwrap.dedent("""
         import os.path, runpy, sys
         real = os.path.isdir
         os.path.isdir = lambda path: False if path == "/proc" else real(path)
+        sys.platform = "darwin"
         sys.argv = sys.argv[1:]
         runpy.run_path(sys.argv[0], run_name="__main__")
     """)
@@ -600,6 +709,21 @@ class GuardWithoutProc(unittest.TestCase):
         with mock.patch.object(process_guard.os.path, "isdir", lambda path: path != "/proc"), \
                 mock.patch.object(process_guard.subprocess, "Popen", side_effect=OSError("no ps")):
             self.assertIsNone(process_guard._table())
+
+    def test_a_proc_that_does_not_show_the_guard(self):
+        # /proc there but unreadable (hidepid, a container's): ps lists the processes.
+        if not os.path.isdir("/proc"):
+            self.skipTest("no /proc")
+        sys.path.insert(0, str(GUARD.parent))
+        self.addCleanup(sys.path.remove, str(GUARD.parent))
+        import process_guard
+        real_open = open
+        hidden = mock.patch("builtins.open", lambda path, *a, **k: (_ for _ in ()).throw(PermissionError(path))
+                            if str(path).startswith("/proc/") else real_open(path, *a, **k))
+        with hidden:
+            table = process_guard._table()
+        self.assertIn(os.getpid(), table)
+        self.assertIsInstance(table[os.getpid()][0], bytes)  # as ps gives it: the zombie test compares bytes
 
 
 if __name__ == "__main__":

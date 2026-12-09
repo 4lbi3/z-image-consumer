@@ -230,8 +230,8 @@ def read_record(compile_dir):
     """``graphs.json`` as a dict whose fields have their types; None when it is missing,
     unreadable or malformed (an array, ``graphs`` not a list, ...): such a record is
     stale, never an error (the Models panel reads it at every poll)."""
-    try:
-        record = json.loads((Path(compile_dir) / GRAPHS).read_text(encoding="utf-8"))
+    try:  # again while Windows refuses it to a reader during a writer's replace
+        record = json.loads(models._retry_sharing(lambda: (Path(compile_dir) / GRAPHS).read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
     if not isinstance(record, dict):
@@ -257,6 +257,16 @@ def read_record(compile_dir):
 # the outliers' index and weights).
 CALL_MODE, CALL_DYNAMIC = "w8a8", True
 CALL_INPUTS = 4 + 6 + 2 + 2 * 7 + 2
+# The inputs that are never None in a modulated block's call: x, the frequencies, the
+# modulation's input, the norms, the modulation's weight and bias, the Linears' weights
+# (the outliers' pair is None without outliers, the mask without padding).
+CALL_REQUIRED = (0, 2, 3, *range(4, 12), *range(12, 26, 2))
+# Each Linear's (weight, scale): an int8 weight (W8A8) or a float32 one (simulated) with
+# its scale, or a bf16 weight (a Linear the policy left in bf16) without one
+# (``compiled._linear``); any other pair fails in the warm-up's call.
+CALL_LINEARS = tuple(range(12, 26, 2))
+CALL_OUTLIERS = (26, 27)
+CALL_TOKENS = (32, 32768)  # compiled.MIN_ROWS, MAX_TOKENS: the token range the graph is marked for
 CALL_DTYPES = {"bfloat16", "float16", "float32", "float64", "int8", "uint8", "int16", "int32", "int64", "bool",
                "float8_e4m3fn", "float8_e5m2"}
 
@@ -267,22 +277,27 @@ def _number(value, integer=False):
 
 
 def _tensor_spec(spec):
-    """Whether ``spec`` is a tensor as ``compiled.describe_input`` describes one, which
-    ``compiled.make_input`` can build."""
+    """Whether ``spec`` is a tensor as ``compiled.describe_input`` describes one of an
+    image's call, which ``compiled.make_input`` can build: sizes and strides not negative,
+    a dtype, on the GPU, not requiring a gradient (inference)."""
     if not isinstance(spec, dict):
         return False
     shape, stride = spec.get("shape"), spec.get("stride")
     return (isinstance(shape, list) and all(_number(n, True) and n >= 0 for n in shape)
-            and isinstance(stride, list) and len(stride) == len(shape) and all(_number(n, True) for n in stride)
-            and spec.get("dtype") in CALL_DTYPES and spec.get("device") in ("cuda", "cpu")
-            and all(isinstance(spec.get(flag), bool) for flag in ("parameter", "requires_grad", "inference")))
+            and isinstance(stride, list) and len(stride) == len(shape)
+            and all(_number(n, True) and n >= 0 for n in stride)
+            and spec.get("dtype") in CALL_DTYPES and spec.get("device") == "cuda"
+            and all(isinstance(spec.get(flag), bool) for flag in ("parameter", "requires_grad", "inference"))
+            and spec["requires_grad"] is False)
 
 
 def call_problem(call):
     """Why ``call`` is not a call the warm-up can make (None: it is): the engine's blocks'
-    mode and token handling, the block's constants, and every input of the block function,
-    the first one with its token count. Checked by ``load``, once for every reader: a
-    record whose call the warm-up refused showed Compiled (0.2.0's external review 7)."""
+    mode and token handling, the block's constants, and the block function's inputs: each
+    a tensor the warm-up can build or None where a modulated block's call may have None,
+    x and the frequencies with the same token count, in the graph's range. Checked by
+    ``load``, once for every reader: a record whose call the warm-up refused showed
+    Compiled (0.2.0's external review 7)."""
     if not isinstance(call, dict):
         return "it is not an object"
     if call.get("mode") != CALL_MODE or call.get("dynamic") is not CALL_DYNAMIC:
@@ -293,10 +308,21 @@ def call_problem(call):
     inputs = call.get("inputs")
     if not isinstance(inputs, list) or len(inputs) != CALL_INPUTS:
         return f"it does not have the block function's {CALL_INPUTS} inputs"
-    if not (_tensor_spec(inputs[0]) and len(inputs[0]["shape"]) >= 2):
-        return "its first input has no token count"
     if not all(spec is None or _tensor_spec(spec) for spec in inputs):
-        return "an input is not a tensor's description"
+        return "an input is not a tensor the warm-up can build"
+    if any(inputs[i] is None for i in CALL_REQUIRED):
+        return "an input a modulated block always has is missing"
+    for i in CALL_LINEARS:
+        scaled = inputs[i]["dtype"] in ("int8", "float32")
+        if inputs[i + 1] is not None and not scaled or inputs[i + 1] is None and inputs[i]["dtype"] != "bfloat16":
+            return "a Linear's weight and scale do not go together"
+    if (inputs[CALL_OUTLIERS[0]] is None) != (inputs[CALL_OUTLIERS[1]] is None):
+        return "the outliers' index and weights do not come together"
+    x, freqs = inputs[0], inputs[2]
+    if len(x["shape"]) != 3 or len(freqs["shape"]) < 2 or freqs["shape"][1] != x["shape"][1]:
+        return "x and the frequencies do not have one token count"
+    if not CALL_TOKENS[0] <= x["shape"][1] <= CALL_TOKENS[1]:
+        return f"its token count is outside the graph's range ({CALL_TOKENS[0]} to {CALL_TOKENS[1]})"
     return None
 
 
@@ -481,7 +507,11 @@ def _write(compile_dir, record):
 def write_record(compile_dir, record, keys=()):
     """``graphs.json`` written whole, with this process's ``environment`` for the graph's
     cache ``keys`` (an image's record: the graph it compiled or loaded here), under
-    ``record_lock``. Returns whether it was written."""
+    ``record_lock``. Returns whether it was written. Not by a process whose inductor
+    caches are off (``caches_off``): what it would write serves no process, and it replaced
+    a record that served the others (0.2.0's external review 7)."""
+    if caches_off() is not None:
+        return False
     try:
         with record_lock(compile_dir):
             now = environment(Path(compile_dir), keys)
@@ -662,6 +692,14 @@ def _compile(engine, emit, force, started):
     if not force and state(engine.compile_dir) == "compiled":
         emit({"done": True, "already": True, "seconds": round(time.monotonic() - started, 1)})
         return 0
+    # A process whose inductor caches are off leaves nothing on the disk for the others:
+    # refused before the record is touched, saying why (it compiled a whole image, then
+    # said its call was not recorded: 0.2.0's external review 7).
+    off = caches_off()
+    if off is not None:
+        emit({"done": False, "error": f"{off} in this process: the compiled graph would not be kept for the next "
+                                      "one (unset it and compile again)"})
+        return 3
     # Not finished until the check passes: a run stopped or failed from here on leaves
     # the record unchecked (``stale``), whatever an earlier run left.
     set_validated(engine.compile_dir, None)
