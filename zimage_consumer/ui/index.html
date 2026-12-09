@@ -408,13 +408,30 @@ let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = nu
 // minimum included. A preset's read of the free memory applies only if no budget was replaced
 // since it was asked (budgetRev, advanced by change() alone).
 let inputsRev = 0, asking = 0, budgetRev = 0;
-const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
-// The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
-// as it is (Custom), never raised to a preset's.
-if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) stored.preset = "custom";
+// The browser's storage, read and written here alone, never in the way: a value that is not an
+// object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
+// full, or blocked) is left out while the page goes on as if it had been kept.
+const shared = () => localStorage, tab = () => sessionStorage;  // every tab's; this tab's
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+function readStore(store, key) { try { return store().getItem(key); } catch (error) { return null; } }
+function readObject(store, key) {
+  try { const value = JSON.parse(readStore(store, key)); return isObject(value) ? value : {}; } catch (error) { return {}; }
+}
+function writeStore(store, key, text) {
+  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }
+}
+// A reload of this tab (reloadPage) left its settings and the texts not valid in this tab's
+// storage, read once: it comes back as it was, not with the settings another tab saved since.
+const RELOAD = "zic.reload";
+const fromReload = readObject(tab, RELOAD);
+writeStore(tab, RELOAD, null);
+const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");
+// A preset the page does not know, or none (the page before 0.2.0 saved the two budgets
+// without one): a budget saved is a limit the user chose, kept as it is (Custom), never raised
+// to a preset's; with none, the default.
+if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
                                  preset: DEFAULT_PRESET, vram: null, ram: null }, stored);
-if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;
@@ -425,7 +442,7 @@ function seedText(value) {
 }
 settings.seed = seedText(settings.seed) ?? "42";
 
-function save() { localStorage.setItem("zic.settings", JSON.stringify(settings)); }
+function save() { writeStore(shared, "zic.settings", JSON.stringify(settings)); }
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
@@ -811,7 +828,7 @@ function meter(name, peak, budgetValue, scale, cache) {
 function openAdvanced(open) {
   $("advanced").hidden = !open;
   $("advToggle").setAttribute("aria-expanded", open);
-  localStorage.setItem("zic.advanced", open ? "1" : "0");
+  writeStore(shared, "zic.advanced", open ? "1" : "0");
 }
 
 // ---- jobs ----------------------------------------------------------------------
@@ -1189,14 +1206,14 @@ function compileNote(k) {
 
 // The page loads again (the engine started, or the events came back: the server may have
 // restarted). What is typed is taken first, each field on its own, and this tab's settings
-// saved, so the page comes back as this tab had it: not with the fields' last saved values,
-// nor another tab's. A field that is not valid is kept as typed, for this tab alone
-// (sessionStorage), and shown again as it was: marked, and stopping Generate.
-const KEPT = "zic.fields";
+// kept for this tab alone (its session storage, RELOAD), so the page comes back as this tab
+// had it: not with the fields' last saved values, nor with another tab's, saved as every tab
+// loads again on the same event. A field that is not valid is kept as typed, and shown again
+// as it was: marked, and stopping Generate. The settings are saved for the next visit too.
 function reloadPage() {
   const texts = {};
   for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);
-  sessionStorage.setItem(KEPT, JSON.stringify(texts));
+  writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));
   save(); location.reload();
 }
 
@@ -1245,11 +1262,9 @@ async function start() {
   events.onopen = () => { if (lost) reloadPage(); };
 }
 
-// The saved settings, before anything can be typed, and the texts a reload kept (read once).
-const kept = JSON.parse(sessionStorage.getItem(KEPT) || "{}") || {};
-sessionStorage.removeItem(KEPT);
-showControls(settings, kept);
-openAdvanced(localStorage.getItem("zic.advanced") === "1");
+// The settings, before anything can be typed, and the texts not valid a reload kept.
+showControls(settings, isObject(fromReload.texts) ? fromReload.texts : {});
+openAdvanced(readStore(shared, "zic.advanced") === "1");
 $("advToggle").onclick = () => openAdvanced($("advanced").hidden);
 $("budgetLine").onclick = () => {
   openAdvanced(true);

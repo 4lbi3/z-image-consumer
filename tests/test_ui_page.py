@@ -83,9 +83,10 @@ class Budgets(unittest.TestCase):
         # The page before 0.2.0 saved {vram, ram} and no preset: taken as Balanced, a saved
         # 3 / 4 GiB became 4 / 6 GiB at the next start.
         text = script()
-        load = text.index('const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};')
-        migrate = text.index('if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) '
-                             'stored.preset = "custom";')
+        # A preset it does not know (the fresh review of round 2) is read the same way.
+        load = text.index('const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");')
+        migrate = text.index('if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && '
+                             'Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;')
         merge = re.search(r"const settings = Object\.assign\(\{[^}]*\}, stored\);", text)
         self.assertIsNotNone(merge)
         self.assertLess(load, migrate)
@@ -128,9 +129,10 @@ class Budgets(unittest.TestCase):
         # Every edit of the settings goes through change(), but the start's, before the
         # first plan: no other code writes them.
         text = script()
-        self.assertEqual(re.findall(r"settings\.(?:prompt|width|height|mode|preset|vram|ram) = (?!=)", text),
-                         ["settings.preset = "])  # the saved preset checked, before anything runs
-        self.assertIn("if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;", text)
+        # The saved preset is checked on what was read, before the settings exist.
+        self.assertEqual(re.findall(r"settings\.(?:prompt|width|height|mode|preset|vram|ram) = (?!=)", text), [])
+        self.assertIn('if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && '
+                      'Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;', text)
         writers = {name for name in re.findall(r"^\s*(?:async )?function (\w+)\(", text, re.M)
                    if "Object.assign(settings" in function(name)}
         self.assertEqual(writers, {"change", "start"})
@@ -218,8 +220,25 @@ class Submission(unittest.TestCase):
         self.assertNotIn("commitFields", reload)
         self.assertIn("for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);",
                       reload)
-        self.assertIn("sessionStorage.setItem(KEPT, JSON.stringify(texts));", reload)
-        self.assertIn("showControls(settings, kept);", script())
+        self.assertIn("writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));", reload)
+        self.assertIn("showControls(settings, isObject(fromReload.texts) ? fromReload.texts : {});", script())
+        # The fresh review of round 2: every tab loads again on the same event, and another tab's
+        # save could land between this tab's and its new page's read. This tab's own settings
+        # come back from its session storage.
+        self.assertIn('const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");',
+                      script())
+
+    def test_the_storage_is_read_and_written_in_one_place(self):
+        # The fresh review of round 2: a write the browser refused (its storage full) threw out of
+        # change() after the settings had changed and before the new revision, so the old plan
+        # still answered and Generate sent an unplanned prompt; a damaged value stopped the page.
+        text = re.sub(r"//[^\n]*", "", script())
+        self.assertEqual(re.findall(r"(?:localStorage|sessionStorage)\.", text), [])
+        self.assertIn("try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error)",
+                      function("writeStore"))
+        self.assertIn("try { return store().getItem(key); } catch (error) { return null; }", function("readStore"))
+        self.assertIn("return isObject(value) ? value : {};", function("readObject"))
+        self.assertIn('writeStore(shared, "zic.settings", JSON.stringify(settings));', function("save"))
         self.assertIn("markField(key, fieldValue(key) !== null);", function("showControls"))
 
     def test_a_replaced_budget_drops_a_preset_read(self):
@@ -378,11 +397,13 @@ class PageScript(unittest.TestCase):
         # Round 2 (P2-B): fields valid and not valid in any order, loaded once or twice: each
         # comes back as typed, the ones not valid marked; nothing is sent until they are put
         # right, then every field as typed.
+        # Another tab's settings (Fastest, another prompt, size and seed) saved before the
+        # reload, or between this tab's save and its new page (the fresh review of round 2).
         seen = self.scenario("reload")
-        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 4)
+        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 2 * 3)
         for case in seen["cases"]:
             mix = seen["mixes"][case["mix"]]
-            with self.subTest(mix=case["mix"], trigger=case["trigger"], tabs=case["tabs"]):
+            with self.subTest(mix=case["mix"], trigger=case["trigger"], other=case["other"]):
                 self.assertEqual(case["loads"], 2 if mix.get("twice") else 1)
                 typed = {"prompt": "a grey wolf at dusk", "width": "1024", "height": "1024", "seed": "42",
                          **dict(mix["fill"])}
@@ -411,6 +432,10 @@ class PageScript(unittest.TestCase):
         self.assertEqual(seen["reloaded"]["budget"], {"preset": "custom", "vram": 5.5, "ram": 7.5})
         for post in seen["reloaded"]["sent"]:
             self.assertEqual((post["vram_gib"], post["ram_gib"]), (5.5, 7.5))
+        # The browser refuses every write to its storage: the prompt typed is still planned
+        # (refused at 2.5 GiB), nothing is sent, nothing throws, and the page still loads again.
+        self.assertEqual((seen["full"]["sent"], seen["full"]["thrown"], seen["full"]["loadsAgain"]), ([], None, 1))
+        self.assertIn("Does not fit", seen["full"]["estimate"])
         for case in (seen["crossed"], seen["balanced"], seen["reloaded"]):
             self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
             for post in case["sent"]:
@@ -419,6 +444,14 @@ class PageScript(unittest.TestCase):
         refused = seen["refused"]
         self.assertEqual((refused["seed"], refused["toast"], refused["posts"]), ("7", "the queue is full", 0))
         self.assertEqual(refused["then"], [{"seed": "7", "wrong": []}])
+
+    def test_damaged_saved_settings(self):
+        # The fresh review of round 2: a saved value that is not an object stopped the page; a
+        # preset it does not know took Balanced's name and raised the budget saved.
+        seen = self.scenario("stored")
+        for name in ("a number", "not JSON", "a list", "an unknown preset without a budget"):
+            self.assertEqual(seen[name]["budget"], {"preset": "balanced", "vram": 4, "ram": 6}, name)
+        self.assertEqual(seen["an unknown preset"], {"budget": {"preset": "custom", "vram": 3, "ram": 4}, "posts": 2})
 
     def test_a_models_task_plans_again(self):
         # Polls: busy, busy, idle (+1), idle, the engine's modes (+1), the compile (+1).

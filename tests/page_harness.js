@@ -48,6 +48,7 @@ class Element {
 // One page: its elements, storage, server and script, made again by load().
 let elements, storage, session, documentListeners, context, events;
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
+let refuseWrites = false;  // the browser refuses every write to its storage (full, or blocked)
 
 function newPage() {
   elements = new Map();
@@ -82,8 +83,10 @@ function newPage() {
     addEventListener(type, fn) { (documentListeners[type] ||= []).push(fn); },
   };
   // Each reads its map when called: reopen() puts the tab's maps back after newPage().
-  const store = (map) => ({ getItem: (k) => map().has(k) ? map().get(k) : null, setItem: (k, v) => map().set(k, String(v)),
-                            removeItem: (k) => map().delete(k) });
+  const refused = () => { if (refuseWrites) throw new Error("QuotaExceededError: the storage is full"); };
+  const store = (map) => ({ getItem: (k) => map().has(k) ? map().get(k) : null,
+                            setItem: (k, v) => { refused(); map().set(k, String(v)); },
+                            removeItem: (k) => { refused(); map().delete(k); } });
   const localStorage = store(() => storage), sessionStorage = store(() => session);
   class EventSource { constructor() { this.onmessage = null; events = this; } }
   // The page's timers run FAST times faster, the harness's waits too (settle): their order is
@@ -516,8 +519,10 @@ const scenarios = {
     return { comparisons, sent, after: posts.slice(before), budget: page.budget };
   },
   // The page loaded again (the events back after a loss, or the engine started) with the prompt
-  // typed and fields typed and not left (MIXES: valid, not valid, in either order), maybe another
-  // tab's settings saved since, maybe loaded twice: it comes back with what this tab had typed,
+  // typed and fields typed and not left (MIXES: valid, not valid, in either order), maybe loaded
+  // twice, and another tab's settings saved before it, or saved as that tab loads again on the
+  // same event, after this tab's own save and before its new page reads them (the fresh review
+  // of round 2): it comes back with what this tab had typed and chose,
   // a field not valid as typed and marked; Generate sends nothing until it is put right, then
   // every field as typed.
   async reload() {
@@ -530,19 +535,22 @@ const scenarios = {
       { name: "a width not valid, then a seed, loaded twice", fill: [["width", "770"], ["seed", "7"]], fix: [["width", "512"]], twice: true },
     ];
     const cases = [];
-    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started"]) for (const tabs of [1, 2]) {
+    const OTHER = { ...SAVED, prompt: "another tab's prompt", width: 512, seed: "99", preset: "fastest", vram: 5.5, ram: 7.5 };
+    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started"])
+    for (const other of ["none", "saved before", "saved between"]) {
       await load(CUSTOM);
       event(IDLE);
       await settle();
       page.type("a grey wolf at dusk");
       for (const [id, text] of mix.fill) page.fill(id, text);
-      if (tabs === 2) storage.set("zic.settings", JSON.stringify({ ...CUSTOM, prompt: "another tab's prompt", width: 512, seed: "99", vram: 2.5 }));
+      if (other === "saved before") storage.set("zic.settings", JSON.stringify(OTHER));
       let loads = 0;  // reopen() makes a new page: its count starts again
       for (let time = 0; time < (mix.twice ? 2 : 1); time++) {
         const before = reloaded;
         if (trigger === "the events back") { events.onerror(); events.onopen(); }
         else { event({ ...IDLE, engine: false }); event(IDLE); }
         loads += reloaded - before;
+        if (other === "saved between") storage.set("zic.settings", JSON.stringify(OTHER));
         await reopen(); event(IDLE); await settle();
       }
       const fields = ["prompt", "width", "height", "seed"];
@@ -556,7 +564,7 @@ const scenarios = {
       await settle();
       start = posts.length;
       page.click(); page.ctrlEnter();
-      cases.push({ mix: mix.name, trigger, tabs, loads, shown, marked, blocked,
+      cases.push({ mix: mix.name, trigger, other, loads, shown, marked, blocked,
                    typed: { ...texts }, budget: page.budget, sent: posts.slice(start) });
     }
     return { cases, mixes: Object.fromEntries(MIXES.map((m) => [m.name, m])) };
@@ -589,6 +597,23 @@ const scenarios = {
     events.onerror(); events.onopen(); await reopen(); event(IDLE); await settle();
     start = posts.length; page.click(); page.ctrlEnter();
     seen.reloaded = { budget: page.budget, sent: posts.slice(start) };
+    // The browser refuses every write to its storage (full): an input still plans again. A long
+    // prompt that 2.5 GiB of VRAM cannot take is refused by its plan, and nothing is sent; the
+    // page still loads again when its events come back.
+    await load({ ...CUSTOM, vram: 2.5 });
+    event(IDLE); await settle();
+    refuseWrites = true;
+    // Each action on its own: one that throws does not hide what the next one sends.
+    let thrown = null;
+    const act = (fn) => { try { fn(); } catch (error) { thrown ??= error.message; } };
+    act(() => page.type(LONG_PROMPT)); await settle();
+    start = posts.length;
+    act(() => page.click()); act(() => page.ctrlEnter()); await settle();
+    const sent = posts.slice(start);
+    const before = reloaded;
+    act(() => { events.onerror(); events.onopen(); });
+    refuseWrites = false;
+    seen.full = { sent, thrown, estimate: page.estimate, loadsAgain: reloaded - before };
     await load(CUSTOM);
     page.check(true); page.fill("seed", "7");
     refuse = "the queue is full";
@@ -597,6 +622,23 @@ const scenarios = {
     refuse = null;
     page.ctrlEnter(); await settle();
     seen.refused.then = posts.map((p) => ({ seed: p.seed, wrong: p.wrong }));
+    return seen;
+  },
+  // Saved settings that are damaged or edited by hand: the page starts, a budget saved stays
+  // Custom, none gives the default preset.
+  async stored() {
+    const seen = {};
+    for (const [name, text] of [["a number", "5"], ["not JSON", "{\"preset\":"], ["a list", "[1, 2]"],
+                                ["an unknown preset", JSON.stringify({ ...SAVED, preset: "least", vram: 3, ram: 4 })],
+                                ["an unknown preset without a budget", JSON.stringify({ ...SAVED, preset: "least" })]]) {
+      newPage();
+      storage.set("zic.settings", text);
+      serverInfo = info(); defaults = serverInfo.defaults; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
+      try { run(source); await settle(); event(IDLE); await settle(); seen[name] = { budget: page.budget, posts: 0 }; }
+      catch (error) { seen[name] = { threw: error.message }; continue; }
+      const start = posts.length; page.click(); page.ctrlEnter();
+      seen[name].posts = posts.slice(start).filter((p) => !p.wrong.length).length;
+    }
     return seen;
   },
   // A preset chosen before /api/info has answered: no read of the free memory is started

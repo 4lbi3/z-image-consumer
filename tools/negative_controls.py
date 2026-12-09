@@ -636,8 +636,8 @@ MUTATIONS = [
      "tests.test_codex_engine"),
     # CX-U: 0.2.0's Codex review, the page, the preview and these controls.
     ("CX-U1 budgets saved without a preset taken as Balanced", "zimage_consumer/ui/index.html",
-     'if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) stored.preset = "custom";\n',
-     "", "tests.test_ui_page"),
+     'if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;\n',
+     'if (!PRESETS[stored.preset]) stored.preset = DEFAULT_PRESET;\n', "tests.test_ui_page"),
     ("CX-U2 a Custom budget above a slider's end replaced by Balanced at start", "zimage_consumer/ui/index.html",
      "  else if (settings.vram === null || settings.ram === null)\n",
      "  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)\n",
@@ -1033,7 +1033,7 @@ MUTATIONS = [
     # another tab's settings; a refused request with the new-seed box on lost the seed typed.
     ("X7-U8 the page loaded again without taking the fields and saving its settings", "zimage_consumer/ui/index.html",
      "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n"
-     "  sessionStorage.setItem(KEPT, JSON.stringify(texts));\n  save(); location.reload();\n",
+     "  writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));\n  save(); location.reload();\n",
      "  location.reload();\n", "tests.test_ui_page.PageScript"),
     ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
      "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
@@ -1121,7 +1121,17 @@ MUTATIONS = [
      "  for (const id of FIELDS) { if (fieldValue(id) === null) { texts[id] = $(id).value; break; } commitField(id); }\n",
      "tests.test_ui_page.PageScript"),
     ("X7-U13 a field not valid not kept over a reload", "zimage_consumer/ui/index.html",
-     "  sessionStorage.setItem(KEPT, JSON.stringify(texts));\n", "", "tests.test_ui_page.PageScript"),
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
+     "  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);\n", "tests.test_ui_page.PageScript"),
+    # Found by the fresh review of round 2: every tab loads again on the same event, so another
+    # tab's save could land before this tab's new page read the settings; a write the browser
+    # refused threw out of change() before the new revision, and the old plan sent the new prompt.
+    ("X7-U14 a reload takes the settings another tab saved", "zimage_consumer/ui/index.html",
+     "const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, \"zic.settings\");",
+     "const stored = readObject(shared, \"zic.settings\");", "tests.test_ui_page.PageScript"),
+    ("X7-U15 a write the browser refuses throws out of change", "zimage_consumer/ui/index.html",
+     "  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }\n",
+     "  if (text === null) store().removeItem(key); else store().setItem(key, text);\n", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
