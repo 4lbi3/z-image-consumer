@@ -193,8 +193,34 @@ class Submission(unittest.TestCase):
         self.assertEqual(callers, {"change", "start"})
         self.assertIn("showControls(patch);", function("change"))
         # Generate reads every field, and an invalid one stops it.
-        self.assertIn('for (const id of ["prompt", "width", "height", "seed"]) if (!commitField(id))', function("commitFields"))
+        self.assertIn('const FIELDS = ["prompt", "width", "height", "seed"];', text)
+        self.assertIn("for (const id of FIELDS) if (!commitField(id))", function("commitFields"))
         self.assertIn("if (value === null) { toast(FIELD_ERRORS[id]); return false; }", function("commitField"))
+
+    def test_only_a_click_labels_a_preset_that_follows_the_free_memory(self):
+        # External review 7, round 2 (P2-A): "Use these settings" and a failed read labelled a
+        # budget Fastest or Balanced when it equalled theirs (presetOf), and the next load read
+        # the free memory for that label and raised the budget. Their label comes from a click
+        # (choosePreset) alone, and the first visit's default (DEFAULT_PRESET); the page's other
+        # budgets are Custom (or Lightest's own).
+        text = re.sub(r"//[^\n]*", "", script())  # the code, not its comments
+        self.assertNotIn("presetOf", text)
+        self.assertEqual(re.findall(r'preset: "(?:fastest|balanced)"', text), [])
+        self.assertEqual(re.findall(r"preset: (?!name\b|DEFAULT_PRESET\b|\"custom\"|\"lightest\")[^\s,}]+", text), [])
+        self.assertIn("change({ preset: name });", function("choosePreset"))
+        self.assertIn('if (mine()) { change({ preset: "custom" });', function("choosePreset"))
+
+    def test_a_reload_takes_each_field_on_its_own(self):
+        # External review 7, round 2 (P2-B): reloadPage() took the fields with commitFields(),
+        # which stops at the first one not valid: a seed typed after a width not valid was lost.
+        # Each is taken on its own; one not valid is kept as typed for this tab and shown again.
+        reload = function("reloadPage")
+        self.assertNotIn("commitFields", reload)
+        self.assertIn("for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);",
+                      reload)
+        self.assertIn("sessionStorage.setItem(KEPT, JSON.stringify(texts));", reload)
+        self.assertIn("showControls(settings, kept);", script())
+        self.assertIn("markField(key, fieldValue(key) !== null);", function("showControls"))
 
     def test_a_replaced_budget_drops_a_preset_read(self):
         # External review 7, P2-1: only choosePreset advanced presetRead, so "Use these settings"
@@ -263,11 +289,13 @@ class PageScript(unittest.TestCase):
     def test_every_input_answered_late_or_crossed(self):
         # Every input of the page (tests/page_harness.js, INPUT_ROWS) x its answers late, or
         # crossed (an answer for older inputs inside the pause before the next plan, the rest
-        # newest first) x both ways of generating, tried at every step. Every request sent
-        # must be what the plan on screen answered, with nothing on its way; an older answer
-        # may move nothing; once every answer has come, both ways send the input's request.
+        # newest first), or late and the page loaded again with more memory free (round 2,
+        # P2-A) x both ways of generating, tried at every step. Every request sent must be what
+        # the plan on screen answered, with nothing on its way; an older answer may move
+        # nothing; once every answer has come, both ways send the input's request. Loaded
+        # again, Fastest clicked reads the free memory again; every other budget stays.
         seen = self.scenario("inputs")
-        self.assertEqual(len(seen["cases"]), 2 * len(seen["wants"]))
+        self.assertEqual(len(seen["cases"]), 3 * len(seen["wants"]))
         for case in seen["cases"]:
             want = dict(seen["wants"][case["row"]])
             with self.subTest(row=case["row"], timing=case["timing"]):
@@ -281,6 +309,8 @@ class PageScript(unittest.TestCase):
                 prompt, preset = want.pop("prompt", None), want.pop("preset", None)
                 if preset:
                     self.assertEqual(case["budget"]["preset"], preset)
+                if case["timing"] == "reloaded" and preset == "fastest":
+                    want.update(vram_gib=seen["more"]["vram_gib"], ram_gib=seen["more"]["ram_gib"])
                 if prompt and case["timing"] == "late":  # crossed: the prompt typed again after it
                     self.assertEqual(case["prompt"], prompt)
                 for post in case["sent"]:
@@ -345,23 +375,43 @@ class PageScript(unittest.TestCase):
         # The page loads again when its events come back or the engine starts. A width and a
         # seed typed and not left were lost (the saved 1024 and 42 sent), and another tab's
         # settings saved since were taken. reloadPage() takes the fields and saves this tab's.
-        for case in self.scenario("reload")["cases"]:
-            with self.subTest(trigger=case["trigger"], tabs=case["tabs"]):
-                self.assertTrue(case["again"])
-                self.assertEqual(case["shown"], {"prompt": "a grey wolf at dusk", "width": "768", "height": "1024", "seed": "7"})
+        # Round 2 (P2-B): fields valid and not valid in any order, loaded once or twice: each
+        # comes back as typed, the ones not valid marked; nothing is sent until they are put
+        # right, then every field as typed.
+        seen = self.scenario("reload")
+        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 4)
+        for case in seen["cases"]:
+            mix = seen["mixes"][case["mix"]]
+            with self.subTest(mix=case["mix"], trigger=case["trigger"], tabs=case["tabs"]):
+                self.assertEqual(case["loads"], 2 if mix.get("twice") else 1)
+                typed = {"prompt": "a grey wolf at dusk", "width": "1024", "height": "1024", "seed": "42",
+                         **dict(mix["fill"])}
+                self.assertEqual(case["shown"], typed)
+                invalid = [id for id, _ in mix.get("fix", [])]
+                self.assertEqual(case["marked"], invalid)
                 self.assertEqual(case["budget"], {"preset": "custom", "vram": 3, "ram": 4})
+                if invalid:
+                    self.assertEqual(case["blocked"], [])
+                typed.update(dict(mix.get("fix", [])))
                 self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
                 for post in case["sent"]:
                     self.assertEqual(post["wrong"], [], post)
-                    self.assertEqual((post["width"], post["seed"]), (768, "7"))
+                    self.assertEqual((post["prompt"], post["width"], post["height"], post["seed"]),
+                                     (typed["prompt"], int(typed["width"]), int(typed["height"]), typed["seed"]))
 
     def test_failed_answers(self):
         seen = self.scenario("failures")
         # Fastest chosen twice from Custom 3 / 4, the last read failed: the label said Fastest
-        # over the Custom budget. The budget on screen stays, under the preset it is.
+        # over the Custom budget. The budget on screen stays, as Custom (round 2, P2-A: Fastest
+        # and Balanced follow the free memory, so only a click gives their label).
         self.assertEqual(seen["crossed"]["budget"], {"preset": "custom", "vram": 3, "ram": 4})
-        self.assertEqual(seen["balanced"]["budget"], {"preset": "balanced", "vram": 4, "ram": 6})
-        for case in (seen["crossed"], seen["balanced"]):
+        self.assertEqual(seen["balanced"]["budget"], {"preset": "custom", "vram": 4, "ram": 6})
+        # Custom on Fastest's very budget, Balanced's read failed, the page loaded again with
+        # more memory free: labelled Fastest, it was raised to 10.5 GiB of RAM.
+        self.assertEqual(seen["reloaded"]["budget"], {"preset": "custom", "vram": 5.5, "ram": 7.5})
+        for post in seen["reloaded"]["sent"]:
+            self.assertEqual((post["vram_gib"], post["ram_gib"]), (5.5, 7.5))
+        for case in (seen["crossed"], seen["balanced"], seen["reloaded"]):
             self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
             for post in case["sent"]:
                 self.assertEqual(post["wrong"], [], post)

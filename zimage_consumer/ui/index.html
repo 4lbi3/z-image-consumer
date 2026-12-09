@@ -453,15 +453,6 @@ function presetBudget(name) {
            ram: +fmt(Math.min(d.ram_gib, share(d.ram_total_gib, 1 / 3, 6, 0.5))) };
 }
 
-// The preset a budget is (for "Use these settings"), or Custom.
-function presetOf(vram, ram) {
-  for (const name of ["balanced", "fastest"]) {
-    const b = presetBudget(name);
-    if (b.vram === vram && b.ram === ram) return name;
-  }
-  return "custom";
-}
-
 // A preset chosen, the one on already too: an input. Custom keeps the budget on screen,
 // Lightest takes the plan's minimum (followLightest), Fastest and Balanced the memory free now:
 // read while Generate waits (ask), and taken only if it is the last preset chosen and still on
@@ -476,8 +467,9 @@ async function choosePreset(name) {
   const read = budgetRev, mine = () => read === budgetRev;
   try { defaults = await ask("/api/defaults"); }
   catch (error) {
-    // Not read: the budget on screen stays, under the preset it is (Custom if none).
-    if (mine()) { change({ preset: presetOf(settings.vram, settings.ram) }); toast(`Cannot read the free memory: ${error.message}`); }
+    // Not read: the budget on screen stays, as Custom. Fastest and Balanced follow the free
+    // memory (start() reads it again at every load), so only a click gives their label.
+    if (mine()) { change({ preset: "custom" }); toast(`Cannot read the free memory: ${error.message}`); }
     return;
   }
   if (!mine()) return;
@@ -578,15 +570,16 @@ function change(patch, delay = 120) {
 
 // The controls are written here alone, with the values change() was given (a preset, Lightest,
 // the fix, Use these settings, a chip, the dice) and once with the saved ones before anything
-// can be typed. render() writes none, so what is drawn again (a plan's answer, a Models poll,
-// an event) never replaces what is being typed; Generate reads the fields (commitFields).
+// can be typed, with a field's text kept over a reload (`texts`, not valid). render() writes
+// none, so what is drawn again (a plan's answer, a Models poll, an event) never replaces what
+// is being typed; Generate reads the fields (commitFields). A field is marked by what it holds.
 const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value" };
-function showControls(patch) {
+function showControls(patch, texts = {}) {
   for (const [key, property] of Object.entries(CONTROLS)) {
     if (!(key in patch) || settings[key] === null) continue;
-    const control = $(key), value = property === "checked" ? settings[key] : String(settings[key]);
+    const control = $(key), value = key in texts ? String(texts[key]) : property === "checked" ? settings[key] : String(settings[key]);
     if (control[property] !== value) control[property] = value;
-    if (key in FIELD_ERRORS) markField(key, true);  // a value the page set is a valid one
+    if (key in FIELD_ERRORS) markField(key, fieldValue(key) !== null);
   }
 }
 
@@ -845,8 +838,9 @@ function commitField(id) {
   if (value !== settings[id]) change({ [id]: value });
   return true;
 }
+const FIELDS = ["prompt", "width", "height", "seed"];
 function commitFields() {
-  for (const id of ["prompt", "width", "height", "seed"]) if (!commitField(id)) { $(id).focus(); return false; }
+  for (const id of FIELDS) if (!commitField(id)) { $(id).focus(); return false; }
   return true;
 }
 
@@ -971,8 +965,9 @@ function showImage(file) {
   const actions = el("span", "actions");
   const reuse = el("button", "small-btn", "Use these settings");
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
+  // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
   reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
-                                 ram: r.ram_gib, newSeed: false, preset: presetOf(r.vram_gib, r.ram_gib) });
+                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
   const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
   actions.append(reuse, open); meta.append(actions);
@@ -1193,9 +1188,17 @@ function compileNote(k) {
 }
 
 // The page loads again (the engine started, or the events came back: the server may have
-// restarted). What is typed is taken first, and this tab's settings saved, so the page comes
-// back as this tab had it: not with the fields' last saved values, nor another tab's.
-function reloadPage() { commitFields(); save(); location.reload(); }
+// restarted). What is typed is taken first, each field on its own, and this tab's settings
+// saved, so the page comes back as this tab had it: not with the fields' last saved values,
+// nor another tab's. A field that is not valid is kept as typed, for this tab alone
+// (sessionStorage), and shown again as it was: marked, and stopping Generate.
+const KEPT = "zic.fields";
+function reloadPage() {
+  const texts = {};
+  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);
+  sessionStorage.setItem(KEPT, JSON.stringify(texts));
+  save(); location.reload();
+}
 
 // ---- start ---------------------------------------------------------------------
 async function start() {
@@ -1242,7 +1245,10 @@ async function start() {
   events.onopen = () => { if (lost) reloadPage(); };
 }
 
-showControls(settings);  // the saved settings, before anything can be typed
+// The saved settings, before anything can be typed, and the texts a reload kept (read once).
+const kept = JSON.parse(sessionStorage.getItem(KEPT) || "{}") || {};
+sessionStorage.removeItem(KEPT);
+showControls(settings, kept);
 openAdvanced(localStorage.getItem("zic.advanced") === "1");
 $("advToggle").onclick = () => openAdvanced($("advanced").hidden);
 $("budgetLine").onclick = () => {

@@ -46,7 +46,7 @@ class Element {
 }
 
 // One page: its elements, storage, server and script, made again by load().
-let elements, storage, documentListeners, context, events;
+let elements, storage, session, documentListeners, context, events;
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 
 function newPage() {
@@ -66,7 +66,7 @@ function newPage() {
     }
   }
   documentListeners = {};
-  storage = new Map();
+  storage = new Map(); session = new Map();
   held = { plan: false, defaults: false, compare: false, info: false };
   pending = [];  // [{kind, body, release}] held answers, oldest first
   posts = [];  // the bodies of /api/generate, with how they were sent and what was wrong
@@ -81,12 +81,15 @@ function newPage() {
     createElement(tag) { return new Element(tag); },
     addEventListener(type, fn) { (documentListeners[type] ||= []).push(fn); },
   };
-  const localStorage = { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, String(v)) };
+  // Each reads its map when called: reopen() puts the tab's maps back after newPage().
+  const store = (map) => ({ getItem: (k) => map().has(k) ? map().get(k) : null, setItem: (k, v) => map().set(k, String(v)),
+                            removeItem: (k) => map().delete(k) });
+  const localStorage = store(() => storage), sessionStorage = store(() => session);
   class EventSource { constructor() { this.onmessage = null; events = this; } }
   // The page's timers run FAST times faster, the harness's waits too (settle): their order is
   // the same, the tables take a fifth of the time.
   context = vm.createContext({
-    document, localStorage, fetch, EventSource, console, performance,
+    document, localStorage, sessionStorage, fetch, EventSource, console, performance,
     setTimeout: (fn, ms, ...args) => setTimeout(fn, (ms || 0) / FAST, ...args), clearTimeout,
     setInterval: (fn, ms, ...args) => setInterval(fn, (ms || 0) / FAST, ...args), clearInterval,
     navigator: {}, location: { reload() { reloaded++; } },
@@ -241,17 +244,19 @@ function fitting(body) {
   };
 }
 const LAPTOP = { vram_gib: 5.5, ram_gib: 7.5, device_total_gib: 6.0, ram_total_gib: 15.7, ram_available_gib: 8.5 };
+const MORE_FREE = { ...LAPTOP, ram_gib: 10.5, ram_available_gib: 11.5 };  // later: other programs closed
 const info = (over = {}) => ({ sizes: [{ label: "1024²", width: 1024, height: 1024 }, { label: "768²", width: 768, height: 768 }],
                                 steps: 8, out: "outputs", models: false,
                                 modes: {}, setup: false, device: "GPU", machine: "laptop", defaults: LAPTOP,
                                 fp8_available: false, lossless_available: false, convrot_available: false, ...over });
 
-// The page loaded again in the same tab (location.reload()): the same storage, server and
-// history, a new document and script. What the user typed is still what they meant.
+// The page loaded again in the same tab (location.reload()): the same storage (local and this
+// tab's session), server and history, a new document and script. What the user typed is still
+// what they meant.
 async function reopen() {
-  const kept = { storage, typed, texts, historyItems, posts, serverInfo };
+  const kept = { storage, session, typed, texts, historyItems, posts, serverInfo };
   newPage();
-  ({ storage, typed, texts, historyItems, posts, serverInfo } = kept);
+  ({ storage, session, typed, texts, historyItems, posts, serverInfo } = kept);
   run(source);
   await settle();
 }
@@ -343,7 +348,13 @@ const INPUT_ROWS = [
   { name: "Use these settings while Fastest reads the free memory (the same preset)", start: CUSTOM,
     shots: [shot({ ...FOX, vram_gib: 5.5, ram_gib: 7.5 })],  // Fastest's budget when the page loaded
     act: () => { defaults = { ...LAPTOP, ram_gib: 10.5 }; page.preset("fastest"); page.restore(); },
-    want: { vram_gib: 5.5, ram_gib: 7.5, preset: "fastest" } },
+    want: { vram_gib: 5.5, ram_gib: 7.5, preset: "custom" } },
+  // External review 7, round 2 (P2-A): a budget put back is Custom, even one that is a preset's
+  // now: only a click on Fastest or Balanced makes a load read the free memory for it.
+  { name: "Use these settings on Fastest's budget", start: CUSTOM, shots: [shot({ ...FOX, vram_gib: 5.5, ram_gib: 7.5 })],
+    act: () => page.restore(), want: { vram_gib: 5.5, ram_gib: 7.5, preset: "custom" } },
+  { name: "Use these settings on Balanced's budget", start: CUSTOM, shots: [shot({ ...FOX, vram_gib: 4, ram_gib: 6 })],
+    act: () => page.restore(), want: { vram_gib: 4, ram_gib: 6, preset: "custom" } },
   { name: "Use these settings while Fastest reads the free memory (Custom)", start: CUSTOM, shots: [shot(LIGHTHOUSE)],
     act: () => { defaults = { ...LAPTOP, ram_gib: 10.5 }; page.preset("fastest"); page.restore(); },
     want: { ...LIGHTHOUSE, preset: "custom" } },
@@ -358,7 +369,9 @@ const INPUT_ROWS = [
 // One input, its answers held. "late": released oldest first. "crossed": the prompt typed
 // again at once, the first input's plan answered within the pause before the new one is
 // asked (an answer for older inputs: it may not move anything), then the rest released
-// newest first. At every step both ways of generating are tried; every request sent is
+// newest first. "reloaded": as late, then the page loads again (its events back after a loss)
+// with more memory free (MORE_FREE): what the user chose stays, a preset clicked reads the
+// free memory again. At every step both ways of generating are tried; every request sent is
 // checked against the plan on screen (`wrong`); once every answer has come, both are tried
 // again and must send `want`.
 async function inputCase(row, timing) {
@@ -383,6 +396,13 @@ async function inputCase(row, timing) {
   for (let round = 0; round < 20 && pending.length; round++) {
     (timing === "crossed" ? pending.pop() : pending.shift()).release();
     await settle(); attempt(`answer ${round + 1}`);
+  }
+  if (timing === "reloaded") {
+    serverInfo = info({ defaults: MORE_FREE }); defaults = MORE_FREE;
+    const before = reloaded;
+    events.onerror(); events.onopen();
+    if (reloaded === before) steps.push({ label: "not loaded again", wrong: true });
+    await reopen(); event(IDLE); await settle(); attempt("loaded again");
   }
   const before = posts.length;
   page.click(); page.ctrlEnter();
@@ -495,32 +515,54 @@ const scenarios = {
     page.click(); page.ctrlEnter();
     return { comparisons, sent, after: posts.slice(before), budget: page.budget };
   },
-  // The page loaded again (the events back after a loss, or the engine started) with a width
-  // and a seed typed and not left, the prompt typed, and maybe another tab's settings saved
-  // since: it comes back with what this tab had typed, and Generate sends it.
+  // The page loaded again (the events back after a loss, or the engine started) with the prompt
+  // typed and fields typed and not left (MIXES: valid, not valid, in either order), maybe another
+  // tab's settings saved since, maybe loaded twice: it comes back with what this tab had typed,
+  // a field not valid as typed and marked; Generate sends nothing until it is put right, then
+  // every field as typed.
   async reload() {
+    const MIXES = [
+      { name: "valid", fill: [["width", "768"], ["seed", "7"]] },
+      { name: "a width not valid, then a seed", fill: [["width", "770"], ["seed", "7"]], fix: [["width", "512"]] },
+      { name: "a width, then a seed not valid", fill: [["width", "768"], ["seed", "7x"]], fix: [["seed", "11"]] },
+      { name: "a height between two not valid", fill: [["width", "100"], ["height", "640"], ["seed", "-1"]],
+        fix: [["width", "512"], ["seed", "11"]] },
+      { name: "a width not valid, then a seed, loaded twice", fill: [["width", "770"], ["seed", "7"]], fix: [["width", "512"]], twice: true },
+    ];
     const cases = [];
-    for (const trigger of ["the events back", "the engine started"]) for (const tabs of [1, 2]) {
+    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started"]) for (const tabs of [1, 2]) {
       await load(CUSTOM);
       event(IDLE);
       await settle();
       page.type("a grey wolf at dusk");
-      page.fill("width", "768"); page.fill("seed", "7");
+      for (const [id, text] of mix.fill) page.fill(id, text);
       if (tabs === 2) storage.set("zic.settings", JSON.stringify({ ...CUSTOM, prompt: "another tab's prompt", width: 512, seed: "99", vram: 2.5 }));
-      const before = reloaded;
-      if (trigger === "the events back") { events.onerror(); events.onopen(); }
-      else { event({ ...IDLE, engine: false }); event(IDLE); }
-      const again = reloaded > before;
-      if (again) await reopen();
-      const shown = Object.fromEntries(["prompt", "width", "height", "seed"].map((id) => [id, elements.get(id).value]));
-      const start = posts.length;
+      let loads = 0;  // reopen() makes a new page: its count starts again
+      for (let time = 0; time < (mix.twice ? 2 : 1); time++) {
+        const before = reloaded;
+        if (trigger === "the events back") { events.onerror(); events.onopen(); }
+        else { event({ ...IDLE, engine: false }); event(IDLE); }
+        loads += reloaded - before;
+        await reopen(); event(IDLE); await settle();
+      }
+      const fields = ["prompt", "width", "height", "seed"];
+      const shown = Object.fromEntries(fields.map((id) => [id, elements.get(id).value]));
+      const marked = fields.filter((id) => elements.get(id).attributes["aria-invalid"] === "true");
+      let start = posts.length;
       page.click(); page.ctrlEnter();
-      cases.push({ trigger, tabs, again, shown, budget: page.budget, sent: posts.slice(start) });
+      const blocked = posts.slice(start);
+      // Put right and left: a new width is a new input, planned before Generate sends it.
+      for (const [id, text] of mix.fix || []) { page.fill(id, text); page.leave(id); }
+      await settle();
+      start = posts.length;
+      page.click(); page.ctrlEnter();
+      cases.push({ mix: mix.name, trigger, tabs, loads, shown, marked, blocked,
+                   typed: { ...texts }, budget: page.budget, sent: posts.slice(start) });
     }
-    return { cases };
+    return { cases, mixes: Object.fromEntries(MIXES.map((m) => [m.name, m])) };
   },
-  // Answers that fail. A preset's read fails: the budget on screen stays, under the preset it
-  // is. A request refused with the new-seed box on: the seed sent comes back to the field.
+  // Answers that fail. A preset's read fails: the budget on screen stays, as Custom. A request
+  // refused with the new-seed box on: the seed sent comes back to the field.
   async failures() {
     const seen = {};
     await load(CUSTOM);  // 3 / 4 GiB: Custom
@@ -537,6 +579,16 @@ const scenarios = {
     pending.shift().release("no answer"); await settle();
     start = posts.length; page.click(); page.ctrlEnter();
     seen.balanced = { budget: page.budget, sent: posts.slice(start) };
+    // Custom on Fastest's very budget, Balanced chosen, its read failed: the budget stays, as
+    // Custom; loaded again with more memory free, it is not raised to Fastest's.
+    await load({ ...SAVED, preset: "custom", vram: 5.5, ram: 7.5 });
+    held.defaults = true;
+    page.preset("balanced"); await settle();
+    pending.shift().release("no answer"); await settle();
+    serverInfo = info({ defaults: MORE_FREE }); defaults = MORE_FREE;
+    events.onerror(); events.onopen(); await reopen(); event(IDLE); await settle();
+    start = posts.length; page.click(); page.ctrlEnter();
+    seen.reloaded = { budget: page.budget, sent: posts.slice(start) };
     await load(CUSTOM);
     page.check(true); page.fill("seed", "7");
     refuse = "the queue is full";
@@ -567,8 +619,8 @@ const scenarios = {
   // Every input × both timings: what each saw (tests/test_ui_page.py checks them).
   async inputs() {
     const cases = [];
-    for (const row of INPUT_ROWS) for (const timing of ["late", "crossed"]) cases.push(await inputCase(row, timing));
-    return { cases, wants: Object.fromEntries(INPUT_ROWS.map((r) => [r.name, r.want])) };
+    for (const row of INPUT_ROWS) for (const timing of ["late", "crossed", "reloaded"]) cases.push(await inputCase(row, timing));
+    return { cases, wants: Object.fromEntries(INPUT_ROWS.map((r) => [r.name, r.want])), more: MORE_FREE };
   },
   // A task of Models over, or the engine refreshed: planned again; an unchanged poll is not.
   async models() {

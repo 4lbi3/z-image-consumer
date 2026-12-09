@@ -1032,8 +1032,9 @@ MUTATIONS = [
     # Found by the fresh review of the fix: the page loaded again lost the fields typed and took
     # another tab's settings; a refused request with the new-seed box on lost the seed typed.
     ("X7-U8 the page loaded again without taking the fields and saving its settings", "zimage_consumer/ui/index.html",
-     "function reloadPage() { commitFields(); save(); location.reload(); }",
-     "function reloadPage() { location.reload(); }", "tests.test_ui_page.PageScript"),
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n"
+     "  sessionStorage.setItem(KEPT, JSON.stringify(texts));\n  save(); location.reload();\n",
+     "  location.reload();\n", "tests.test_ui_page.PageScript"),
     ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
      "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
      "tests.test_ui_page.PageScript"),
@@ -1102,6 +1103,25 @@ MUTATIONS = [
      "    off = caches_off()\n    if off is not None:\n        emit({\"done\": False,",
      "    off = None\n    if off is not None:\n        emit({\"done\": False,",
      "tests.test_ext7_compile.CacheSettings"),
+    # X7-U10..: external review 7, round 2 (the fresh review of experimental 2a56bfc), the page.
+    # P2-A: a budget the user did not get by clicking Fastest or Balanced carried their label, so
+    # the next load read the free memory and raised it. P2-B: a reload stopped at the first field
+    # not valid and lost the valid ones typed after it. PageScript: the inputs ("reloaded"),
+    # failures and reload scenarios, in the requests sent.
+    ("X7-U10 Use these settings labels Fastest's budget Fastest", "zimage_consumer/ui/index.html",
+     "                                 ram: r.ram_gib, newSeed: false, preset: \"custom\" });",
+     "                                 ram: r.ram_gib, newSeed: false, preset: r.vram_gib === info.defaults.vram_gib "
+     "&& r.ram_gib === info.defaults.ram_gib ? \"fastest\" : \"custom\" });", "tests.test_ui_page.PageScript"),
+    ("X7-U11 a failed read labels the budget by the preset it equals", "zimage_consumer/ui/index.html",
+     "    if (mine()) { change({ preset: \"custom\" });",
+     "    if (mine()) { change({ preset: [\"balanced\", \"fastest\"].find((n) => presetBudget(n).vram === settings.vram "
+     "&& presetBudget(n).ram === settings.ram) || \"custom\" });", "tests.test_ui_page.PageScript"),
+    ("X7-U12 a reload stops at the first field not valid", "zimage_consumer/ui/index.html",
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
+     "  for (const id of FIELDS) { if (fieldValue(id) === null) { texts[id] = $(id).value; break; } commitField(id); }\n",
+     "tests.test_ui_page.PageScript"),
+    ("X7-U13 a field not valid not kept over a reload", "zimage_consumer/ui/index.html",
+     "  sessionStorage.setItem(KEPT, JSON.stringify(texts));\n", "", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
