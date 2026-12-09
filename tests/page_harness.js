@@ -79,6 +79,7 @@ function newPage() {
   texts = {};  // the text typed into each field, as typed
   const own = elements, ownListeners = windowListeners = {};
   const document = {
+    visibilityState: "visible",
     getElementById(id) { if (!own.has(id)) throw new Error(`no element #${id}`); return own.get(id); },
     createElement(tag) { return new Element(tag); },
     addEventListener(type, fn) { (documentListeners[type] ||= []).push(fn); },
@@ -260,8 +261,14 @@ const info = (over = {}) => ({ sizes: [{ label: "1024²", width: 1024, height: 1
 // then the same storage (local and this tab's session), server and history, a new document and
 // script. What the user typed is still what they meant. `meanwhile`: what happens between the
 // page left and the new page reading the storage (another tab saving its settings).
-async function reopen(meanwhile = null) {
-  for (const fn of windowListeners.pagehide || []) fn({ persisted: false });
+// `discarded`: the tab hidden, then discarded by the browser and loaded again when it is shown,
+// with no pagehide (Chrome's Memory Saver, a phone).
+async function reopen(meanwhile = null, discarded = false) {
+  if (discarded) {
+    const document = run("document");
+    document.visibilityState = "hidden";
+    for (const fn of documentListeners.visibilitychange || []) fn({});
+  } else for (const fn of windowListeners.pagehide || []) fn({ persisted: false });
   if (meanwhile) meanwhile();
   const kept = { storage, session, typed, texts, historyItems, posts, serverInfo };
   newPage();
@@ -545,7 +552,7 @@ const scenarios = {
     ];
     const cases = [];
     const OTHER = { ...SAVED, prompt: "another tab's prompt", width: 512, seed: "99", preset: "fastest", vram: 5.5, ram: 7.5 };
-    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started", "F5"])
+    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started", "F5", "discarded"])
     for (const other of ["none", "saved before", "saved between"]) {
       await load(CUSTOM);
       event(IDLE);
@@ -561,7 +568,8 @@ const scenarios = {
         loads += reloaded - before;
         for (const [id, text] of mix.during || []) if (id === "prompt") page.type(text); else page.fill(id, text);
         // Between this page left (its settings saved) and the new page reading them.
-        await reopen(other === "saved between" ? () => storage.set("zic.settings", JSON.stringify(OTHER)) : null);
+        await reopen(other === "saved between" ? () => storage.set("zic.settings", JSON.stringify(OTHER)) : null,
+                     trigger === "discarded");
         event(IDLE); await settle();
       }
       const fields = ["prompt", "width", "height", "seed"];

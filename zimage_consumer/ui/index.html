@@ -1221,6 +1221,9 @@ function keepTab() {
   writeStore(tab, TAB, JSON.stringify({ settings, texts }));
 }
 addEventListener("pagehide", keepTab);
+// A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),
+// and loaded again when it is shown: what is typed is kept as it is hidden too.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepTab(); });
 // The page loads again (the engine started, or the events came back: the server may have
 // restarted); keepTab() keeps this tab's settings and fields as it is left.
 function reloadPage() { location.reload(); }

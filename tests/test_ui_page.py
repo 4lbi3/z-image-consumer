@@ -227,6 +227,9 @@ class Submission(unittest.TestCase):
                       keep)
         self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings, texts }));", keep)
         self.assertIn('addEventListener("pagehide", keepTab);', script())
+        # A tab discarded or killed while hidden gets no pagehide (the third fresh review).
+        self.assertIn('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepTab(); });',
+                      script())
         self.assertEqual(function("reloadPage"), "function reloadPage() { location.reload(); }")
         self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings }));", function("save"))
         self.assertIn("showControls(settings, keptTexts);", script())
@@ -407,11 +410,11 @@ class PageScript(unittest.TestCase):
         # typed while the reload is on its way; the user's own F5. A field not valid comes back
         # in Advanced settings, opened.
         seen = self.scenario("reload")
-        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 3 * 3)
+        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 4 * 3)
         for case in seen["cases"]:
             mix = seen["mixes"][case["mix"]]
             with self.subTest(mix=case["mix"], trigger=case["trigger"], other=case["other"]):
-                self.assertEqual(case["loads"], 0 if case["trigger"] == "F5" else 2 if mix.get("twice") else 1)
+                self.assertEqual(case["loads"], 0 if case["trigger"] in ("F5", "discarded") else 2 if mix.get("twice") else 1)
                 typed = {"prompt": "a grey wolf at dusk", "width": "1024", "height": "1024", "seed": "42",
                          **dict(mix["fill"]), **dict(mix.get("during", []))}
                 self.assertEqual(case["shown"], typed)

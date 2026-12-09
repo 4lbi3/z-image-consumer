@@ -1134,10 +1134,19 @@ MUTATIONS = [
     # so what was typed while it was on its way was lost, and an F5 took the settings every tab
     # saves. They are taken as the page is left (pagehide).
     ("X7-U16 the page kept as its reload starts not as it is left", "zimage_consumer/ui/index.html",
-     "addEventListener(\"pagehide\", keepTab);\n// The page loads again (the engine started, or the events came back: the server may have\n"
+     "addEventListener(\"pagehide\", keepTab);\n"
+     "// A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),\n"
+     "// and loaded again when it is shown: what is typed is kept as it is hidden too.\n"
+     "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n"
+     "// The page loads again (the engine started, or the events came back: the server may have\n"
      "// restarted); keepTab() keeps this tab's settings and fields as it is left.\n"
      "function reloadPage() { location.reload(); }",
      "function reloadPage() { keepTab(); location.reload(); }", "tests.test_ui_page.PageScript"),
+    # Found by the third fresh review of round 2: a tab discarded while hidden (Chrome's Memory
+    # Saver, a phone) is loaded again with no pagehide, and lost the fields typed.
+    ("X7-U17 a tab discarded while hidden loses the fields typed", "zimage_consumer/ui/index.html",
+     "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n",
+     "", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
