@@ -46,7 +46,7 @@ class Element {
 }
 
 // One page: its elements, storage, server and script, made again by load().
-let elements, storage, session, documentListeners, context, events;
+let elements, storage, session, documentListeners, windowListeners, context, events;
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 let refuseWrites = false;  // the browser refuses every write to its storage (full, or blocked)
 
@@ -77,8 +77,9 @@ function newPage() {
   // carry (INVALID: a value that must stop Generate). Kept by the user's actions below.
   typed = {};
   texts = {};  // the text typed into each field, as typed
+  const own = elements, ownListeners = windowListeners = {};
   const document = {
-    getElementById(id) { if (!elements.has(id)) throw new Error(`no element #${id}`); return elements.get(id); },
+    getElementById(id) { if (!own.has(id)) throw new Error(`no element #${id}`); return own.get(id); },
     createElement(tag) { return new Element(tag); },
     addEventListener(type, fn) { (documentListeners[type] ||= []).push(fn); },
   };
@@ -96,6 +97,7 @@ function newPage() {
     setTimeout: (fn, ms, ...args) => setTimeout(fn, (ms || 0) / FAST, ...args), clearTimeout,
     setInterval: (fn, ms, ...args) => setInterval(fn, (ms || 0) / FAST, ...args), clearInterval,
     navigator: {}, location: { reload() { reloaded++; } },
+    addEventListener: (type, fn) => { (ownListeners[type] ||= []).push(fn); },  // the window's
   });
 }
 
@@ -253,10 +255,14 @@ const info = (over = {}) => ({ sizes: [{ label: "1024²", width: 1024, height: 1
                                 modes: {}, setup: false, device: "GPU", machine: "laptop", defaults: LAPTOP,
                                 fp8_available: false, lossless_available: false, convrot_available: false, ...over });
 
-// The page loaded again in the same tab (location.reload()): the same storage (local and this
-// tab's session), server and history, a new document and script. What the user typed is still
-// what they meant.
-async function reopen() {
+// The page loaded again in the same tab (its own location.reload(), or F5): the page left
+// first (pagehide, at the last moment: what was done while the reload was on its way is in),
+// then the same storage (local and this tab's session), server and history, a new document and
+// script. What the user typed is still what they meant. `meanwhile`: what happens between the
+// page left and the new page reading the storage (another tab saving its settings).
+async function reopen(meanwhile = null) {
+  for (const fn of windowListeners.pagehide || []) fn({ persisted: false });
+  if (meanwhile) meanwhile();
   const kept = { storage, session, typed, texts, historyItems, posts, serverInfo };
   newPage();
   ({ storage, session, typed, texts, historyItems, posts, serverInfo } = kept);
@@ -533,10 +539,13 @@ const scenarios = {
       { name: "a height between two not valid", fill: [["width", "100"], ["height", "640"], ["seed", "-1"]],
         fix: [["width", "512"], ["seed", "11"]] },
       { name: "a width not valid, then a seed, loaded twice", fill: [["width", "770"], ["seed", "7"]], fix: [["width", "512"]], twice: true },
+      // Typed while the reload is on its way: the old page still takes input until it is left.
+      { name: "typed while the page loads again", fill: [["seed", "7"]],
+        during: [["prompt", "a grey wolf at dusk, later"], ["width", "770"]], fix: [["width", "512"]] },
     ];
     const cases = [];
     const OTHER = { ...SAVED, prompt: "another tab's prompt", width: 512, seed: "99", preset: "fastest", vram: 5.5, ram: 7.5 };
-    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started"])
+    for (const mix of MIXES) for (const trigger of ["the events back", "the engine started", "F5"])
     for (const other of ["none", "saved before", "saved between"]) {
       await load(CUSTOM);
       event(IDLE);
@@ -548,14 +557,17 @@ const scenarios = {
       for (let time = 0; time < (mix.twice ? 2 : 1); time++) {
         const before = reloaded;
         if (trigger === "the events back") { events.onerror(); events.onopen(); }
-        else { event({ ...IDLE, engine: false }); event(IDLE); }
+        else if (trigger === "the engine started") { event({ ...IDLE, engine: false }); event(IDLE); }
         loads += reloaded - before;
-        if (other === "saved between") storage.set("zic.settings", JSON.stringify(OTHER));
-        await reopen(); event(IDLE); await settle();
+        for (const [id, text] of mix.during || []) if (id === "prompt") page.type(text); else page.fill(id, text);
+        // Between this page left (its settings saved) and the new page reading them.
+        await reopen(other === "saved between" ? () => storage.set("zic.settings", JSON.stringify(OTHER)) : null);
+        event(IDLE); await settle();
       }
       const fields = ["prompt", "width", "height", "seed"];
       const shown = Object.fromEntries(fields.map((id) => [id, elements.get(id).value]));
       const marked = fields.filter((id) => elements.get(id).attributes["aria-invalid"] === "true");
+      const advancedOpen = !elements.get("advanced").hidden;
       let start = posts.length;
       page.click(); page.ctrlEnter();
       const blocked = posts.slice(start);
@@ -564,7 +576,7 @@ const scenarios = {
       await settle();
       start = posts.length;
       page.click(); page.ctrlEnter();
-      cases.push({ mix: mix.name, trigger, other, loads, shown, marked, blocked,
+      cases.push({ mix: mix.name, trigger, other, loads, shown, marked, advancedOpen, blocked,
                    typed: { ...texts }, budget: page.budget, sent: posts.slice(start) });
     }
     return { cases, mixes: Object.fromEntries(MIXES.map((m) => [m.name, m])) };

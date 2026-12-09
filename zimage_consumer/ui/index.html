@@ -420,12 +420,13 @@ function readObject(store, key) {
 function writeStore(store, key, text) {
   try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }
 }
-// A reload of this tab (reloadPage) left its settings and the texts not valid in this tab's
-// storage, read once: it comes back as it was, not with the settings another tab saved since.
-const RELOAD = "zic.reload";
-const fromReload = readObject(tab, RELOAD);
-writeStore(tab, RELOAD, null);
-const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");
+// This tab's own copy (TAB, its session storage): its settings, saved with every change, and
+// the texts not valid, kept when the page is left (keepTab). A load of this tab (its own reload,
+// F5, the tab duplicated) comes back as it was, not with the settings another tab saved since;
+// a new tab takes the settings every tab saves.
+const TAB = "zic.tab";
+const fromTab = readObject(tab, TAB);
+const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");
 // A preset the page does not know, or none (the page before 0.2.0 saved the two budgets
 // without one): a budget saved is a limit the user chose, kept as it is (Custom), never raised
 // to a preset's; with none, the default.
@@ -442,7 +443,10 @@ function seedText(value) {
 }
 settings.seed = seedText(settings.seed) ?? "42";
 
-function save() { writeStore(shared, "zic.settings", JSON.stringify(settings)); }
+function save() {
+  writeStore(shared, "zic.settings", JSON.stringify(settings));
+  writeStore(tab, TAB, JSON.stringify({ settings }));
+}
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
@@ -1204,18 +1208,22 @@ function compileNote(k) {
   return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
 }
 
-// The page loads again (the engine started, or the events came back: the server may have
-// restarted). What is typed is taken first, each field on its own, and this tab's settings
-// kept for this tab alone (its session storage, RELOAD), so the page comes back as this tab
-// had it: not with the fields' last saved values, nor with another tab's, saved as every tab
-// loads again on the same event. A field that is not valid is kept as typed, and shown again
-// as it was: marked, and stopping Generate. The settings are saved for the next visit too.
-function reloadPage() {
+// The page left, at the last moment (pagehide: its own reload, F5, another address, the tab
+// closed), so nothing typed while a reload is on its way is lost: what is typed is taken, each
+// field on its own, and this tab's settings kept for this tab alone (TAB), with the texts not
+// valid as typed. The page comes back as this tab had it: not with the fields' last saved
+// values, nor with another tab's, saved as every tab loads again on the same event; a field not
+// valid shown again as typed, marked, stopping Generate.
+function keepTab() {
   const texts = {};
   for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);
-  writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));
-  save(); location.reload();
+  save();
+  writeStore(tab, TAB, JSON.stringify({ settings, texts }));
 }
+addEventListener("pagehide", keepTab);
+// The page loads again (the engine started, or the events came back: the server may have
+// restarted); keepTab() keeps this tab's settings and fields as it is left.
+function reloadPage() { location.reload(); }
 
 // ---- start ---------------------------------------------------------------------
 async function start() {
@@ -1262,9 +1270,11 @@ async function start() {
   events.onopen = () => { if (lost) reloadPage(); };
 }
 
-// The settings, before anything can be typed, and the texts not valid a reload kept.
-showControls(settings, isObject(fromReload.texts) ? fromReload.texts : {});
-openAdvanced(readStore(shared, "zic.advanced") === "1");
+// The settings, before anything can be typed, and the texts not valid this tab kept: their
+// fields are in Advanced settings, opened to show them.
+const keptTexts = isObject(fromTab.texts) ? fromTab.texts : {};
+showControls(settings, keptTexts);
+openAdvanced(readStore(shared, "zic.advanced") === "1" || Object.keys(keptTexts).some((id) => id !== "prompt"));
 $("advToggle").onclick = () => openAdvanced($("advanced").hidden);
 $("budgetLine").onclick = () => {
   openAdvanced(true);

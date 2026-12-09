@@ -1032,9 +1032,7 @@ MUTATIONS = [
     # Found by the fresh review of the fix: the page loaded again lost the fields typed and took
     # another tab's settings; a refused request with the new-seed box on lost the seed typed.
     ("X7-U8 the page loaded again without taking the fields and saving its settings", "zimage_consumer/ui/index.html",
-     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n"
-     "  writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));\n  save(); location.reload();\n",
-     "  location.reload();\n", "tests.test_ui_page.PageScript"),
+     "addEventListener(\"pagehide\", keepTab);\n", "", "tests.test_ui_page.PageScript"),
     ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
      "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
      "tests.test_ui_page.PageScript"),
@@ -1127,11 +1125,19 @@ MUTATIONS = [
     # tab's save could land before this tab's new page read the settings; a write the browser
     # refused threw out of change() before the new revision, and the old plan sent the new prompt.
     ("X7-U14 a reload takes the settings another tab saved", "zimage_consumer/ui/index.html",
-     "const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, \"zic.settings\");",
+     "const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, \"zic.settings\");",
      "const stored = readObject(shared, \"zic.settings\");", "tests.test_ui_page.PageScript"),
     ("X7-U15 a write the browser refuses throws out of change", "zimage_consumer/ui/index.html",
      "  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }\n",
      "  if (text === null) store().removeItem(key); else store().setItem(key, text);\n", "tests.test_ui_page.PageScript"),
+    # Found by the second fresh review of round 2: the fields were taken as the reload started,
+    # so what was typed while it was on its way was lost, and an F5 took the settings every tab
+    # saves. They are taken as the page is left (pagehide).
+    ("X7-U16 the page kept as its reload starts not as it is left", "zimage_consumer/ui/index.html",
+     "addEventListener(\"pagehide\", keepTab);\n// The page loads again (the engine started, or the events came back: the server may have\n"
+     "// restarted); keepTab() keeps this tab's settings and fields as it is left.\n"
+     "function reloadPage() { location.reload(); }",
+     "function reloadPage() { keepTab(); location.reload(); }", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

@@ -84,7 +84,7 @@ class Budgets(unittest.TestCase):
         # 3 / 4 GiB became 4 / 6 GiB at the next start.
         text = script()
         # A preset it does not know (the fresh review of round 2) is read the same way.
-        load = text.index('const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");')
+        load = text.index('const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");')
         migrate = text.index('if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && '
                              'Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;')
         merge = re.search(r"const settings = Object\.assign\(\{[^}]*\}, stored\);", text)
@@ -216,16 +216,21 @@ class Submission(unittest.TestCase):
         # External review 7, round 2 (P2-B): reloadPage() took the fields with commitFields(),
         # which stops at the first one not valid: a seed typed after a width not valid was lost.
         # Each is taken on its own; one not valid is kept as typed for this tab and shown again.
-        reload = function("reloadPage")
-        self.assertNotIn("commitFields", reload)
+        # The fresh reviews of round 2: every tab loads again on the same event, and another
+        # tab's save could land between this tab's and its new page's read; what was typed while
+        # the reload was on its way, or before an F5, was lost. The fields are taken as the page
+        # is left (pagehide), into this tab's own copy, which every save() keeps too, and a load
+        # of this tab takes that copy first.
+        keep = function("keepTab")
+        self.assertNotIn("commitFields", keep)
         self.assertIn("for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);",
-                      reload)
-        self.assertIn("writeStore(tab, RELOAD, JSON.stringify({ settings, texts }));", reload)
-        self.assertIn("showControls(settings, isObject(fromReload.texts) ? fromReload.texts : {});", script())
-        # The fresh review of round 2: every tab loads again on the same event, and another tab's
-        # save could land between this tab's and its new page's read. This tab's own settings
-        # come back from its session storage.
-        self.assertIn('const stored = isObject(fromReload.settings) ? fromReload.settings : readObject(shared, "zic.settings");',
+                      keep)
+        self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings, texts }));", keep)
+        self.assertIn('addEventListener("pagehide", keepTab);', script())
+        self.assertEqual(function("reloadPage"), "function reloadPage() { location.reload(); }")
+        self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings }));", function("save"))
+        self.assertIn("showControls(settings, keptTexts);", script())
+        self.assertIn('const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");',
                       script())
 
     def test_the_storage_is_read_and_written_in_one_place(self):
@@ -397,22 +402,25 @@ class PageScript(unittest.TestCase):
         # Round 2 (P2-B): fields valid and not valid in any order, loaded once or twice: each
         # comes back as typed, the ones not valid marked; nothing is sent until they are put
         # right, then every field as typed.
-        # Another tab's settings (Fastest, another prompt, size and seed) saved before the
-        # reload, or between this tab's save and its new page (the fresh review of round 2).
+        # The fresh reviews of round 2: another tab's settings (Fastest, another prompt, size
+        # and seed) saved before the reload, or between this page left and its new page; fields
+        # typed while the reload is on its way; the user's own F5. A field not valid comes back
+        # in Advanced settings, opened.
         seen = self.scenario("reload")
-        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 2 * 3)
+        self.assertEqual(len(seen["cases"]), len(seen["mixes"]) * 3 * 3)
         for case in seen["cases"]:
             mix = seen["mixes"][case["mix"]]
             with self.subTest(mix=case["mix"], trigger=case["trigger"], other=case["other"]):
-                self.assertEqual(case["loads"], 2 if mix.get("twice") else 1)
+                self.assertEqual(case["loads"], 0 if case["trigger"] == "F5" else 2 if mix.get("twice") else 1)
                 typed = {"prompt": "a grey wolf at dusk", "width": "1024", "height": "1024", "seed": "42",
-                         **dict(mix["fill"])}
+                         **dict(mix["fill"]), **dict(mix.get("during", []))}
                 self.assertEqual(case["shown"], typed)
                 invalid = [id for id, _ in mix.get("fix", [])]
                 self.assertEqual(case["marked"], invalid)
                 self.assertEqual(case["budget"], {"preset": "custom", "vram": 3, "ram": 4})
                 if invalid:
                     self.assertEqual(case["blocked"], [])
+                    self.assertTrue(case["advancedOpen"])
                 typed.update(dict(mix.get("fix", [])))
                 self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
                 for post in case["sent"]:
