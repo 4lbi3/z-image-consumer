@@ -636,8 +636,8 @@ MUTATIONS = [
      "tests.test_codex_engine"),
     # CX-U: 0.2.0's Codex review, the page, the preview and these controls.
     ("CX-U1 budgets saved without a preset taken as Balanced", "zimage_consumer/ui/index.html",
-     'if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) stored.preset = "custom";\n',
-     "", "tests.test_ui_page"),
+     'if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;\n',
+     'if (!PRESETS[stored.preset]) stored.preset = DEFAULT_PRESET;\n', "tests.test_ui_page"),
     ("CX-U2 a Custom budget above a slider's end replaced by Balanced at start", "zimage_consumer/ui/index.html",
      "  else if (settings.vram === null || settings.ram === null)\n",
      "  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)\n",
@@ -1032,8 +1032,7 @@ MUTATIONS = [
     # Found by the fresh review of the fix: the page loaded again lost the fields typed and took
     # another tab's settings; a refused request with the new-seed box on lost the seed typed.
     ("X7-U8 the page loaded again without taking the fields and saving its settings", "zimage_consumer/ui/index.html",
-     "function reloadPage() { commitFields(); save(); location.reload(); }",
-     "function reloadPage() { location.reload(); }", "tests.test_ui_page.PageScript"),
+     "addEventListener(\"pagehide\", keepTab);\n", "", "tests.test_ui_page.PageScript"),
     ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
      "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
      "tests.test_ui_page.PageScript"),
@@ -1138,6 +1137,52 @@ MUTATIONS = [
     ("X7-E26 every refusal after the RAM was lowered said as the RAM's", "zimage_consumer/engine.py",
      "            if room >= asked or not {\"ram_GiB\", \"vram_GiB\"} & set(refused.needs):\n",
      "            if room >= asked:\n", "tests.test_held_ram.OneAdmission"),
+    # X7-U10..: external review 7, round 2 (the fresh review of experimental 2a56bfc), the page.
+    # P2-A: a budget the user did not get by clicking Fastest or Balanced carried their label, so
+    # the next load read the free memory and raised it. P2-B: a reload stopped at the first field
+    # not valid and lost the valid ones typed after it. PageScript: the inputs ("reloaded"),
+    # failures and reload scenarios, in the requests sent.
+    ("X7-U10 Use these settings labels Fastest's budget Fastest", "zimage_consumer/ui/index.html",
+     "                                 ram: r.ram_gib, newSeed: false, preset: \"custom\" });",
+     "                                 ram: r.ram_gib, newSeed: false, preset: r.vram_gib === info.defaults.vram_gib "
+     "&& r.ram_gib === info.defaults.ram_gib ? \"fastest\" : \"custom\" });", "tests.test_ui_page.PageScript"),
+    ("X7-U11 a failed read labels the budget by the preset it equals", "zimage_consumer/ui/index.html",
+     "    if (mine()) { change({ preset: \"custom\" });",
+     "    if (mine()) { change({ preset: [\"balanced\", \"fastest\"].find((n) => presetBudget(n).vram === settings.vram "
+     "&& presetBudget(n).ram === settings.ram) || \"custom\" });", "tests.test_ui_page.PageScript"),
+    ("X7-U12 a reload stops at the first field not valid", "zimage_consumer/ui/index.html",
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
+     "  for (const id of FIELDS) { if (fieldValue(id) === null) { texts[id] = $(id).value; break; } commitField(id); }\n",
+     "tests.test_ui_page.PageScript"),
+    ("X7-U13 a field not valid not kept over a reload", "zimage_consumer/ui/index.html",
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
+     "  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);\n", "tests.test_ui_page.PageScript"),
+    # Found by the fresh review of round 2: every tab loads again on the same event, so another
+    # tab's save could land before this tab's new page read the settings; a write the browser
+    # refused threw out of change() before the new revision, and the old plan sent the new prompt.
+    ("X7-U14 a reload takes the settings another tab saved", "zimage_consumer/ui/index.html",
+     "const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, \"zic.settings\");",
+     "const stored = readObject(shared, \"zic.settings\");", "tests.test_ui_page.PageScript"),
+    ("X7-U15 a write the browser refuses throws out of change", "zimage_consumer/ui/index.html",
+     "  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }\n",
+     "  if (text === null) store().removeItem(key); else store().setItem(key, text);\n", "tests.test_ui_page.PageScript"),
+    # Found by the second fresh review of round 2: the fields were taken as the reload started,
+    # so what was typed while it was on its way was lost, and an F5 took the settings every tab
+    # saves. They are taken as the page is left (pagehide).
+    ("X7-U16 the page kept as its reload starts not as it is left", "zimage_consumer/ui/index.html",
+     "addEventListener(\"pagehide\", keepTab);\n"
+     "// A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),\n"
+     "// and loaded again when it is shown: what is typed is kept as it is hidden too.\n"
+     "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n"
+     "// The page loads again (the engine started, or the events came back: the server may have\n"
+     "// restarted); keepTab() keeps this tab's settings and fields as it is left.\n"
+     "function reloadPage() { location.reload(); }",
+     "function reloadPage() { keepTab(); location.reload(); }", "tests.test_ui_page.PageScript"),
+    # Found by the third fresh review of round 2: a tab discarded while hidden (Chrome's Memory
+    # Saver, a phone) is loaded again with no pagehide, and lost the fields typed.
+    ("X7-U17 a tab discarded while hidden loses the fields typed", "zimage_consumer/ui/index.html",
+     "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n",
+     "", "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

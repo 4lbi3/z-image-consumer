@@ -408,13 +408,31 @@ let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = nu
 // minimum included. A preset's read of the free memory applies only if no budget was replaced
 // since it was asked (budgetRev, advanced by change() alone).
 let inputsRev = 0, asking = 0, budgetRev = 0;
-const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
-// The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
-// as it is (Custom), never raised to a preset's.
-if (!("preset" in stored) && Number.isFinite(stored.vram) && Number.isFinite(stored.ram)) stored.preset = "custom";
+// The browser's storage, read and written here alone, never in the way: a value that is not an
+// object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
+// full, or blocked) is left out while the page goes on as if it had been kept.
+const shared = () => localStorage, tab = () => sessionStorage;  // every tab's; this tab's
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+function readStore(store, key) { try { return store().getItem(key); } catch (error) { return null; } }
+function readObject(store, key) {
+  try { const value = JSON.parse(readStore(store, key)); return isObject(value) ? value : {}; } catch (error) { return {}; }
+}
+function writeStore(store, key, text) {
+  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }
+}
+// This tab's own copy (TAB, its session storage): its settings, saved with every change, and
+// the texts not valid, kept when the page is left (keepTab). A load of this tab (its own reload,
+// F5, the tab duplicated) comes back as it was, not with the settings another tab saved since;
+// a new tab takes the settings every tab saves.
+const TAB = "zic.tab";
+const fromTab = readObject(tab, TAB);
+const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");
+// A preset the page does not know, or none (the page before 0.2.0 saved the two budgets
+// without one): a budget saved is a limit the user chose, kept as it is (Custom), never raised
+// to a preset's; with none, the default.
+if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
                                  preset: DEFAULT_PRESET, vram: null, ram: null }, stored);
-if (!PRESETS[settings.preset]) settings.preset = DEFAULT_PRESET;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;
@@ -425,7 +443,10 @@ function seedText(value) {
 }
 settings.seed = seedText(settings.seed) ?? "42";
 
-function save() { localStorage.setItem("zic.settings", JSON.stringify(settings)); }
+function save() {
+  writeStore(shared, "zic.settings", JSON.stringify(settings));
+  writeStore(tab, TAB, JSON.stringify({ settings }));
+}
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
@@ -453,15 +474,6 @@ function presetBudget(name) {
            ram: +fmt(Math.min(d.ram_gib, share(d.ram_total_gib, 1 / 3, 6, 0.5))) };
 }
 
-// The preset a budget is (for "Use these settings"), or Custom.
-function presetOf(vram, ram) {
-  for (const name of ["balanced", "fastest"]) {
-    const b = presetBudget(name);
-    if (b.vram === vram && b.ram === ram) return name;
-  }
-  return "custom";
-}
-
 // A preset chosen, the one on already too: an input. Custom keeps the budget on screen,
 // Lightest takes the plan's minimum (followLightest), Fastest and Balanced the memory free now:
 // read while Generate waits (ask), and taken only if it is the last preset chosen and still on
@@ -476,8 +488,9 @@ async function choosePreset(name) {
   const read = budgetRev, mine = () => read === budgetRev;
   try { defaults = await ask("/api/defaults"); }
   catch (error) {
-    // Not read: the budget on screen stays, under the preset it is (Custom if none).
-    if (mine()) { change({ preset: presetOf(settings.vram, settings.ram) }); toast(`Cannot read the free memory: ${error.message}`); }
+    // Not read: the budget on screen stays, as Custom. Fastest and Balanced follow the free
+    // memory (start() reads it again at every load), so only a click gives their label.
+    if (mine()) { change({ preset: "custom" }); toast(`Cannot read the free memory: ${error.message}`); }
     return;
   }
   if (!mine()) return;
@@ -578,15 +591,16 @@ function change(patch, delay = 120) {
 
 // The controls are written here alone, with the values change() was given (a preset, Lightest,
 // the fix, Use these settings, a chip, the dice) and once with the saved ones before anything
-// can be typed. render() writes none, so what is drawn again (a plan's answer, a Models poll,
-// an event) never replaces what is being typed; Generate reads the fields (commitFields).
+// can be typed, with a field's text kept over a reload (`texts`, not valid). render() writes
+// none, so what is drawn again (a plan's answer, a Models poll, an event) never replaces what
+// is being typed; Generate reads the fields (commitFields). A field is marked by what it holds.
 const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value" };
-function showControls(patch) {
+function showControls(patch, texts = {}) {
   for (const [key, property] of Object.entries(CONTROLS)) {
     if (!(key in patch) || settings[key] === null) continue;
-    const control = $(key), value = property === "checked" ? settings[key] : String(settings[key]);
+    const control = $(key), value = key in texts ? String(texts[key]) : property === "checked" ? settings[key] : String(settings[key]);
     if (control[property] !== value) control[property] = value;
-    if (key in FIELD_ERRORS) markField(key, true);  // a value the page set is a valid one
+    if (key in FIELD_ERRORS) markField(key, fieldValue(key) !== null);
   }
 }
 
@@ -818,7 +832,7 @@ function meter(name, peak, budgetValue, scale, cache) {
 function openAdvanced(open) {
   $("advanced").hidden = !open;
   $("advToggle").setAttribute("aria-expanded", open);
-  localStorage.setItem("zic.advanced", open ? "1" : "0");
+  writeStore(shared, "zic.advanced", open ? "1" : "0");
 }
 
 // ---- jobs ----------------------------------------------------------------------
@@ -845,8 +859,9 @@ function commitField(id) {
   if (value !== settings[id]) change({ [id]: value });
   return true;
 }
+const FIELDS = ["prompt", "width", "height", "seed"];
 function commitFields() {
-  for (const id of ["prompt", "width", "height", "seed"]) if (!commitField(id)) { $(id).focus(); return false; }
+  for (const id of FIELDS) if (!commitField(id)) { $(id).focus(); return false; }
   return true;
 }
 
@@ -971,8 +986,9 @@ function showImage(file) {
   const actions = el("span", "actions");
   const reuse = el("button", "small-btn", "Use these settings");
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
+  // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
   reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
-                                 ram: r.ram_gib, newSeed: false, preset: presetOf(r.vram_gib, r.ram_gib) });
+                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
   const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
   actions.append(reuse, open); meta.append(actions);
@@ -1192,10 +1208,25 @@ function compileNote(k) {
   return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
 }
 
+// The page left, at the last moment (pagehide: its own reload, F5, another address, the tab
+// closed), so nothing typed while a reload is on its way is lost: what is typed is taken, each
+// field on its own, and this tab's settings kept for this tab alone (TAB), with the texts not
+// valid as typed. The page comes back as this tab had it: not with the fields' last saved
+// values, nor with another tab's, saved as every tab loads again on the same event; a field not
+// valid shown again as typed, marked, stopping Generate.
+function keepTab() {
+  const texts = {};
+  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);
+  save();
+  writeStore(tab, TAB, JSON.stringify({ settings, texts }));
+}
+addEventListener("pagehide", keepTab);
+// A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),
+// and loaded again when it is shown: what is typed is kept as it is hidden too.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepTab(); });
 // The page loads again (the engine started, or the events came back: the server may have
-// restarted). What is typed is taken first, and this tab's settings saved, so the page comes
-// back as this tab had it: not with the fields' last saved values, nor another tab's.
-function reloadPage() { commitFields(); save(); location.reload(); }
+// restarted); keepTab() keeps this tab's settings and fields as it is left.
+function reloadPage() { location.reload(); }
 
 // ---- start ---------------------------------------------------------------------
 async function start() {
@@ -1242,8 +1273,11 @@ async function start() {
   events.onopen = () => { if (lost) reloadPage(); };
 }
 
-showControls(settings);  // the saved settings, before anything can be typed
-openAdvanced(localStorage.getItem("zic.advanced") === "1");
+// The settings, before anything can be typed, and the texts not valid this tab kept: their
+// fields are in Advanced settings, opened to show them.
+const keptTexts = isObject(fromTab.texts) ? fromTab.texts : {};
+showControls(settings, keptTexts);
+openAdvanced(readStore(shared, "zic.advanced") === "1" || Object.keys(keptTexts).some((id) => id !== "prompt"));
 $("advToggle").onclick = () => openAdvanced($("advanced").hidden);
 $("budgetLine").onclick = () => {
   openAdvanced(true);
