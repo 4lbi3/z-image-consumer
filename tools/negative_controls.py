@@ -1117,17 +1117,27 @@ MUTATIONS = [
      "                raise\n",
      "                self.lossless_refused = f\"their decoder's check failed ({error_line(error)})\"\n"
      "                return self.lossless\n", "tests.test_held_ram.LosslessCheckedAtStart"),
-    ("X7-E21 a GPU out of memory at the decoder's check raised", "zimage_consumer/engine.py",
-     "            except torch.OutOfMemoryError:\n                self.lossless_refused = (",
-     "            except ImportError:\n                self.lossless_refused = (",
+    ("X7-E21 the driver's out of memory at the decoder's check raised", "zimage_consumer/engine.py",
+     " or \"out of memory\" in str(e).lower() for e in chain):\n", " for e in chain):\n",
      "tests.test_held_ram.LosslessCheckedAtStart"),
     ("X7-E22 the decoder's failed check raised without a reason", "zimage_consumer/engine.py",
      "                self.lossless_refused = f\"their decoder's check failed ({error_line(error)})\"\n",
      "", "tests.test_held_ram.LosslessCheckedAtStart"),
     ("X7-E23 the RAM lowered said only when the RAM refuses", "zimage_consumer/engine.py",
-     "            if room >= asked:\n                raise\n",
-     "            if room >= asked or \"ram_GiB\" not in refused.needs:\n                raise\n",
+     "            if room >= asked or not {\"ram_GiB\", \"vram_GiB\"} & set(refused.needs):\n",
+     "            if room >= asked or \"ram_GiB\" not in refused.needs:\n",
      "tests.test_held_ram.OneAdmission"),
+    ("X7-E24 a CUDA error wrapped by the decoder's compile taken for a decoder that does not work",
+     "zimage_consumer/engine.py",
+     "    if any(not isinstance(e, CodecUnavailable) and str(e).startswith(\"CUDA error\") for e in chain):\n",
+     "    if False:\n", "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X7-E25 an earlier refusal of the decoder kept at a refresh", "zimage_consumer/engine.py",
+     "        if pending is not None:  # checked again (prepare_decoders): an earlier refusal no longer stands\n"
+     "            self.lossless_refused = None\n", "",
+     "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X7-E26 every refusal after the RAM was lowered said as the RAM's", "zimage_consumer/engine.py",
+     "            if room >= asked or not {\"ram_GiB\", \"vram_GiB\"} & set(refused.needs):\n",
+     "            if room >= asked:\n", "tests.test_held_ram.OneAdmission"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

@@ -58,6 +58,27 @@ class Cancelled(Exception):
     """The image was stopped between two denoising steps."""
 
 
+def decoder_failure(error):
+    """What a failure of the compressed weights' decoder check (``compress.kernel``) is,
+    from the error and the errors it came from (``__cause__``, ``__context__``):
+    "memory" when one of them is the GPU out of memory (``torch.OutOfMemoryError``, or the
+    driver's "out of memory" as a RuntimeError: PyTorch loads the decoder's module lazily),
+    else None when one is a CUDA error (the context is no longer usable: raised, even
+    wrapped by ``compress._compile`` in ``CodecUnavailable``), else "decoder" for a
+    decoder that does not work here (``compress.CodecUnavailable``), else None (raised)."""
+    from .compress import CodecUnavailable
+    chain, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        chain.append(error)
+        error = error.__cause__ or error.__context__
+    if any(isinstance(e, torch.OutOfMemoryError) or "out of memory" in str(e).lower() for e in chain):
+        return "memory"
+    if any(not isinstance(e, CodecUnavailable) and str(e).startswith("CUDA error") for e in chain):
+        return None
+    return "decoder" if isinstance(chain[0], CodecUnavailable) else None
+
+
 def error_line(error, limit=300):
     """An error in one line for the page: its type and its first line, with the error it
     wraps when it says only that another was raised (dynamo's ``BackendCompilerFailed``:
@@ -345,6 +366,8 @@ class Engine:
         # Swapped together: plans may be asked for from other threads.
         self.inventory, self.fp8, self.lossless, self.convrot = inventory, fp8, lossless, convrot
         self.lossless_pending = pending
+        if pending is not None:  # checked again (prepare_decoders): an earlier refusal no longer stands
+            self.lossless_refused = None
         triton = self.triton_ready() and self.convrot_error is None
         # Compressed weights are allowed only while offered: a DF11-only install whose decoder
         # is pending or refused has no exact transformer (``missing`` says why).
@@ -787,10 +810,11 @@ class Engine:
         (``App.refresh_engine``). Holds the engine's lock. Returns the offered inventory.
 
         A decoder that does not work here (``compress.CodecUnavailable``) and a GPU out of
-        memory are refusals (``lossless_refused``, which ``missing`` says): the compressed
-        weights are held back, and checked again at the next refresh of the models (each
-        refresh reads them as pending again). Any other error (a CUDA error, which leaves
-        the context unusable) is raised, the weights refused with it. Before the fresh
+        memory, in whatever form it comes (``decoder_failure``), are refusals
+        (``lossless_refused``, which ``missing`` says): the compressed weights are held
+        back, and checked again at the next refresh of the models (each refresh reads them
+        as pending again). Any other error (a CUDA error, which leaves the context
+        unusable) is raised, the weights refused with it. Before the fresh
         review of external review 7 every error was a refusal: a GPU out of memory for a
         moment at start refused DF11 under the words of a decoder that does not work, and
         a broken context went unsaid."""
@@ -803,14 +827,15 @@ class Engine:
                 return self.lossless
             try:
                 compress.kernel()
-            except compress.CodecUnavailable as error:  # the bf16 weights still work
-                self.lossless_refused = f"their decoder does not work here ({error})"
-                return self.lossless
-            except torch.OutOfMemoryError:
-                self.lossless_refused = ("the GPU was out of memory when their decoder was checked; it is checked "
-                                         "again when the models change (Models), or at the next start")
-                return self.lossless
             except BaseException as error:
+                kind = decoder_failure(error)
+                if kind == "memory":
+                    self.lossless_refused = ("the GPU was out of memory when their decoder was checked; it is "
+                                             "checked again when the models change (Models), or at the next start")
+                    return self.lossless
+                if kind == "decoder":  # the bf16 weights still work
+                    self.lossless_refused = f"their decoder does not work here ({error})"
+                    return self.lossless
                 self.lossless_refused = f"their decoder's check failed ({error_line(error)})"
                 raise
             self._codec_ok, self.lossless_refused = True, None
@@ -963,10 +988,11 @@ class Engine:
         try:
             return self.plan_budgets(requests, replacing=replacing, max_group=max_group)
         except budget.Infeasible as refused:
-            if room >= asked:
+            if room >= asked or not {"ram_GiB", "vram_GiB"} & set(refused.needs):
                 raise
-            # Planned at the room: every refusal of that plan says so, whatever it is about
-            # (the VRAM at the smaller cache too: a fresh review of external review 7).
+            # Planned at the room: every refusal of that plan for memory says so, the VRAM at
+            # the smaller cache too (a fresh review of external review 7); one for something
+            # else (the models, a group) keeps its own reason.
             raise budget.Infeasible(f"RAM: {asked:g} GiB asked, {room:.1f} GiB are free for this process now "
                                     f"(other programs hold the rest), so it was planned at {room:.1f} GiB; "
                                     f"{refused.reason}", {**refused.needs, "ram_free_GiB": room}) from refused

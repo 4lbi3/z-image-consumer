@@ -947,7 +947,7 @@ class LosslessCheckedAtStart(unittest.TestCase):
     def test_a_plan_never_compiles_the_decoder(self):
         from zimage_consumer import compress
         engine = self.engine()
-        # Counted, not raised: a decoder's error is caught as "does not work here".
+        # Counted, not raised: a raised error would be the check's failure, not the plan's.
         with mock.patch.object(compress, "kernel", mock.Mock()) as kernel, self.installed():
             plan = self.plan(engine)
             with self.assertRaises(budget.Infeasible):  # App.minimum's probe
@@ -1004,36 +1004,58 @@ class LosslessCheckedAtStart(unittest.TestCase):
         with mock.patch.object(compress, "kernel", kernel):
             engine.prepare_decoders()
 
+    @staticmethod
+    def wrapped(cause):
+        """``cause`` as ``compress._compile`` raises it: inside ``CodecUnavailable``."""
+        from zimage_consumer import compress
+        error = compress.CodecUnavailable("the decoder did not compile with NVRTC (test)")
+        error.__cause__ = cause
+        return error
+
+    def out_of_memory(self):
+        """The GPU out of memory as the check can meet it: PyTorch's error, the driver's
+        as a RuntimeError (the decoder's module loads lazily), either wrapped by
+        ``compress._compile``."""
+        import torch
+        return (torch.OutOfMemoryError("CUDA out of memory (test)"), RuntimeError("CUDA error: out of memory (test)"),
+                self.wrapped(torch.OutOfMemoryError("CUDA out of memory (test)")),
+                self.wrapped(RuntimeError("CUDA driver error: out of memory (test)")))
+
     def test_a_gpu_out_of_memory_is_a_refusal_checked_again_at_the_next_refresh(self):
         # A review of the merged fixes of external review 7: every error was a refusal, in
         # the words of a decoder that does not work. Out of memory is the moment's: refused,
         # said so, and checked again once the models are refreshed.
-        import torch
         from zimage_consumer import compress
-        self.DIT = {"lossless"}  # DF11 alone: exact depends on it
-        engine = self.engine()
-        self.check_failing(engine, torch.OutOfMemoryError("CUDA out of memory (test)"))
-        self.assertIsNone(engine.lossless)
-        self.assertNotIn("lossless", engine.allowed["dit"])
-        with self.assertRaises(budget.Infeasible) as refused:
-            self.plan(engine)
-        self.assertIn("out of memory", str(refused.exception))
-        self.assertNotIn("does not work here", str(refused.exception))
-        with self.installed():
-            engine.refresh_weights()  # the next refresh: pending again, and checked
-            self.assertIsNotNone(engine.lossless_pending)
-            with mock.patch.object(compress, "kernel", lambda: None):
-                engine.prepare_decoders()
-        self.assertIsNotNone(engine.lossless)
-        self.assertIsNone(engine.lossless_refused)
-        self.assertTrue(engine.mode_ready("exact"))
+        for error in self.out_of_memory():
+            with self.subTest(error=repr(error)):
+                self.DIT = {"lossless"}  # DF11 alone: exact depends on it
+                engine = self.engine()
+                self.check_failing(engine, error)
+                self.assertIsNone(engine.lossless)
+                self.assertNotIn("lossless", engine.allowed["dit"])
+                with self.assertRaises(budget.Infeasible) as refused:
+                    self.plan(engine)
+                self.assertIn("out of memory", str(refused.exception))
+                self.assertNotIn("does not work here", str(refused.exception))
+                with self.installed():
+                    engine.refresh_weights()  # the next refresh: pending again, the old reason gone
+                    self.assertIsNotNone(engine.lossless_pending)
+                    with self.assertRaises(budget.Infeasible) as pending:
+                        self.plan(engine)
+                    self.assertIn("checked when the GPU is free", str(pending.exception))
+                    with mock.patch.object(compress, "kernel", lambda: None):
+                        engine.prepare_decoders()
+                self.assertIsNotNone(engine.lossless)
+                self.assertIsNone(engine.lossless_refused)
+                self.assertTrue(engine.mode_ready("exact"))
 
     def test_another_error_is_raised_and_said(self):
         # A CUDA error leaves the context unusable: raised, not taken for a decoder that
         # does not work; the weights are refused with it.
         for error in (RuntimeError("CUDA error: an illegal memory access was encountered (test)"),
+                      self.wrapped(RuntimeError("CUDA error: unspecified launch failure (test)")),
                       ValueError("a bug (test)")):
-            with self.subTest(error=type(error).__name__):
+            with self.subTest(error=repr(error)):
                 self.DIT = {"lossless"}
                 engine = self.engine()
                 with self.assertRaises(type(error)):
@@ -1542,15 +1564,17 @@ class OneAdmission(GateCase):
         self.assertEqual(found["group"][0], "plan")
         self.assertLessEqual(image["memory"]["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, 4.5 * GiB)
 
-    def refusing_the_vram(self, engine):
-        """``plan_budgets`` refusing the request's own budgets for the VRAM (as a smaller
-        RAM cache that streams more can), not ``App.minimum``'s probes."""
+    def refusing_the_vram(self, engine, reason="VRAM: 5.5 GiB is not enough at this RAM cache (test)",
+                          needs=None):
+        """``plan_budgets`` refusing every plan at 5.5 GiB of VRAM (as a smaller RAM cache
+        that streams more can): the request's own budgets, and ``App.minimum``'s RAM probe,
+        which goes on to its next probe."""
         real = engine.plan_budgets
-        reason = "VRAM: 5.5 GiB is not enough at this RAM cache (test)"
+        needs = needs or {"vram_GiB": 6.5}
 
         def plan_budgets(requests, **kwargs):
             if requests[0].vram_gib == 5.5:
-                raise budget.Infeasible(reason, {"vram_GiB": 6.5})
+                raise budget.Infeasible(reason, dict(needs))
             return real(requests, **kwargs)
 
         engine.plan_budgets = plan_budgets
@@ -1570,6 +1594,15 @@ class OneAdmission(GateCase):
                 self.assertIn(reason, found[path][1])
         self.assertEqual(self.refused.needs["vram_GiB"], 6.5)
         self.assertEqual(self.refused.needs["ram_free_GiB"], 4.5)
+
+    def test_a_refusal_for_something_else_keeps_its_reason(self):
+        # Not about memory (a ConvRot group, the models): the RAM lowered is not its reason.
+        engine = self.engine(2.0, room=4.5)
+        reason = self.refusing_the_vram(engine, "one image at a time with ConvRot (test)", {"images": 1})
+        found = self.answers(engine)
+        for path in ("page", "command line", "group", "image"):
+            with self.subTest(path):
+                self.assertEqual(found[path], ("refused", reason))
 
     def test_a_refusal_with_room_says_only_its_reason(self):
         engine = self.engine(2.0)  # the RAM asked is there: nothing lowered
