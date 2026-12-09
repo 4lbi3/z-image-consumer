@@ -47,7 +47,7 @@ class Element {
 
 // One page: its elements, storage, server and script, made again by load().
 let elements, storage, documentListeners, context, events;
-let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded;
+let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 
 function newPage() {
   elements = new Map();
@@ -67,11 +67,15 @@ function newPage() {
   }
   documentListeners = {};
   storage = new Map();
-  held = { plan: false, defaults: false };
+  held = { plan: false, defaults: false, compare: false, info: false };
   pending = [];  // [{kind, body, release}] held answers, oldest first
   posts = [];  // the bodies of /api/generate, with how they were sent and what was wrong
   requests = [];  // every /api/plan body of the page's own plans
-  way = null; modelsState = null; reloaded = 0;
+  way = null; modelsState = null; reloaded = 0; historyItems = []; reads = 0; refuse = null;
+  // What the user typed or chose last, by the request's keys: what every request sent must
+  // carry (INVALID: a value that must stop Generate). Kept by the user's actions below.
+  typed = {};
+  texts = {};  // the text typed into each field, as typed
   const document = {
     getElementById(id) { if (!elements.has(id)) throw new Error(`no element #${id}`); return elements.get(id); },
     createElement(tag) { return new Element(tag); },
@@ -79,9 +83,12 @@ function newPage() {
   };
   const localStorage = { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, String(v)) };
   class EventSource { constructor() { this.onmessage = null; events = this; } }
+  // The page's timers run FAST times faster, the harness's waits too (settle): their order is
+  // the same, the tables take a fifth of the time.
   context = vm.createContext({
     document, localStorage, fetch, EventSource, console, performance,
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    setTimeout: (fn, ms, ...args) => setTimeout(fn, (ms || 0) / FAST, ...args), clearTimeout,
+    setInterval: (fn, ms, ...args) => setInterval(fn, (ms || 0) / FAST, ...args), clearInterval,
     navigator: {}, location: { reload() { reloaded++; } },
   });
 }
@@ -90,11 +97,14 @@ function newPage() {
 const INPUTS = ["prompt", "width", "height", "mode", "vram_gib", "ram_gib"];
 
 // What is wrong with sending `body` now: Generate's rule, checked from outside the page. The
-// plan on screen must answer exactly these inputs, fit, and nothing may be on its way.
+// plan on screen must answer exactly these inputs, fit, and nothing that can change the
+// request or its admission may be on its way (the comparison with Fastest may: it only offers
+// a shortcut). Every field must be what the user typed, never a value drawn over it.
 function wrong(body) {
   const shown = run("plan");
   const problems = [];
-  if (pending.length) problems.push(`${pending.length} answer(s) still on their way`);
+  const own = pending.filter((p) => p.kind !== "compare");
+  if (own.length) problems.push(`${own.length} answer(s) still on their way`);
   const timer = run("planTimer");  // Node's own record of the timer: fired or cleared, it is destroyed
   if (timer && !timer._destroyed) problems.push("a plan still to be asked");
   if (!shown) problems.push("no plan");
@@ -102,35 +112,61 @@ function wrong(body) {
     if (!shown.ok) problems.push("the plan refused it");
     for (const k of INPUTS) if (shown.asked[k] !== body[k]) problems.push(`${k}: sent ${body[k]}, planned ${shown.asked[k]}`);
   }
+  for (const [key, value] of Object.entries(typed)) {
+    if (value === INVALID) problems.push(`${key}: sent ${body[key]}, while the ${key} typed is not valid`);
+    else if (body[key] !== value) problems.push(`${key}: sent ${body[key]}, typed ${value}`);
+  }
   // The seed is no input of the plan: it must be the one on screen.
   if (body.seed !== elements.get("seed").value) problems.push(`seed: sent ${body.seed}, shown ${elements.get("seed").value}`);
   return problems;
 }
 
+// What a field's text gives, by the page's documented rules (not its code): a size is a
+// multiple of 16 from 256 to 2048, a seed a whole number from 0 to 2^63 - 1.
+const INVALID = "(not valid)";
+function typedValue(id, text) {
+  if (id === "seed") return /^[0-9]{1,19}$/.test(text.trim()) && BigInt(text.trim()) < 2n ** 63n ? BigInt(text.trim()).toString() : INVALID;
+  const n = text.trim() === "" ? NaN : Number(text);
+  return Number.isInteger(n) && n % 16 === 0 && n >= 256 && n <= 2048 ? n : INVALID;
+}
+
 function respond(data) { return { ok: true, statusText: "OK", json: async () => data }; }
+function failure(error) { return { ok: false, statusText: "Error", json: async () => ({ error }) }; }
 function fetch(path, options = {}) {
   const body = options.body ? JSON.parse(options.body) : undefined;
-  if (path === "/api/info") return Promise.resolve(respond(serverInfo));
-  if (path === "/api/history") return Promise.resolve(respond([]));
+  if (path === "/api/info") {
+    if (!held.info) return Promise.resolve(respond(serverInfo));
+    return new Promise((resolve) => pending.push({ kind: "info", body, release: () => resolve(respond(serverInfo)) }));
+  }
+  if (path === "/api/history") return Promise.resolve(respond(historyItems));
   if (path === "/api/models") return Promise.resolve(respond(JSON.parse(JSON.stringify(modelsState))));
-  if (path === "/api/generate") { posts.push({ ...body, way, wrong: wrong(body) }); return Promise.resolve(respond({ id: posts.length })); }
+  if (path === "/api/generate") {
+    if (refuse) return Promise.resolve(failure(refuse));  // the server refused it: no image
+    posts.push({ ...body, way, wrong: wrong(body) });
+    // "New random seed for each image": the seed typed is sent once; the page draws the next.
+    if (run("settings.newSeed")) delete typed.seed;
+    return Promise.resolve(respond({ id: posts.length }));
+  }
   if (path === "/api/plan" || path === "/api/defaults") {
-    const kind = path === "/api/plan" ? "plan" : "defaults";
     // The page's own plans ask with the budget on screen; the comparison with Fastest
-    // (compareFastest) with another: answered at once, it is no plan of these inputs.
-    const own = kind === "defaults" || run("[settings.vram, settings.ram]").join() === [body.vram_gib, body.ram_gib].join();
-    if (kind === "plan" && own) requests.push(body);
+    // (compareFastest) with another: no plan of these inputs, held only when held.compare.
+    const own = path === "/api/defaults" || run("[settings.vram, settings.ram]").join() === [body.vram_gib, body.ram_gib].join();
+    const kind = path === "/api/defaults" ? "defaults" : own ? "plan" : "compare";
+    if (kind === "plan") requests.push(body);
+    if (kind === "defaults") reads++;
     const free = { ...defaults };  // the free memory when it was asked
-    const answer = () => respond(kind === "plan" ? { ...planFor(body), asked: body } : free);
-    if (!held[kind] || !own) return Promise.resolve(answer());
-    return new Promise((resolve) => pending.push({ kind, body, release: () => resolve(answer()) }));
+    const answer = () => respond(kind === "defaults" ? free : { ...planFor(body), asked: body });
+    if (!held[kind]) return Promise.resolve(answer());
+    // release(error): the answer fails with that error.
+    return new Promise((resolve) => pending.push({ kind, body, release: (error) => resolve(error ? failure(error) : answer()) }));
   }
   return Promise.reject(new Error(`unexpected ${path}`));
 }
 
 const run = (code) => vm.runInContext(code, context);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = () => sleep(250);  // the plan's debounce (120 ms) and the answers' microtasks
+const FAST = 5;
+const settle = () => sleep(250 / FAST);  // the plan's debounce (120 ms, at FAST) and the answers' microtasks
 
 // ---- what the page shows, and what the user does -----------------------------------------
 function find(node, test) {
@@ -144,13 +180,40 @@ const page = {
   get estimate() { return elements.get("estimate").textContent; },
   get budget() { return run("({ preset: settings.preset, vram: settings.vram, ram: settings.ram })"); },
   stored() { return storage.get("zic.settings") ?? null; },
-  preset(name) { elements.get("presets").children.find((b) => b.dataset.preset === name).onclick(); },
+  // The user's actions, as a browser delivers them; each notes what the user chose (typed).
+  preset(name) {
+    delete typed.vram_gib; delete typed.ram_gib;  // the preset's budget, checked by the rows' `want`
+    elements.get("presets").children.find((b) => b.dataset.preset === name).onclick();
+  },
+  // Text typed into the width, the height or the seed: no event until the field is left.
+  fill(id, text) { elements.get(id).value = text; texts[id] = text; typed[id] = typedValue(id, text); },
+  leave(id) { const field = elements.get(id); field.listeners.change({ target: field }); },
+  slide(id, value) {
+    const slider = elements.get(id); slider.value = String(value);
+    typed[`${id}_gib`] = +(+value).toFixed(1);
+    slider.listeners.input({ target: slider });
+  },
+  mode(name) { typed.mode = name; elements.get("mode").children.find((b) => b.dataset.mode === name).onclick(); },
+  size(width) {
+    const chip = find(elements.get("sizes"), (n) => n.dataset.w === width);
+    typed.width = chip.dataset.w; typed.height = chip.dataset.h;
+    chip.onclick();
+  },
+  check(on) { const box = elements.get("newSeed"); box.checked = on; box.onchange({ target: box }); },
+  fix() { delete typed.vram_gib; delete typed.ram_gib; find(elements.get("estimate"), (n) => n.tagName === "button").onclick(); },
+  // "Use these settings" of the image shown: its request is what the user chose.
+  restore() {
+    const button = find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Use these settings");
+    const r = historyItems.find((h) => h.file === run("selected")).metadata.request;
+    typed = { prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram_gib: r.vram_gib, ram_gib: r.ram_gib };
+    button.onclick();
+  },
   // A browser sends no click to a disabled button: Ctrl+Enter has only generate()'s own guard.
   click() { way = "button"; const b = elements.get("generate"); if (!b.disabled) b.onclick(); },
   ctrlEnter() { way = "keys"; for (const fn of documentListeners.keydown || []) fn({ key: "Enter", ctrlKey: true, metaKey: false, preventDefault() {} }); },
   // Both ways of generating, now: what each sent is in `posts`.
   tryGenerate() { page.click(); page.ctrlEnter(); },
-  type(text) { elements.get("prompt").listeners.input({ target: { value: text } }); },
+  type(text) { const prompt = elements.get("prompt"); prompt.value = text; typed.prompt = text; prompt.listeners.input({ target: prompt }); },
   snapshot(label) {
     return { label, disabled: page.generateDisabled, estimate: page.estimate, ...page.budget, posts: posts.length };
   },
@@ -183,8 +246,19 @@ const info = (over = {}) => ({ sizes: [{ label: "1024²", width: 1024, height: 1
                                 modes: {}, setup: false, device: "GPU", machine: "laptop", defaults: LAPTOP,
                                 fp8_available: false, lossless_available: false, convrot_available: false, ...over });
 
-async function load(settings, over) {
+// The page loaded again in the same tab (location.reload()): the same storage, server and
+// history, a new document and script. What the user typed is still what they meant.
+async function reopen() {
+  const kept = { storage, typed, texts, historyItems, posts, serverInfo };
   newPage();
+  ({ storage, typed, texts, historyItems, posts, serverInfo } = kept);
+  run(source);
+  await settle();
+}
+
+async function load(settings, over, shots = []) {
+  newPage();
+  historyItems = shots;
   if (settings) storage.set("zic.settings", JSON.stringify(settings));
   serverInfo = info(over); defaults = serverInfo.defaults; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
   run(source);
@@ -196,6 +270,20 @@ const LONG_PROMPT = "a red fox in fresh snow, ".repeat(12);
 const CUSTOM = { ...SAVED, preset: "custom", vram: 3, ram: 4 };
 const IDLE = { engine: true, ready: true, warming: false, current: null, queue: [], recent: [] };
 const event = (state) => events.onmessage({ data: JSON.stringify(state) });
+// An image of the history, made with `request` ("Use these settings" puts it back).
+const FOX = { prompt: SAVED.prompt, width: 1024, height: 1024, seed: "42", mode: "exact", vram_gib: 3, ram_gib: 4 };
+const LIGHTHOUSE = { prompt: "a lighthouse in fog", width: 768, height: 1024, seed: "99", mode: "performance", vram_gib: 3.5, ram_gib: 5 };
+const shot = (request, file = "zic-1.png") => ({ file, metadata: {
+  request, exact: request.mode === "exact", profile: { dit: "bf16", text: "bf16", decode: "full", step_cache: [] },
+  seconds: { total: 30 }, predicted_seconds: 30, pixels_sha256: "0".repeat(64) } });
+// The Models panel of a server with everything installed: drawn by the page (renderModels).
+const MODELS_IDLE = {
+  current: null, queue: [], recent: [], free_bytes: 1e11, profile: true, compile: null,
+  engine: { ready: true, building: false, error: null },
+  packs: Object.fromEntries(["exact", "performance"].map((name) => [name, {
+    title: name, ready: true, plan: [], download_bytes: 0, peak_bytes: 0, disk_bytes: 0, extras: [] }])),
+  components: [], triton: { state: "available", pin: null, torch: "2.9", problem: null },
+};
 
 // Every input of the page, each a way to change what Generate would send. `start`: the
 // settings saved before the page loads; `before`: the server changed meanwhile; `act`: the
@@ -205,16 +293,12 @@ const INPUT_ROWS = [
     want: { prompt: "a grey wolf at dusk", vram_gib: 3, ram_gib: 4 } },
   { name: "a long prompt that no longer fits", start: { ...CUSTOM, vram: 2.5 }, act: () => page.type(LONG_PROMPT),
     want: { sent: false } },
-  { name: "the width", start: CUSTOM, act: () => { const w = elements.get("width"); w.value = "768"; w.listeners.change({ target: w }); },
+  { name: "the width", start: CUSTOM, act: () => { page.fill("width", "768"); page.leave("width"); },
     want: { width: 768, height: 1024 } },
-  { name: "a size", start: CUSTOM, act: () => find(elements.get("sizes"), (n) => n.dataset.w === 768).onclick(),
-    want: { width: 768, height: 768 } },
-  { name: "the mode", start: CUSTOM, act: () => elements.get("mode").children.find((b) => b.dataset.mode === "performance").onclick(),
-    want: { mode: "performance" } },
-  { name: "the VRAM slider", start: CUSTOM, act: () => elements.get("vram").listeners.input({ target: { value: "4.2" } }),
-    want: { vram_gib: 4.2, ram_gib: 4 } },
-  { name: "the RAM slider", start: CUSTOM, act: () => elements.get("ram").listeners.input({ target: { value: "6.5" } }),
-    want: { vram_gib: 3, ram_gib: 6.5 } },
+  { name: "a size", start: CUSTOM, act: () => page.size(768), want: { width: 768, height: 768 } },
+  { name: "the mode", start: CUSTOM, act: () => page.mode("performance"), want: { mode: "performance" } },
+  { name: "the VRAM slider", start: CUSTOM, act: () => page.slide("vram", "4.2"), want: { vram_gib: 4.2, ram_gib: 4 } },
+  { name: "the RAM slider", start: CUSTOM, act: () => page.slide("ram", "6.5"), want: { vram_gib: 3, ram_gib: 6.5 } },
   { name: "Fastest", start: CUSTOM, act: () => page.preset("fastest"), want: { vram_gib: 5.5, ram_gib: 7.5, preset: "fastest" } },
   { name: "Balanced", start: CUSTOM, act: () => page.preset("balanced"), want: { vram_gib: 4, ram_gib: 6, preset: "balanced" } },
   { name: "Lightest", start: { ...CUSTOM, vram: 5.5, ram: 14 }, act: () => page.preset("lightest"),
@@ -231,11 +315,11 @@ const INPUT_ROWS = [
   { name: "Custom while Fastest reads the free memory", start: CUSTOM, act: () => { page.preset("fastest"); page.preset("custom"); },
     want: { vram_gib: 3, ram_gib: 4, preset: "custom" } },
   { name: "the RAM slider while Fastest reads the free memory", start: CUSTOM,
-    act: () => { page.preset("fastest"); elements.get("ram").listeners.input({ target: { value: "3.5" } }); },
+    act: () => { page.preset("fastest"); page.slide("ram", "3.5"); },
     want: { vram_gib: 3, ram_gib: 3.5, preset: "custom" } },
-  { name: "a width typed, its field not left", start: CUSTOM, act: () => { elements.get("width").value = "768"; },
+  { name: "a width typed, its field not left", start: CUSTOM, act: () => page.fill("width", "768"),
     want: { width: 768, height: 1024 } },
-  { name: "a seed typed, its field not left", start: CUSTOM, act: () => { elements.get("seed").value = "7"; },
+  { name: "a seed typed, its field not left", start: CUSTOM, act: () => page.fill("seed", "7"),
     want: { seed: "7", vram_gib: 3, ram_gib: 4 } },
   { name: "Fastest chosen twice, its reads crossed", start: CUSTOM,
     act: () => { page.preset("fastest"); defaults = { ...LAPTOP, vram_gib: 3, ram_gib: 5 }; page.preset("fastest"); },
@@ -247,13 +331,28 @@ const INPUT_ROWS = [
       event({ ...IDLE, recent: [{ id: 1, status: "refused", error: "needs 3.4 GiB of VRAM" }] });
     }, want: { sent: false } },
   { name: "a size that Lightest follows", start: { ...SAVED, preset: "lightest", vram: 2.1, ram: 3.5 },
-    act: () => find(elements.get("sizes"), (n) => n.dataset.w === 768).onclick(),
+    act: () => page.size(768),
     want: { width: 768, height: 768, vram_gib: 1.9, ram_gib: 2.5, preset: "lightest" } },
-  { name: "the refusal's fix", start: { ...CUSTOM, vram: 1.9 },
-    act: () => find(elements.get("estimate"), (n) => n.tagName === "button").onclick(),
+  { name: "the refusal's fix", start: { ...CUSTOM, vram: 1.9 }, act: () => page.fix(),
     want: { vram_gib: 2.1, ram_gib: 4, preset: "custom" } },
   { name: "the warm-up over (the same inputs planned again)", start: CUSTOM,
     act: () => event(IDLE), want: { vram_gib: 3, ram_gib: 4 } },
+  // External review 7, P2-1: every budget replaced drops a preset's read still on its way.
+  { name: "Use these settings", start: CUSTOM, shots: [shot(LIGHTHOUSE)], act: () => page.restore(),
+    want: { ...LIGHTHOUSE, preset: "custom" } },
+  { name: "Use these settings while Fastest reads the free memory (the same preset)", start: CUSTOM,
+    shots: [shot({ ...FOX, vram_gib: 5.5, ram_gib: 7.5 })],  // Fastest's budget when the page loaded
+    act: () => { defaults = { ...LAPTOP, ram_gib: 10.5 }; page.preset("fastest"); page.restore(); },
+    want: { vram_gib: 5.5, ram_gib: 7.5, preset: "fastest" } },
+  { name: "Use these settings while Fastest reads the free memory (Custom)", start: CUSTOM, shots: [shot(LIGHTHOUSE)],
+    act: () => { defaults = { ...LAPTOP, ram_gib: 10.5 }; page.preset("fastest"); page.restore(); },
+    want: { ...LIGHTHOUSE, preset: "custom" } },
+  { name: "Lightest while Fastest reads the free memory", start: CUSTOM,
+    act: () => { page.preset("fastest"); page.preset("lightest"); }, want: { vram_gib: 2.1, ram_gib: 3.5, preset: "lightest" } },
+  { name: "Balanced while Fastest reads the free memory", start: CUSTOM,
+    act: () => { page.preset("fastest"); page.preset("balanced"); }, want: { vram_gib: 4, ram_gib: 6, preset: "balanced" } },
+  { name: "the VRAM slider while Balanced reads the free memory", start: CUSTOM,
+    act: () => { page.preset("balanced"); page.slide("vram", "2.5"); }, want: { vram_gib: 2.5, ram_gib: 4, preset: "custom" } },
 ];
 
 // One input, its answers held. "late": released oldest first. "crossed": the prompt typed
@@ -263,7 +362,7 @@ const INPUT_ROWS = [
 // checked against the plan on screen (`wrong`); once every answer has come, both are tried
 // again and must send `want`.
 async function inputCase(row, timing) {
-  await load(row.start);
+  await load(row.start, undefined, row.shots);
   if (row.before) { row.before(); await settle(); }
   held.plan = true; held.defaults = true;
   const steps = [];
@@ -291,7 +390,180 @@ async function inputCase(row, timing) {
            budget: page.budget, prompt: run("settings.prompt") };
 }
 
+// External review 7, P1: what the user typed is never drawn over, and Generate sends the
+// fields as they are, or nothing when one is not valid. Each edit (EDITS) is followed by
+// something that draws the page again (REDRAWS), its answers held or not, before Generate is
+// pressed; then both ways are tried at every step, the one each case names first.
+const EDITS = [
+  { name: "the prompt", edit: () => page.type("a grey wolf at dusk"), want: { every: { prompt: "a grey wolf at dusk" } } },
+  { name: "a seed", edit: () => page.fill("seed", "7"), want: { every: { seed: "7" } } },
+  { name: "the largest seed", edit: () => page.fill("seed", "9223372036854775807"), want: { every: { seed: "9223372036854775807" } } },
+  { name: "a seed, its field left", edit: () => { page.fill("seed", "7"); page.leave("seed"); }, want: { every: { seed: "7" } } },
+  { name: "a width", edit: () => page.fill("width", "768"), want: { every: { width: 768, height: 1024 } } },
+  { name: "a height", edit: () => page.fill("height", "640"), want: { every: { width: 1024, height: 640 } } },
+  { name: "a width, a height and a seed", edit: () => { page.fill("width", "512"); page.fill("height", "768"); page.fill("seed", "123"); },
+    want: { every: { width: 512, height: 768, seed: "123" } } },
+  { name: "the VRAM slider", edit: () => page.slide("vram", "4.2"), want: { every: { vram_gib: 4.2, ram_gib: 4 } } },
+  { name: "the RAM slider", edit: () => page.slide("ram", "6.5"), want: { every: { vram_gib: 3, ram_gib: 6.5 } } },
+  { name: "the mode", edit: () => page.mode("performance"), want: { every: { mode: "performance" } } },
+  { name: "the new-seed box", edit: () => page.check(true), newSeed: true },
+  { name: "the new-seed box, then a seed", edit: () => { page.check(true); page.fill("seed", "7"); }, newSeed: true,
+    want: { first: { seed: "7" } } },
+  { name: "a seed past 2^63 - 1", edit: () => page.fill("seed", "9223372036854775808"), invalid: "seed" },
+  { name: "a seed with a letter", edit: () => page.fill("seed", "7a"), invalid: "seed" },
+  { name: "a seed past 2^63 - 1, its field left", edit: () => { page.fill("seed", "9223372036854775808"); page.leave("seed"); }, invalid: "seed" },
+  { name: "a width off the grid of 16", edit: () => page.fill("width", "770"), invalid: "width" },
+  { name: "a height emptied, its field left", edit: () => { page.fill("height", ""); page.leave("height"); }, invalid: "height" },
+  { name: "a width and a seed not valid", edit: () => { page.fill("width", "768"); page.fill("seed", "-1"); }, invalid: "seed" },
+];
+const REDRAWS = [
+  // The reviewer's case: the prompt edited, its plan on the way, then the field typed; the
+  // plan's answer draws the page again.
+  { name: "a plan's answer", before: () => page.type("a red fox at dawn"), redraw: async () => {} },
+  { name: "a Models poll", redraw: async () => { await run("pollModels()"); } },
+  { name: "an image done", redraw: async () => { event({ ...IDLE, recent: [{ id: 1, status: "done", result: { file: "zic-1.png" } }] }); } },
+];
+
+async function typedCase(edit, redraw, timing, first) {
+  await load(CUSTOM, { models: false }, [shot(FOX)]);
+  modelsState = JSON.parse(JSON.stringify(MODELS_IDLE));
+  await run("pollModels()");  // the panel closed: polled every 5 s, drawn each time
+  event(IDLE);
+  if (timing === "held") { held.plan = true; held.defaults = true; }
+  if (redraw.before) redraw.before();
+  edit.edit();
+  // The page drawn again, the field not left and Generate not pressed yet; then every answer
+  // in, each drawing it again.
+  await redraw.redraw();
+  await settle();
+  for (const q of pending.splice(0)) q.release();
+  await settle();
+  const overwritten = Object.entries(texts).filter(([id, text]) => elements.get(id).value !== text).map(([id]) => id);
+  if (typed.prompt !== undefined && elements.get("prompt").value !== typed.prompt) overwritten.push("prompt");
+  for (const id of ["vram", "ram"])
+    if (typed[`${id}_gib`] !== undefined && +elements.get(id).value !== typed[`${id}_gib`]) overwritten.push(id);
+  if (edit.newSeed && elements.get("newSeed").checked !== true) overwritten.push("newSeed");
+  // Generate pressed both ways at every step, the one the case names first; the answers its
+  // new inputs ask for held or not, released one at a time.
+  const tryBoth = () => {
+    if (first === "keys") { page.ctrlEnter(); page.click(); } else { page.click(); page.ctrlEnter(); }
+  };
+  for (let round = 0; round < 20; round++) {
+    tryBoth();
+    await settle();
+    if (!pending.length) break;
+    pending.shift().release();
+  }
+  await settle();
+  const before = posts.length;
+  page.click(); page.ctrlEnter();
+  run("clearTimeout(modelsTimer)");
+  return { edit: edit.name, redraw: redraw.name, timing, first, invalid: edit.invalid || null, newSeed: Boolean(edit.newSeed),
+           posts, sent: posts.slice(before), overwritten, texts, toast: elements.get("toast").textContent, typed,
+           marked: edit.invalid ? elements.get(edit.invalid).classList.contains("invalid") : null };
+}
+
 const scenarios = {
+  async typed() {
+    const cases = [];
+    let n = 0;
+    for (const edit of EDITS) for (const redraw of REDRAWS) for (const timing of ["held", "at once"])
+      cases.push(await typedCase(edit, redraw, timing, n++ % 2 ? "keys" : "button"));
+    return { cases, edits: Object.fromEntries(EDITS.map((e) => [e.name, e.want || {}])) };
+  },
+  // External review 7, P2-11: Generate waits for what can change the request or its admission
+  // (the plans of these inputs, a preset's free memory), not for the comparison with Fastest,
+  // which only offers a shortcut. The comparison is held throughout.
+  async comparison() {
+    await load({ ...SAVED, preset: "balanced" });  // 4 / 6 GiB: Fastest's 5.5 / 7.5 is compared
+    held.plan = true; held.defaults = true; held.compare = true;
+    page.type("a grey wolf at dusk");
+    for (let round = 0; round < 20; round++) {
+      await settle();
+      const own = pending.find((q) => q.kind !== "compare");
+      if (!own) break;
+      pending.splice(pending.indexOf(own), 1); own.release();
+    }
+    await settle();
+    const comparisons = pending.filter((q) => q.kind === "compare").length;
+    let before = posts.length;
+    page.click(); page.ctrlEnter();
+    const sent = posts.slice(before);
+    for (const q of pending.splice(0)) q.release();
+    await settle();
+    before = posts.length;
+    page.click(); page.ctrlEnter();
+    return { comparisons, sent, after: posts.slice(before), budget: page.budget };
+  },
+  // The page loaded again (the events back after a loss, or the engine started) with a width
+  // and a seed typed and not left, the prompt typed, and maybe another tab's settings saved
+  // since: it comes back with what this tab had typed, and Generate sends it.
+  async reload() {
+    const cases = [];
+    for (const trigger of ["the events back", "the engine started"]) for (const tabs of [1, 2]) {
+      await load(CUSTOM);
+      event(IDLE);
+      await settle();
+      page.type("a grey wolf at dusk");
+      page.fill("width", "768"); page.fill("seed", "7");
+      if (tabs === 2) storage.set("zic.settings", JSON.stringify({ ...CUSTOM, prompt: "another tab's prompt", width: 512, seed: "99", vram: 2.5 }));
+      const before = reloaded;
+      if (trigger === "the events back") { events.onerror(); events.onopen(); }
+      else { event({ ...IDLE, engine: false }); event(IDLE); }
+      const again = reloaded > before;
+      if (again) await reopen();
+      const shown = Object.fromEntries(["prompt", "width", "height", "seed"].map((id) => [id, elements.get(id).value]));
+      const start = posts.length;
+      page.click(); page.ctrlEnter();
+      cases.push({ trigger, tabs, again, shown, budget: page.budget, sent: posts.slice(start) });
+    }
+    return { cases };
+  },
+  // Answers that fail. A preset's read fails: the budget on screen stays, under the preset it
+  // is. A request refused with the new-seed box on: the seed sent comes back to the field.
+  async failures() {
+    const seen = {};
+    await load(CUSTOM);  // 3 / 4 GiB: Custom
+    held.defaults = true;
+    page.preset("fastest"); page.preset("fastest");
+    await settle();
+    pending.shift().release(); await settle();  // the first read: no longer the last, dropped
+    pending.shift().release("no answer"); await settle();  // the last read fails
+    let start = posts.length; page.click(); page.ctrlEnter();
+    seen.crossed = { budget: page.budget, sent: posts.slice(start) };
+    await load({ ...SAVED, preset: "balanced" });  // 4 / 6 GiB: Balanced's
+    held.defaults = true;
+    page.preset("fastest"); await settle();
+    pending.shift().release("no answer"); await settle();
+    start = posts.length; page.click(); page.ctrlEnter();
+    seen.balanced = { budget: page.budget, sent: posts.slice(start) };
+    await load(CUSTOM);
+    page.check(true); page.fill("seed", "7");
+    refuse = "the queue is full";
+    page.ctrlEnter(); await settle();
+    seen.refused = { seed: elements.get("seed").value, toast: elements.get("toast").textContent, posts: posts.length };
+    refuse = null;
+    page.ctrlEnter(); await settle();
+    seen.refused.then = posts.map((p) => ({ seed: p.seed, wrong: p.wrong }));
+    return seen;
+  },
+  // A preset chosen before /api/info has answered: no read of the free memory is started
+  // (start() takes the preset's budget from /api/info), and nothing fails.
+  async early() {
+    newPage();
+    storage.set("zic.settings", JSON.stringify(CUSTOM));
+    serverInfo = info(); defaults = { ...LAPTOP, ram_gib: 10.5 }; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
+    held.info = true;
+    run(source);
+    await sleep(5);
+    page.preset("fastest");
+    await settle();
+    const readsBefore = reads;
+    for (const q of pending.splice(0)) q.release();
+    await settle();
+    page.click(); page.ctrlEnter();
+    return { readsBefore, reads, budget: page.budget, posts };
+  },
   // Every input × both timings: what each saw (tests/test_ui_page.py checks them).
   async inputs() {
     const cases = [];

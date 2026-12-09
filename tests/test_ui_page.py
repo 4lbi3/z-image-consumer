@@ -113,7 +113,7 @@ class Budgets(unittest.TestCase):
         self.assertIn("else if (!info.setup) // Custom", body)
         self.assertIn("if (!info.setup) save();", body)
         self.assertEqual(body.count("save()"), 1)
-        self.assertIn("if (previous && previous.engine === false && state.engine) { location.reload(); return; }",
+        self.assertIn("if (previous && previous.engine === false && state.engine) { reloadPage(); return; }",
                       function("onState"))
         self.assertEqual((server.SETUP_DEFAULTS["device_total_gib"], server.SETUP_DEFAULTS["ram_total_gib"]), (6.0, 16.0))
 
@@ -155,7 +155,7 @@ class Submission(unittest.TestCase):
                       function("planCurrent"))
         self.assertIn("return planCurrent() && plan.ok;", function("canGenerate"))
         self.assertRegex(function("generate"),
-                         r'^async function generate\(\) \{\s+commitFields\(\);\s+if \(!canGenerate\(\)\) return;')
+                         r'^async function generate\(\) \{\s+if \(!commitFields\(\)\) return;[^\n]*\n\s+if \(!canGenerate\(\)\) return;')
         self.assertIn('$("generate").onclick = generate;', script())
         self.assertIn("if (e.key === \"Enter\" && (e.ctrlKey || e.metaKey) && $(\"models\").hidden) "
                       "{ e.preventDefault(); generate(); }", script())
@@ -169,15 +169,43 @@ class Submission(unittest.TestCase):
         self.assertIn("if (replan) { inputsRev++; lightestRounds = 0; faster = null; }", change)
         self.assertIn("if (replan) schedulePlan(delay);", change)
         self.assertEqual(script().count("inputsRev++"), 1)
-        # The only inputs that do not replan: the seed and its checkbox (no plan depends on them).
-        unplanned = re.findall(r"change\(([^;]*), false\)", script())
-        self.assertTrue(unplanned)
-        for patch in unplanned:
-            self.assertRegex(patch, r"^\{ (seed|newSeed)\b[^,]*\}$")
+        # The only keys that do not replan, decided in change() from the patch: the seed and its
+        # checkbox (no plan depends on them). No caller passes a flag.
+        self.assertIn('const UNPLANNED = ["seed", "newSeed"];', script())
+        self.assertIn("const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));", change)
+        self.assertEqual(re.findall(r"change\([^;]*, (?:true|false)\)", script()), [])
         self.assertIn('$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));', script())
         choose = function("choosePreset")
         self.assertLess(choose.index("change({ preset: name });"), choose.index('if (name === "custom"'))
-        self.assertIn("change(patch, true, 0);", function("followLightest"))
+        self.assertIn("change(patch, 0);", function("followLightest"))
+
+    def test_only_change_writes_the_controls(self):
+        # External review 7, P1: render() wrote the saved width, height and seed back into their
+        # fields, over what was being typed, before Generate read them. The controls are written
+        # by showControls() alone, from change() (the keys it was given) and once at the start.
+        text = script()
+        self.assertEqual(re.findall(r"\.(?:value|checked) = ", text), [])
+        self.assertIn("if (control[property] !== value) control[property] = value;", function("showControls"))
+        self.assertNotIn("showControls", function("render"))
+        self.assertNotIn("control", function("render"))
+        callers = {name for name in re.findall(r"^\s*(?:async )?function (\w+)\(", text, re.M)
+                   if "showControls(" in function(name) and name != "showControls"}
+        self.assertEqual(callers, {"change", "start"})
+        self.assertIn("showControls(patch);", function("change"))
+        # Generate reads every field, and an invalid one stops it.
+        self.assertIn('for (const id of ["prompt", "width", "height", "seed"]) if (!commitField(id))', function("commitFields"))
+        self.assertIn("if (value === null) { toast(FIELD_ERRORS[id]); return false; }", function("commitField"))
+
+    def test_a_replaced_budget_drops_a_preset_read(self):
+        # External review 7, P2-1: only choosePreset advanced presetRead, so "Use these settings"
+        # left a Fastest read on its way entitled to raise the budget it restored. Every budget
+        # replaced goes through change(), which alone advances budgetRev.
+        self.assertEqual(script().count("budgetRev++"), 1)
+        self.assertIn('if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;', function("change"))
+        choose = re.sub(r"\s+", " ", function("choosePreset"))
+        self.assertIn("const read = budgetRev, mine = () => read === budgetRev;", choose)
+        self.assertLess(choose.index("change({ preset: name });"), choose.index("const read = budgetRev"))
+        self.assertIn('if (name === "custom" || name === "lightest" || !info) return;', choose)
 
     def test_an_older_answer_touches_nothing(self):
         update = re.sub(r"\s+", " ", function("updatePlan"))
@@ -259,6 +287,88 @@ class PageScript(unittest.TestCase):
                     self.assertEqual(post["prompt"], case["prompt"])
                     for key, value in want.items():
                         self.assertEqual(post[key], value, (key, post))
+
+    def test_what_is_typed_is_sent_or_stops_generate(self):
+        # External review 7, P1: a seed typed (or a width) and not left, the page drawn again
+        # (a plan's answer, a Models poll, an image done), then Generate: the old value was sent.
+        # Every edit x every redraw x answers held or not, each way of generating first in
+        # turn: nothing typed is drawn over, every request sent carries what was typed, and a
+        # field that is not valid sends nothing (it is said and marked).
+        seen = self.scenario("typed")
+        self.assertEqual(len(seen["cases"]), len(seen["edits"]) * 3 * 2)
+        for case in seen["cases"]:
+            want = seen["edits"][case["edit"]]
+            with self.subTest(edit=case["edit"], redraw=case["redraw"], timing=case["timing"], first=case["first"]):
+                self.assertEqual(case["overwritten"], [])
+                for post in case["posts"]:
+                    self.assertEqual(post["wrong"], [], post)
+                if case["invalid"]:
+                    self.assertEqual(case["posts"], [])
+                    self.assertTrue(case["marked"])
+                    self.assertTrue(case["toast"].startswith(f"The {case['invalid']} is "), case["toast"])
+                    continue
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+                for post in case["sent"]:
+                    for key, value in want.get("every", {}).items():
+                        self.assertEqual(post[key], value, (key, post))
+                for key, value in want.get("first", {}).items():
+                    self.assertEqual(case["posts"][0][key], value, (key, case["posts"][0]))
+                if case["newSeed"]:  # a new seed for each image
+                    seeds = [p["seed"] for p in case["posts"]]
+                    self.assertEqual(len(set(seeds)), len(seeds), seeds)
+
+    def test_generate_does_not_wait_for_the_comparison(self):
+        # External review 7, P2-11: the rule covers what can change the request or its
+        # admission. The comparison with Fastest only offers a shortcut: held throughout, it
+        # does not hold Generate, and its answer changes nothing sent.
+        seen = self.scenario("comparison")
+        self.assertGreaterEqual(seen["comparisons"], 1)
+        for sent in (seen["sent"], seen["after"]):
+            self.assertEqual([p["way"] for p in sent], ["button", "keys"])
+            for post in sent:
+                self.assertEqual(post["wrong"], [], post)
+                self.assertEqual((post["prompt"], post["vram_gib"], post["ram_gib"]), ("a grey wolf at dusk", 4, 6))
+        self.assertEqual(seen["budget"], {"preset": "balanced", "vram": 4, "ram": 6})
+
+    def test_a_preset_chosen_before_the_page_started(self):
+        # The page reads the free memory for a preset only once /api/info has answered; before,
+        # start() takes the preset's budget from it. Nothing read, nothing failed.
+        seen = self.scenario("early")
+        self.assertEqual((seen["readsBefore"], seen["reads"]), (0, 0))
+        self.assertEqual(seen["budget"], {"preset": "fastest", "vram": 5.5, "ram": 7.5})
+        self.assertEqual([p["way"] for p in seen["posts"]], ["button", "keys"])
+        for post in seen["posts"]:
+            self.assertEqual(post["wrong"], [], post)
+            self.assertEqual((post["vram_gib"], post["ram_gib"]), (5.5, 7.5))
+
+    def test_a_reload_keeps_what_this_tab_typed(self):
+        # The page loads again when its events come back or the engine starts. A width and a
+        # seed typed and not left were lost (the saved 1024 and 42 sent), and another tab's
+        # settings saved since were taken. reloadPage() takes the fields and saves this tab's.
+        for case in self.scenario("reload")["cases"]:
+            with self.subTest(trigger=case["trigger"], tabs=case["tabs"]):
+                self.assertTrue(case["again"])
+                self.assertEqual(case["shown"], {"prompt": "a grey wolf at dusk", "width": "768", "height": "1024", "seed": "7"})
+                self.assertEqual(case["budget"], {"preset": "custom", "vram": 3, "ram": 4})
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+                for post in case["sent"]:
+                    self.assertEqual(post["wrong"], [], post)
+                    self.assertEqual((post["width"], post["seed"]), (768, "7"))
+
+    def test_failed_answers(self):
+        seen = self.scenario("failures")
+        # Fastest chosen twice from Custom 3 / 4, the last read failed: the label said Fastest
+        # over the Custom budget. The budget on screen stays, under the preset it is.
+        self.assertEqual(seen["crossed"]["budget"], {"preset": "custom", "vram": 3, "ram": 4})
+        self.assertEqual(seen["balanced"]["budget"], {"preset": "balanced", "vram": 4, "ram": 6})
+        for case in (seen["crossed"], seen["balanced"]):
+            self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+            for post in case["sent"]:
+                self.assertEqual(post["wrong"], [], post)
+        # The new-seed box on, seed 7 typed, the request refused: 7 comes back, and is sent next.
+        refused = seen["refused"]
+        self.assertEqual((refused["seed"], refused["toast"], refused["posts"]), ("7", "the queue is full", 0))
+        self.assertEqual(refused["then"], [{"seed": "7", "wrong": []}])
 
     def test_a_models_task_plans_again(self):
         # Polls: busy, busy, idle (+1), idle, the engine's modes (+1), the compile (+1).

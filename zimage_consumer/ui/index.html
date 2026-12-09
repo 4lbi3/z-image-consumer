@@ -41,6 +41,7 @@ button, input, textarea { font: inherit; color: inherit; }
 textarea { display: block; width: 100%; min-height: 94px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
            border-radius: var(--radius); padding: 9px 11px; outline: none; }
 textarea:focus, input[type=number]:focus, input[type=text]:focus { border-color: var(--accent); }
+input.invalid, input.invalid:focus { border-color: var(--bad); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 textarea:focus-visible, input:focus-visible { outline: none; }
 
@@ -404,8 +405,9 @@ let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = nu
 // presets' free memory). Every input (the prompt, the size, the mode, a preset, chosen again
 // too, a budget, and a budget Lightest follows) goes through change(), a new revision
 // (inputsRev); a plan asked for an older revision is dropped before it touches anything, its
-// minimum included.
-let inputsRev = 0, asking = 0, presetRead = 0;
+// minimum included. A preset's read of the free memory applies only if no budget was replaced
+// since it was asked (budgetRev, advanced by change() alone).
+let inputsRev = 0, asking = 0, budgetRev = 0;
 const stored = JSON.parse(localStorage.getItem("zic.settings") || "{}") || {};
 // The page before 0.2.0 saved the two budgets without a preset: a limit the user chose, kept
 // as it is (Custom), never raised to a preset's.
@@ -465,15 +467,17 @@ function presetOf(vram, ram) {
 // read while Generate waits (ask), and taken only if it is the last preset chosen and still on
 // (a slider, Custom or another preset since: that budget stands; the same one again: its read).
 async function choosePreset(name) {
-  const before = settings.preset, read = ++presetRead;
   change({ preset: name });
   if (name === "custom") { openAdvanced(true); $("vram").focus(); }
-  if (name === "custom" || name === "lightest") return;
+  // Before the page has started, start() takes the preset's budget from /api/info itself.
+  if (name === "custom" || name === "lightest" || !info) return;
   let defaults;
-  const mine = () => read === presetRead && settings.preset === name;  // no preset chosen, no budget set since
+  // No budget replaced since this click: a preset, a slider, the fix, Use these settings.
+  const read = budgetRev, mine = () => read === budgetRev;
   try { defaults = await ask("/api/defaults"); }
   catch (error) {
-    if (mine()) { change({ preset: before }); toast(`Cannot read the free memory: ${error.message}`); }
+    // Not read: the budget on screen stays, under the preset it is (Custom if none).
+    if (mine()) { change({ preset: presetOf(settings.vram, settings.ram) }); toast(`Cannot read the free memory: ${error.message}`); }
     return;
   }
   if (!mine()) return;
@@ -482,12 +486,9 @@ async function choosePreset(name) {
 }
 
 function render() {
-  $("prompt").value !== settings.prompt && ($("prompt").value = settings.prompt);
-  $("width").value = settings.width; $("height").value = settings.height;
   const mp = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
   $("megapixels").textContent = mp;
   $("sizeNow").textContent = `${settings.width}×${settings.height} · ${mp}`;
-  $("seed").value = settings.seed; $("newSeed").checked = settings.newSeed;
   let matched = false;
   for (const chip of $("sizes").children) {
     const on = chip.dataset.w ? +chip.dataset.w === settings.width && +chip.dataset.h === settings.height : false;
@@ -527,7 +528,6 @@ function render() {
   $("presetNote").textContent = PRESETS[settings.preset].note;
   renderBudgetLine();
   if (settings.vram === null) return;
-  $("vram").value = settings.vram; $("ram").value = settings.ram;
   $("vramValue").textContent = `${fmt(settings.vram)} GiB`;
   $("ramValue").textContent = `${fmt(settings.ram)} GiB`;
   if (info) {
@@ -560,15 +560,34 @@ function paintTrack(input, least) {
     `linear-gradient(90deg, rgba(239,93,93,.45) 0 ${red}, var(--accent) ${red} ${at(value)}, var(--line-2) ${at(value)} 100%)`);
 }
 
-// The one way in for every input: a planned one (replan) is a new revision, planned again
-// after a short pause (typing). The seed is not one: it changes no plan.
-function change(patch, replan = true, delay = 120) {
+// The one way in for every input: a new revision, planned again after a short pause (typing).
+// The seed and its checkbox change no plan (UNPLANNED).
+const UNPLANNED = ["seed", "newSeed"];
+function change(patch, delay = 120) {
+  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));
   Object.assign(settings, patch); save();
   // Every input, even one that sets what was already set (a preset chosen again): the plan on
   // screen no longer answers the inputs.
   if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
+  // A budget replaced: a preset's read of the free memory on its way no longer applies.
+  if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;
+  showControls(patch);
   render();
   if (replan) schedulePlan(delay);
+}
+
+// The controls are written here alone, with the values change() was given (a preset, Lightest,
+// the fix, Use these settings, a chip, the dice) and once with the saved ones before anything
+// can be typed. render() writes none, so what is drawn again (a plan's answer, a Models poll,
+// an event) never replaces what is being typed; Generate reads the fields (commitFields).
+const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value" };
+function showControls(patch) {
+  for (const [key, property] of Object.entries(CONTROLS)) {
+    if (!(key in patch) || settings[key] === null) continue;
+    const control = $(key), value = property === "checked" ? settings[key] : String(settings[key]);
+    if (control[property] !== value) control[property] = value;
+    if (key in FIELD_ERRORS) markField(key, true);  // a value the page set is a valid one
+  }
 }
 
 // The plan on screen answers the inputs as they are, and nothing is still to come (the
@@ -619,7 +638,7 @@ function followLightest() {
   }
   if (!patch) return;
   const rounds = lightestRounds + 1;
-  change(patch, true, 0);
+  change(patch, 0);
   lightestRounds = rounds;
 }
 
@@ -803,31 +822,49 @@ function openAdvanced(open) {
 }
 
 // ---- jobs ----------------------------------------------------------------------
-// The width, the height and the seed are taken when their field is left (change): one typed
-// and not left yet is taken here first, so Ctrl+Enter never sends the value before it. A new
-// size is a new input: Generate then waits for its plan.
-function commitSize(id) {
-  const v = Math.max(256, Math.min(2048, Math.round(+$(id).value / 16) * 16 || 1024));
-  change({ [id]: v });
+// The fields typed in are read from the fields themselves: the width, the height and the seed
+// when their field is left (change), and every one when Generate is pressed, so the request
+// sent is what they hold. One that is not valid is said and marked, kept as it was typed, and
+// stops Generate: nothing is sent in its place. A new size is a new input: Generate then waits
+// for its plan.
+const FIELD_ERRORS = { width: "The width is a multiple of 16 from 256 to 2048.",
+                       height: "The height is a multiple of 16 from 256 to 2048.",
+                       seed: "The seed is a whole number from 0 to 9223372036854775807." };
+function fieldValue(id) {
+  const text = $(id).value;
+  if (id === "prompt") return text;
+  if (id === "seed") return seedText(text);
+  const n = String(text).trim() === "" ? NaN : Number(text);
+  return Number.isInteger(n) && n % 16 === 0 && n >= 256 && n <= 2048 ? n : null;
 }
-function commitSeed() {
-  const seed = seedText($("seed").value);
-  if (seed === null) { toast("The seed is a whole number from 0 to 9223372036854775807."); $("seed").value = settings.seed; return; }
-  change({ seed }, false);
+function markField(id, valid) { $(id).classList.toggle("invalid", !valid); $(id).setAttribute("aria-invalid", !valid); }
+function commitField(id) {
+  const value = fieldValue(id);
+  if (id in FIELD_ERRORS) markField(id, value !== null);
+  if (value === null) { toast(FIELD_ERRORS[id]); return false; }
+  if (value !== settings[id]) change({ [id]: value });
+  return true;
 }
 function commitFields() {
-  for (const id of ["width", "height"]) if (+$(id).value !== settings[id]) commitSize(id);
-  if ($("seed").value !== settings.seed) commitSeed();
+  for (const id of ["prompt", "width", "height", "seed"]) if (!commitField(id)) { $(id).focus(); return false; }
+  return true;
 }
 
 async function generate() {
-  commitFields();
+  if (!commitFields()) return;  // a field not valid: said, and nothing sent
   if (!canGenerate()) return;  // the button and Ctrl+Enter: only the inputs the plan on screen answers
   if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
-  if (settings.newSeed) change({ seed: randomSeed() }, false);
-  try { await api("/api/generate", request()); }
-  catch (error) { toast(error.message); }
-  if (settings.newSeed) change({ seed: randomSeed() }, false);
+  const body = request(), sent = api("/api/generate", body);  // taken now, from the fields as they are
+  // A new random seed for each image: the next one, drawn and shown once this one is taken, so
+  // the seed in the field is always the one Generate sends. Refused, the seed sent comes back
+  // (unless another was typed since): no image used it.
+  const next = settings.newSeed ? randomSeed() : null;
+  if (next) change({ seed: next });
+  try { await sent; }
+  catch (error) {
+    toast(error.message);
+    if (next && settings.seed === next && $("seed").value === next) change({ seed: body.seed });
+  }
 }
 
 function randomSeed() { return String(Math.floor(Math.random() * 2 ** 32)); }
@@ -837,7 +874,7 @@ function onState(state) {
   const previous = lastState;
   lastState = state;
   lastState.received = performance.now();
-  if (previous && previous.engine === false && state.engine) { location.reload(); return; }
+  if (previous && previous.engine === false && state.engine) { reloadPage(); return; }
   $("warming").textContent = !state.ready ? "warming up the planner…" : state.warming ? "warming up ConvRot…" : "";
   // The warm-up over: a plan made during it priced the graph's start (or chose without
   // ConvRot to avoid it). Plan again, so the estimate is what Generate will run. The first
@@ -1155,6 +1192,11 @@ function compileNote(k) {
   return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
 }
 
+// The page loads again (the engine started, or the events came back: the server may have
+// restarted). What is typed is taken first, and this tab's settings saved, so the page comes
+// back as this tab had it: not with the fields' last saved values, nor another tab's.
+function reloadPage() { commitFields(); save(); location.reload(); }
+
 // ---- start ---------------------------------------------------------------------
 async function start() {
   info = await api("/api/info");
@@ -1178,6 +1220,7 @@ async function start() {
   // saved budget is neither lowered to them nor saved now. The page loads again once the
   // engine starts (onState), with the measured totals, and clamps and saves then.
   if (!info.setup) save();
+  showControls({ vram: settings.vram, ram: settings.ram });  // the sliders' ends are set: their values
   for (const size of info.sizes) {
     const chip = el("button", "chip", size.label);
     chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;
@@ -1196,9 +1239,10 @@ async function start() {
   // other totals and modes). The page starts again from /api/info, with the settings saved.
   let lost = false;
   events.onerror = () => { lost = true; };
-  events.onopen = () => { if (lost) location.reload(); };
+  events.onopen = () => { if (lost) reloadPage(); };
 }
 
+showControls(settings);  // the saved settings, before anything can be typed
 openAdvanced(localStorage.getItem("zic.advanced") === "1");
 $("advToggle").onclick = () => openAdvanced($("advanced").hidden);
 $("budgetLine").onclick = () => {
@@ -1213,10 +1257,10 @@ $("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }))
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && $("models").hidden) { e.preventDefault(); generate(); }
 });
-for (const id of ["width", "height"]) $(id).addEventListener("change", () => commitSize(id));
-$("seed").addEventListener("change", commitSeed);
-$("dice").onclick = () => change({ seed: randomSeed() }, false);
-$("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
+for (const id of ["width", "height", "seed"]) $(id).addEventListener("change", () => commitField(id));
+$("dice").onclick = () => change({ seed: randomSeed() });
+// Checked: the next image's seed is drawn now, and shown (generate() draws the one after).
+$("newSeed").onchange = (e) => change(e.target.checked ? { newSeed: true, seed: randomSeed() } : { newSeed: false });
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
 $("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));
