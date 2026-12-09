@@ -642,14 +642,14 @@ MUTATIONS = [
      "  else if (settings.vram === null || settings.ram === null)\n",
      "  else if (settings.vram === null || settings.ram === null || settings.vram > +vram.max || settings.ram > +ram.max)\n",
      "tests.test_ui_page"),
-    # CX-U3 and U4 retargeted by external review 6 (the page's one rule): the preset still
-    # chosen is what keeps a late free memory from a newer budget.
+    # CX-U3 and U4 retargeted by external reviews 6 and 7: a budget replaced since the read
+    # (budgetRev, advanced by change() alone) is what keeps a late free memory from a newer budget.
     ("CX-U3 a preset's late answer applied over a newer budget", "zimage_consumer/ui/index.html",
-     "  const mine = () => read === presetRead && settings.preset === name;",
-     "  const mine = () => read === presetRead;", "tests.test_ui_page.PageScript"),
+     "  const read = budgetRev, mine = () => read === budgetRev;",
+     "  const read = budgetRev, mine = () => true;", "tests.test_ui_page.PageScript"),
     ("CX-U4 a budget edit leaves a pending preset valid", "zimage_consumer/ui/index.html",
-     '$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));',
-     '$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));',
+     '  if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;\n',
+     '  if (["preset", "vram", "ram"].some((k) => k in patch) && patch.preset !== "custom") budgetRev++;\n',
      "tests.test_ui_page.PageScript"),
     ("CX-U5 the plan of the warm-up kept after it", "zimage_consumer/ui/index.html",
      "  if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();\n", "",
@@ -818,10 +818,9 @@ MUTATIONS = [
     # back a way to send what the plan on screen does not answer (or the old reason line);
     # PageScript's table of inputs (tests/page_harness.js) must see it in the requests sent.
     ("X6-U1 the same preset chosen again keeps the plan on screen", "zimage_consumer/ui/index.html",
-     "function change(patch, replan = true, delay = 120) {\n  Object.assign(settings, patch); save();\n",
-     "function change(patch, replan = true, delay = 120) {\n"
-     "  if (Object.keys(patch).every((k) => settings[k] === patch[k])) replan = false;\n"
-     "  Object.assign(settings, patch); save();\n", "tests.test_ui_page.PageScript"),
+     "  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));\n",
+     "  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k) && settings[k] !== patch[k]);\n",
+     "tests.test_ui_page.PageScript"),
     ("X6-U2 an answer for older inputs applied", "zimage_consumer/ui/index.html",
      "  if (seq !== planSeq || rev !== inputsRev) return;", "  if (seq !== planSeq) return;",
      "tests.test_ui_page.PageScript"),
@@ -838,10 +837,11 @@ MUTATIONS = [
      '    const why = typeof k.reason === "string" && k.reason ?', "    const why = false ?",
      "tests.test_ui_page.PageScript"),
     ("X6-U7 an older read of the free memory applied after a newer one", "zimage_consumer/ui/index.html",
-     "  const mine = () => read === presetRead && settings.preset === name;",
-     "  const mine = () => settings.preset === name;", "tests.test_ui_page.PageScript"),
+     '  if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;\n',
+     '  if (["vram", "ram"].some((k) => k in patch)) budgetRev++;\n', "tests.test_ui_page.PageScript"),
     ("X6-U8 a width typed and not left sent as the one before", "zimage_consumer/ui/index.html",
-     "  commitFields();\n  if (!canGenerate()) return;", "  if (!canGenerate()) return;", "tests.test_ui_page.PageScript"),
+     "  if (!commitFields()) return;  // a field not valid: said, and nothing sent\n", "",
+     "tests.test_ui_page.PageScript"),
     ("X6-U9 an image's run-time refusal leaves the plan that fitted", "zimage_consumer/ui/index.html",
      "    // ConvRot failure, the run's own refusal): planned again.\n    schedulePlan();\n",
      "    // ConvRot failure, the run's own refusal): planned again.\n", "tests.test_ui_page.PageScript"),
@@ -938,6 +938,36 @@ MUTATIONS = [
      "        torch.cuda.mem_get_info()\n"
      "        release_host_memory()\n",
      "tests.test_held_ram.Held"),
+    # X7-U: external review 7 (Codex, 6ec0384), the page. P1: what is typed is never drawn over,
+    # and Generate reads and checks the fields. P2-1: every budget replaced drops a preset's read
+    # on its way. P2-11: Generate waits for what can change the request, not for the comparison
+    # with Fastest. PageScript sees each in the requests sent (tests/page_harness.js: the typed,
+    # inputs and comparison scenarios).
+    ("X7-U1 a render writes the saved width height and seed over what is typed", "zimage_consumer/ui/index.html",
+     "function render() {\n  const mp",
+     "function render() {\n  $(\"width\").value = settings.width; $(\"height\").value = settings.height; "
+     "$(\"seed\").value = settings.seed;\n  const mp", "tests.test_ui_page.PageScript"),
+    ("X7-U2 a field not valid does not stop Generate", "zimage_consumer/ui/index.html",
+     "  if (!commitFields()) return;  // a field not valid: said, and nothing sent\n", "  commitFields();\n",
+     "tests.test_ui_page.PageScript"),
+    ("X7-U3 Use these settings leaves a preset's read on its way", "zimage_consumer/ui/index.html",
+     '  if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;\n',
+     '  if (["preset", "vram", "ram"].some((k) => k in patch) && !("prompt" in patch)) budgetRev++;\n',
+     "tests.test_ui_page.PageScript"),
+    ("X7-U4 a seed not valid put back to the one before when its field is left", "zimage_consumer/ui/index.html",
+     "  if (value === null) { toast(FIELD_ERRORS[id]); return false; }\n",
+     "  if (value === null) { toast(FIELD_ERRORS[id]); $(id).value = String(settings[id]); return false; }\n",
+     "tests.test_ui_page.PageScript"),
+    ("X7-U5 the new-seed box draws a seed over the one typed before it is sent", "zimage_consumer/ui/index.html",
+     "  const sent = api(\"/api/generate\", request());  // taken now, from the fields as they are\n",
+     "  if (settings.newSeed) change({ seed: randomSeed() });\n  const sent = api(\"/api/generate\", request());\n",
+     "tests.test_ui_page.PageScript"),
+    ("X7-U6 the controls not written by change", "zimage_consumer/ui/index.html",
+     "  showControls(patch);\n  render();\n", "  render();\n", "tests.test_ui_page.PageScript"),
+    ("X7-U7 Generate waits for the comparison with Fastest", "zimage_consumer/ui/index.html",
+     "  try { answer = await api(\"/api/plan\", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); }",
+     "  try { answer = await ask(\"/api/plan\", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); }",
+     "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
