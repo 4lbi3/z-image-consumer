@@ -194,10 +194,16 @@ class CachesAsPyTorchReadsThem(unittest.TestCase):
         cases += [{"TORCHINDUCTOR_FX_GRAPH_CACHE": "1", "TORCHINDUCTOR_FX_GRAPH_CACHE_DEFAULT": "0"},
                   {"TORCHINDUCTOR_FORCE_DISABLE_CACHES": "0", "TORCH_COMPILE_FORCE_DISABLE_CACHES": "1"}]
         base = {name: value for name, value in os.environ.items() if not name.startswith(precompile.CONFIG_PREFIXES)}
-        for case in cases:
+
+        def ask(case):  # a process of its own: PyTorch reads its environment once
+            return subprocess.run([sys.executable, "-c", self.CODE], cwd=REPO, env={**base, **case},
+                                  capture_output=True, text=True, timeout=600)
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as pool:
+            answers = list(pool.map(ask, cases))
+        for case, out in zip(cases, answers):
             with self.subTest(case=case):
-                out = subprocess.run([sys.executable, "-c", self.CODE], cwd=REPO, env={**base, **case},
-                                     capture_output=True, text=True, timeout=300)
                 self.assertEqual(out.returncode, 0, out.stderr[-2000:])
                 ours, theirs, loaded = json.loads(out.stdout.strip().splitlines()[-1])
                 self.assertEqual((ours, loaded), (theirs, theirs))
