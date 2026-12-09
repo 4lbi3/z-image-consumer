@@ -805,7 +805,9 @@ MUTATIONS = [
      "    manager = Manager(args.models, profile=args.machine)\n", "    manager = Manager(args.models)\n",
      "tests.test_ext6_compile.Readiness"),
     ("X6-C25 the command line stops at a failed install before the readiness", "zimage_consumer/__main__.py",
-     "already_ok=performance, exit_on_failure=False)", "already_ok=performance)", "tests.test_ext6_compile.Readiness"),
+     "    if task.status != \"done\":\n        return f\"{task.status}: {task.error or ''}\"\n",
+     "    if task.status != \"done\":\n        sys.exit(f\"{task.status}: {task.error or ''}\")\n",
+     "tests.test_ext6_compile.Readiness"),
     ("X6-C26 the command line goes on after Ctrl+C", "zimage_consumer/__main__.py",
      "            print(f\"\\n{task.status}\")\n        raise\n", "            print(f\"\\n{task.status}\")\n",
      "tests.test_ext6_compile.Readiness"),
@@ -1035,6 +1037,71 @@ MUTATIONS = [
     ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
      "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
      "tests.test_ui_page.PageScript"),
+    # X7: external review 7, the compile and the manager (tests/test_ext7_compile.py).
+    ("X7-C1 the inductor's caches off in this process and the graph still trusted", "zimage_consumer/precompile.py",
+     "    off = caches_off()\n    if off is not None:\n        return None,",
+     "    off = None\n    if off is not None:\n        return None,", "tests.test_ext7_compile.CacheSettings"),
+    ("X7-C2 the environment not read as PyTorch reads it", "zimage_consumer/precompile.py",
+     "            return value != \"0\" and bool(value)\n",
+     "            return value not in (\"0\", \"false\", \"\")\n", "tests.test_ext7_compile.CachesAsPyTorchReadsThem"),
+    ("X7-C3 PyTorch's loaded configuration not asked", "zimage_consumer/precompile.py",
+     "        config = sys.modules.get(module)\n", "        config = None\n", "tests.test_ext7_compile.CacheSettings"),
+    ("X7-C4 the compiler's settings not compared with the record's", "zimage_consumer/precompile.py",
+     "    if record[\"config\"] != now:\n", "    if False:\n", "tests.test_ext7_compile.CacheSettings"),
+    ("X7-C5 the record written without the compiler's settings", "zimage_consumer/precompile.py",
+     "            \"config\": compile_config()}\n", "            \"config\": {}}\n",
+     "tests.test_ext7_compile.CacheSettings"),
+    ("X7-C6 a call the warm-up cannot make trusted", "zimage_consumer/precompile.py",
+     "        problem = call_problem(record[\"call\"])\n", "        problem = None\n", "tests.test_ext7_compile.Calls"),
+    ("X7-C7 a call short of the block function's inputs passes", "zimage_consumer/precompile.py",
+     "    if not isinstance(inputs, list) or len(inputs) != CALL_INPUTS:\n",
+     "    if not isinstance(inputs, list) or not inputs:\n", "tests.test_ext7_compile.Calls"),
+    ("X7-C8 a repeated install exits before the readiness", "zimage_consumer/__main__.py",
+     "        print(nothing)\n        return None\n", "        sys.exit(str(nothing))\n",
+     "tests.test_ext7_compile.RepeatedInstall"),
+    ("X7-C9 a refused install exits before the readiness", "zimage_consumer/__main__.py",
+     "        print(error)\n        return str(error)\n", "        sys.exit(str(error))\n",
+     "tests.test_ext7_compile.RepeatedInstall"),
+    ("X7-C10 an install with nothing to do refused as a failure", "zimage_consumer/downloads.py",
+     "            raise NothingToDo(\"already installed\")\n", "            raise Refused(\"already installed\")\n",
+     "tests.test_ext7_compile.RepeatedInstall"),
+    ("X7-C11 the GPU read outside a process tree", "zimage_consumer/precompile.py",
+     "        status, out = run_helper([\"nvidia-smi\", \"--query-gpu=index,uuid,name,compute_cap\", "
+     "\"--format=csv,noheader\"],\n                                 timeout=10)\n",
+     "        done = subprocess.run([\"nvidia-smi\", \"--query-gpu=index,uuid,name,compute_cap\", "
+     "\"--format=csv,noheader\"],\n                              capture_output=True, text=True, timeout=10)\n"
+     "        status, out = done.returncode, done.stdout\n", "tests.test_ext7_compile.Helpers"),
+    ("X7-C12 another Python's pip asked outside a process tree", "zimage_consumer/triton_setup.py",
+     "        return run_helper([python, \"-c\", \"import pip\"], timeout=60)[0] == 0\n",
+     "        return subprocess.run([python, \"-c\", \"import pip\"], capture_output=True, timeout=60).returncode == 0\n",
+     "tests.test_ext7_compile.Helpers"),
+    ("X7-C13 a helper out of time left running", "zimage_consumer/downloads.py",
+     "    finally:\n        tree.stop()\n        tree.process.stdout.close()\n",
+     "    finally:\n        tree.process.stdout.close()\n", "tests.test_ext7_compile.Helpers"),
+    ("X7-C17 another thread's cache lookup taken for the compile's", "zimage_consumer/precompile.py",
+     "        if threading.get_ident() == self.thread:\n", "        if True:\n", "tests.test_ext7_compile.OtherThreads"),
+    ("X7-C18 a process without caches replaces the record", "zimage_consumer/precompile.py",
+     "    if caches_off() is not None:\n        return False\n    try:\n        with record_lock(compile_dir):\n",
+     "    try:\n        with record_lock(compile_dir):\n", "tests.test_ext7_compile.CacheSettings"),
+    ("X7-C19 a call without the inputs a block always has", "zimage_consumer/precompile.py",
+     "    if any(inputs[i] is None for i in CALL_REQUIRED):\n", "    if False:\n",
+     "tests.test_ext7_compile.Calls"),
+    ("X7-C22 an int8 weight without its scale", "zimage_consumer/precompile.py",
+     "            return \"a Linear's weight and scale do not go together\"\n", "            pass\n",
+     "tests.test_ext7_compile.Calls"),
+    ("X7-C23 a compiled call counted before it returns", "zimage_consumer/compiled.py",
+     "            self._compile(block)\n        self.shapes[x.shape[1]]",
+     "            self._compile(block)\n        self.calls += 1\n        self.shapes[x.shape[1]]",
+     "tests.test_ext7_compile.GraphRan"),
+    ("X7-C24 a warm-up taken as run before it returns", "zimage_consumer/compiled.py",
+     "        started = time.perf_counter()\n        with torch.inference_mode():\n            inputs = [make_input(",
+     "        started = time.perf_counter()\n        self.warm_ran = True\n        with torch.inference_mode():\n"
+     "            inputs = [make_input(",
+     "tests.test_ext7_compile.GraphRan"),
+    ("X7-C20 a compile without caches starts anyway", "zimage_consumer/precompile.py",
+     "    off = caches_off()\n    if off is not None:\n        emit({\"done\": False,",
+     "    off = None\n    if off is not None:\n        emit({\"done\": False,",
+     "tests.test_ext7_compile.CacheSettings"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
@@ -1071,6 +1138,19 @@ ONLY = {"nt": [
      "tests.test_ext6_compile.ProcessTrees"),
     ("X6-C31 a daemon that left the group outlives the guard", "zimage_consumer/process_guard.py",
      "    _subreaper()\n", "", "tests.test_ext6_compile.ProcessTrees"),
+    # X7: the guard without /proc (tests.test_ext7_compile.GuardWithoutProc hides it on Linux).
+    ("X7-C14 the guard drains only while its tool runs", "zimage_consumer/process_guard.py",
+     "        others = _others(child)\n        if others is None:",
+     "        others = _others(child) if child.poll() is None else set()\n        if others is None:",
+     "tests.test_ext7_compile.GuardWithoutProc"),
+    ("X7-C15 the guard without /proc cannot list the processes", "zimage_consumer/process_guard.py",
+     "        listing = subprocess.Popen([\"ps\"", "        return None\n        listing = subprocess.Popen([\"ps\"",
+     "tests.test_ext7_compile.GuardWithoutProc"),
+    ("X7-C21 the guard trusts a /proc it cannot read", "zimage_consumer/process_guard.py",
+     "        if os.getpid() in table:\n            return table\n", "        return table\n",
+     "tests.test_ext7_compile.GuardWithoutProc"),
+    ("X7-C16 the guard waits for its own ps", "zimage_consumer/process_guard.py",
+     "        if pid != listing.pid:", "        if True:", "tests.test_ext7_compile.GuardWithoutProc"),
 ]}
 MUTATIONS += ONLY["nt" if os.name == "nt" else "posix"]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
@@ -1085,12 +1165,14 @@ SUITE_LIMIT = 3600
 
 def run(copy, tests, limit=CONTROL_LIMIT):
     """``python -m unittest TESTS`` in the copy: its exit status (None when it was still
-    running after ``limit`` seconds) and the last line of its stderr. Every process the
-    run started is ended when it ends, however it ends (Windows: a Job Object,
-    ``downloads.ProcessTree`` of the tree as it is, not of the copy; POSIX: its session),
-    and its output goes to files: a control that left a process behind, or hung, held the
-    pipe this read and stopped the whole run (X6-C18 left its tool suspended: 6 hours on
-    the laptop, external review 6)."""
+    running after ``limit`` seconds) and the last line of its stderr. When it ends, however
+    it ends, what it started is ended: on Windows every process of it (a Job Object,
+    ``downloads.ProcessTree`` of the tree as it is, not of the copy); on POSIX its process
+    group (SIGKILL to the session it leads), which does not reach a descendant that started
+    a session of its own (``setsid``: a daemon), nor one that moved to another group. Its
+    output goes to files: a control that left a process behind, or hung, held the pipe this
+    read and stopped the whole run (X6-C18 left its tool suspended: 6 hours on the laptop,
+    external review 6)."""
     command = [PY, "-m", "unittest", *tests.split()]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         if os.name == "nt":

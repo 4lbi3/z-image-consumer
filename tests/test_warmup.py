@@ -17,11 +17,7 @@ from zimage_consumer import budget, precompile
 from zimage_consumer.engine import Engine
 from zimage_consumer.server import App
 
-from tests.test_precompile import VERSIONS, versions
-
-CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": True,
-        "inputs": [{"shape": [1, 4096, 3840], "stride": [15728640, 3840, 1], "dtype": "bfloat16", "device": "cuda",
-                    "parameter": False, "requires_grad": False, "inference": True}, None]}
+from tests.test_precompile import CALL, VERSIONS, versions
 
 
 class FakeBlocks:

@@ -647,7 +647,12 @@ class CompiledBlocks:
         self.compiles = 0
         self.cache_keys = []  # the inductor's cache keys its graphs were looked up under (precompile.cache_keys)
         self.seconds = 0.0
+        # The compiled calls that returned: the graph loaded and ran in this process
+        # (``Engine._graph_loaded``). A call that raised (out of memory before the graph
+        # loaded) is not one: counted before the call, it credited the graph's load to the
+        # next runtime's first image (0.2.0's external review 7).
         self.calls = 0
+        self.warm_ran = False  # the warm-up's call returned: its graph ran here
         self.eager_calls = 0  # per-token modulation or no modulation: diffusers' own forward
         self.shapes = {}  # tokens -> calls
         self.patterns = set()  # the int8/bf16 patterns of the Linears seen
@@ -789,7 +794,6 @@ class CompiledBlocks:
     def __call__(self, block, x, attn_mask, freqs_cis, adaln_input):
         if self.function is None:
             self._compile(block)
-        self.calls += 1
         self.shapes[x.shape[1]] = self.shapes.get(x.shape[1], 0) + 1
         before = self.compiles
         started = time.perf_counter()
@@ -820,6 +824,7 @@ class CompiledBlocks:
             except AttributeError:
                 pass
             raise
+        self.calls += 1
         if self.probe:
             reference = self.function(x, attn_mask, freqs_cis, adaln_input, *self.tensors(block, bf16=True))
             update = (reference.float() - x.float()).norm()
@@ -895,6 +900,7 @@ class CompiledBlocks:
             self.function(x, attn_mask, freqs, adaln_input, *tensors)
             if x.is_cuda:
                 torch.cuda.synchronize()
+        self.warm_ran = True
         del inputs, x, attn_mask, freqs, adaln_input, tensors
         if self.compiles != before:
             self.seconds += time.perf_counter() - started

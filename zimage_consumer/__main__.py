@@ -228,23 +228,26 @@ def _models_command(manager, args):
                   f"({pack['download_bytes'] / models.GB:.1f} GB to download)")
         return
     if args.action == "compile":
-        _run_task(manager, manager.precompile)
+        failed = _run_task(manager, manager.precompile)
+        if failed:
+            sys.exit(failed)
         return
     performance = args.action == "install" and args.target in ("pack:performance", "transformer-convrot")
-    # Installed already: the compile may still be missing (a cancel, an upgrade).
-    failed = _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target,
-                       already_ok=performance, exit_on_failure=False)
-    # After any of them, failed too, as the manager asks after every task
-    # (Manager.compile_blockers): the component installed last may be the compile's last
-    # need (the text encoder, 0.2.0's external review 6), and a failed install may have
-    # installed it before its own failure (the FP8 conversion after the bf16 encoder).
+    # Every install or verify ends in the compile's readiness, whatever its result: done,
+    # failed, refused, or nothing to do (installed before: ``NothingToDo``). The component
+    # installed last, now or before, may be the compile's last need (the text encoder,
+    # 0.2.0's external review 6), and a failed install may have installed it before its own
+    # failure (the FP8 conversion after the bf16 encoder). A repeated install exited at
+    # "already installed" and never asked (external review 7).
+    failed = _run_task(manager, manager.install if args.action == "install" else manager.verify, args.target)
     if manager.compile_ready():
         # Always asked when it can run: this process has not initialised CUDA, so its
         # reading of the record cannot see another GPU (precompile.device); the
         # compile's subprocess can, and answers "already" when there is nothing to do
         # (0.2.0's external review 5). The one the install queued is the same task.
         print("Compiling ConvRot's blocks for this GPU, so that the first image does not (about a minute):")
-        _run_task(manager, manager.precompile)
+        compile_failed = _run_task(manager, manager.precompile)
+        failed = failed or compile_failed
     elif performance and manager.registry.available("transformer-convrot"):
         print("ConvRot is installed, not compiled yet: " + "; ".join(manager.compile_blockers()) + ". The page's "
               "Models panel compiles it once it can; or then run: python -m zimage_consumer models compile")
@@ -252,20 +255,27 @@ def _models_command(manager, args):
         sys.exit(failed)
 
 
-def _run_task(manager, ask, *arguments, already_ok=False, exit_on_failure=True):
-    """Ask for a task, show its progress until it ends; exit with its error if it failed
-    (``already_ok``: not when it was refused as already installed; ``exit_on_failure``
-    False: return the error instead, None when it is done). Ctrl+C, SIGTERM or SIGHUP
-    cancel the task, wait for its end and are raised again: the command stops there,
-    nothing after the task runs (stopped_on_exit)."""
+def _run_task(manager, ask, *arguments):
+    """Ask for a task and show its progress until it ends. Returns None when it is done or
+    had nothing to do (``NothingToDo``), else what went wrong: refused (an OSError asking
+    included), failed or cancelled. Exits at once on an argument that names no target
+    (ValueError). Ctrl+C,
+    SIGTERM or SIGHUP cancel the task, wait for its end and are raised again: the command
+    stops there, nothing after the task runs (stopped_on_exit)."""
     from . import models
-    from .downloads import Refused
+    from .downloads import NothingToDo, Refused
     try:
         task = ask(*arguments)
-    except (Refused, ValueError) as error:
-        if already_ok and str(error) == "already installed":
-            print("already installed")
-            return
+    except NothingToDo as nothing:
+        print(nothing)
+        return None
+    except Refused as error:
+        print(error)
+        return str(error)
+    except OSError as error:  # the disk not readable (its free space, a file's size): failed, not stopped
+        print(error)
+        return f"{type(error).__name__}: {error}"
+    except ValueError as error:
         sys.exit(str(error))
     try:
         while not manager.wait(task, timeout=1.0):
@@ -286,8 +296,6 @@ def _run_task(manager, ask, *arguments, already_ok=False, exit_on_failure=True):
         raise
     print()
     if task.status != "done":
-        if exit_on_failure:
-            sys.exit(f"{task.status}: {task.error or ''}")
         return f"{task.status}: {task.error or ''}"
     print(task.note or "done")
     return None

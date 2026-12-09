@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from zimage_consumer import budget, compiled, precompile, triton_setup
+from zimage_consumer import budget, compiled, downloads, precompile, triton_setup
 from zimage_consumer.downloads import Manager, Refused
 from zimage_consumer.engine import MAX_SIDE, MIN_SIDE
 
@@ -29,6 +29,27 @@ def versions():
     return (mock.patch.object(triton_setup, "torch_version", return_value=VERSIONS["torch"]),
             mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])),
             mock.patch.object(precompile, "device", return_value=GPU))
+
+
+def _spec(shape, dtype="bfloat16", parameter=False):
+    stride, step = [], 1
+    for size in reversed(shape):
+        stride.insert(0, step)
+        step *= size
+    return {"shape": list(shape), "stride": stride, "dtype": dtype, "device": "cuda", "parameter": parameter,
+            "requires_grad": False, "inference": not parameter}
+
+
+# A call the warm-up can make (precompile.call_problem), laid out as a modulated block's
+# (compiled.make_block_function): x, no mask, the frequencies, the modulation's input, the
+# 6 norms, the modulation's weight and bias, each Linear's int8 weight and scale, no outliers.
+CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": True,
+        "inputs": [_spec([1, 4096, 3840]), None, _spec([1, 4096, 64, 2], "float32"), _spec([1, 256]),
+                   *[_spec([3840], parameter=True)] * 6, _spec([15360, 256], parameter=True),
+                   _spec([15360], parameter=True),
+                   *[spec for _ in range(7) for spec in (_spec([3840, 3840], "int8", True),
+                                                         _spec([3840], "float32", True))],
+                   None, None]}
 
 
 def complete(directory, keys=None, **fields):
@@ -48,7 +69,7 @@ def complete(directory, keys=None, **fields):
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_bytes(b"cached")
     environment = precompile.environment(directory, keys_in(cache) if keys is None else keys)
-    return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": {"inputs": []},
+    return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": CALL,
             "validated": {"counts": 40, "entries": environment["entries"]}, **environment, **fields}
 
 
@@ -298,7 +319,7 @@ class CommandLine(unittest.TestCase):
                 self.registry = mock.Mock(available=lambda id_: True)
 
             def install(self, target):
-                raise Refused("already installed")
+                raise downloads.NothingToDo("already installed")
 
             def precompile(self):
                 asked.append("compile")

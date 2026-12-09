@@ -106,8 +106,9 @@ def has_pip(python=None):
     import subprocess
     if python is None or Path(python).resolve() == Path(sys.executable).resolve():
         return importlib.util.find_spec("pip") is not None
+    from .downloads import run_helper  # the manager's processes: none outlives it
     try:
-        return subprocess.run([python, "-c", "import pip"], capture_output=True, timeout=60).returncode == 0
+        return run_helper([python, "-c", "import pip"], timeout=60)[0] == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
