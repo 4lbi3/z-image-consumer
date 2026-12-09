@@ -995,6 +995,77 @@ class LosslessCheckedAtStart(unittest.TestCase):
         self.assertIn("NVRTC", engine.lossless_refused)
         self.assertNotEqual(self.plan(engine)["profile"]["dit"], "lossless")  # bf16 still works
 
+    def check_failing(self, engine, error):
+        from zimage_consumer import compress
+
+        def kernel():
+            raise error
+
+        with mock.patch.object(compress, "kernel", kernel):
+            engine.prepare_decoders()
+
+    def test_a_gpu_out_of_memory_is_a_refusal_checked_again_at_the_next_refresh(self):
+        # A review of the merged fixes of external review 7: every error was a refusal, in
+        # the words of a decoder that does not work. Out of memory is the moment's: refused,
+        # said so, and checked again once the models are refreshed.
+        import torch
+        from zimage_consumer import compress
+        self.DIT = {"lossless"}  # DF11 alone: exact depends on it
+        engine = self.engine()
+        self.check_failing(engine, torch.OutOfMemoryError("CUDA out of memory (test)"))
+        self.assertIsNone(engine.lossless)
+        self.assertNotIn("lossless", engine.allowed["dit"])
+        with self.assertRaises(budget.Infeasible) as refused:
+            self.plan(engine)
+        self.assertIn("out of memory", str(refused.exception))
+        self.assertNotIn("does not work here", str(refused.exception))
+        with self.installed():
+            engine.refresh_weights()  # the next refresh: pending again, and checked
+            self.assertIsNotNone(engine.lossless_pending)
+            with mock.patch.object(compress, "kernel", lambda: None):
+                engine.prepare_decoders()
+        self.assertIsNotNone(engine.lossless)
+        self.assertIsNone(engine.lossless_refused)
+        self.assertTrue(engine.mode_ready("exact"))
+
+    def test_another_error_is_raised_and_said(self):
+        # A CUDA error leaves the context unusable: raised, not taken for a decoder that
+        # does not work; the weights are refused with it.
+        for error in (RuntimeError("CUDA error: an illegal memory access was encountered (test)"),
+                      ValueError("a bug (test)")):
+            with self.subTest(error=type(error).__name__):
+                self.DIT = {"lossless"}
+                engine = self.engine()
+                with self.assertRaises(type(error)):
+                    self.check_failing(engine, error)
+                self.assertIsNone(engine.lossless)
+                self.assertNotIn("lossless", engine.allowed["dit"])
+                with self.assertRaises(budget.Infeasible) as refused:
+                    self.plan(engine)
+                self.assertIn("check failed", str(refused.exception))
+                self.assertIn("(test)", str(refused.exception))
+
+    def test_the_engine_start_raises_another_error(self):
+        # ``__init__`` checks the decoder: a broken context fails the start (the server
+        # says it as the engine's error), a refusal does not.
+        import torch
+        from zimage_consumer import compress
+        for error, raised in ((compress.CodecUnavailable("no NVRTC (test)"), False),
+                              (torch.OutOfMemoryError("CUDA out of memory (test)"), False),
+                              (RuntimeError("CUDA error: unspecified launch failure (test)"), True)):
+            with self.subTest(error=type(error).__name__):
+                def kernel(error=error):
+                    raise error
+
+                if raised:
+                    with self.assertRaises(RuntimeError):
+                        constructed(kernel)
+                    continue
+                _, engine = constructed(kernel)
+                self.assertIsNone(engine.lossless)
+                self.assertIsNone(engine.lossless_pending)
+                self.assertTrue(engine.lossless_refused)
+
     def test_df11_alone_says_why_it_is_not_usable(self):
         # Only DF11 installed: exact is not ready while its decoder is held back or refused,
         # and the reason is the decoder, not a download.
@@ -1365,11 +1436,11 @@ class DeviceIdentity(unittest.TestCase):
 
 # ---- External review 7 ------------------------------------------------------------------
 
-def constructed():
+def constructed(kernel=None):
     """``Engine(...)`` built through ``__init__`` with no GPU and no files (the Linux path:
     ``DeviceView`` makes no context). Returns the order of the CUDA context, the start's
     measure and the decoder's check, and the engine. The RSS is 1.0 GiB before the context
-    and 1.5 GiB with it."""
+    and 1.5 GiB with it. ``kernel``: the decoder's check (``compress.kernel``)."""
     from zimage_consumer import compress, runtime as runtime_module
     order, state = [], {"context": False}
     cuda = engine_module.torch.cuda
@@ -1402,7 +1473,7 @@ def constructed():
             mock.patch.object(cuda, "init", init), mock.patch.object(cuda, "mem_get_info", mem_get_info), \
             mock.patch.object(engine_module, "_rss_gib", rss), \
             mock.patch.object(engine_module, "release_host_memory", lambda: None), \
-            mock.patch.object(compress, "kernel", lambda: order.append("decoder")), \
+            mock.patch.object(compress, "kernel", kernel or (lambda: order.append("decoder"))), \
             mock.patch.dict("os.environ", {}):
         engine = Engine(Path("snap"), Path("profile.json"), compile_dir=Path("compile"))
     return order, engine
@@ -1471,6 +1542,43 @@ class OneAdmission(GateCase):
         self.assertEqual(found["group"][0], "plan")
         self.assertLessEqual(image["memory"]["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, 4.5 * GiB)
 
+    def refusing_the_vram(self, engine):
+        """``plan_budgets`` refusing the request's own budgets for the VRAM (as a smaller
+        RAM cache that streams more can), not ``App.minimum``'s probes."""
+        real = engine.plan_budgets
+        reason = "VRAM: 5.5 GiB is not enough at this RAM cache (test)"
+
+        def plan_budgets(requests, **kwargs):
+            if requests[0].vram_gib == 5.5:
+                raise budget.Infeasible(reason, {"vram_GiB": 6.5})
+            return real(requests, **kwargs)
+
+        engine.plan_budgets = plan_budgets
+        return reason
+
+    def test_a_refusal_after_the_ram_was_lowered_says_so_everywhere(self):
+        # A review of the merged fixes of external review 7: lowered to the room, then
+        # refused for the VRAM, the refusal said only the VRAM's reason.
+        engine = self.engine(2.0, room=4.5)
+        reason = self.refusing_the_vram(engine)
+        found = self.answers(engine)
+        for path in ("page", "command line", "group", "image"):
+            with self.subTest(path):
+                self.assertEqual(found[path][0], "refused")
+                self.assertIn("4.5 GiB are free for this process now", found[path][1])
+                self.assertIn("planned at 4.5 GiB", found[path][1])
+                self.assertIn(reason, found[path][1])
+        self.assertEqual(self.refused.needs["vram_GiB"], 6.5)
+        self.assertEqual(self.refused.needs["ram_free_GiB"], 4.5)
+
+    def test_a_refusal_with_room_says_only_its_reason(self):
+        engine = self.engine(2.0)  # the RAM asked is there: nothing lowered
+        reason = self.refusing_the_vram(engine)
+        found = self.answers(engine)
+        for path in ("page", "command line", "group", "image"):
+            with self.subTest(path):
+                self.assertEqual(found[path], ("refused", reason))
+
     def test_the_vram_free_now_refuses_everywhere(self):
         engine = self.engine(2.0, vram_free=3.0)
         found = self.answers(engine)
@@ -1516,8 +1624,9 @@ def summarize_memory(plan):
 
 
 class GraphRuntime:
-    """A ConvRot runtime whose first block call loads the graph (``blocks.calls``; the RSS
-    grows by ``libraries`` and ``graph`` GiB) and whose first step is cancelled."""
+    """A ConvRot runtime whose first block call loads the graph (``blocks.graph_loaded``,
+    as the inductor's return sets it; the RSS grows by ``libraries`` and ``graph`` GiB) and
+    whose first step is cancelled."""
 
     text_encoder = transformer = mock.Mock()
 
@@ -1529,8 +1638,9 @@ class GraphRuntime:
         self.closed = False
 
     def __call__(self, callback_on_step_end=None, **kwargs):
-        if not self.blocks.calls:
+        if not self.blocks.graph_loaded:
             self.rss[0] += self.graph
+            self.blocks.graph_loaded = True
         self.blocks.calls += 1
         self.rss[0] += self.libraries
         callback_on_step_end(self, 0, None, {})
@@ -1564,7 +1674,7 @@ class CancelledFirstConvRotImage(GateCase):
         # One image: a group never runs ConvRot (it plans FP8, bf16 and the tiled decode).
         engine = self.engine(START / GiB, performance=True, vram_free=6.0)
         engine.compiled_keys = set()
-        blocks = SimpleNamespace(calls=0)
+        blocks = SimpleNamespace(calls=0, graph_loaded=False)
         engine.blocks = blocks
         rss = self.rss
 
@@ -1624,6 +1734,75 @@ class CancelledFirstConvRotImage(GateCase):
         engine._grow(first_image=True)
         self.assertAlmostEqual(engine.credit / GiB, before / GiB + self.STAGING + 0.2, delta=0.005)
 
+    def warm_up_failing(self, loads):
+        """The warm-up at start, its call out of memory: after the inductor returned the
+        graph (``loads``: its RAM taken, ``graph_loaded`` set) or before."""
+        import torch
+        from zimage_consumer import precompile
+        engine = self.engine(START / GiB, performance=True, vram_free=6.0)
+        engine.compiled_keys = set()
+        rss = self.rss
+        blocks = SimpleNamespace(calls=0, graph_loaded=False)
+
+        def warm(call):
+            if loads:
+                rss[0] += self.GRAPH
+                blocks.graph_loaded = True
+            raise torch.OutOfMemoryError("CUDA out of memory (test)")
+
+        blocks.warm = warm
+        engine.blocks = blocks
+        engine.compiled_blocks = lambda: blocks
+        engine._admit_warm_up = lambda call: None
+        engine.compile_dir = Path("compile")
+        with mock.patch.object(precompile, "recorded_call", lambda compile_dir: {"inputs": []}), \
+                mock.patch("torch.cuda.empty_cache", lambda: None):
+            self.assertEqual(engine.warm_compiled()["state"], "failed")
+        self.assertNotIn(budget.COMPILED_GRAPH, engine.compiled_keys)  # nothing recorded
+        return engine
+
+    def first_convrot_image(self, engine):
+        """A ConvRot runtime built, its first image bringing 0.2 GiB and the graph if it is
+        not loaded; returns the credit it brought, in GiB."""
+        rss = self.rss
+        before = engine.credit
+
+        def build(plan, request):
+            self.assertEqual(plan["profile"]["dit"], "convrot")
+            engine.runtime = GraphRuntime(rss, engine.blocks, 0.0, self.GRAPH)
+            engine.loaded = {"dit": plan["profile"]["dit"], "text": plan["profile"]["text"]}
+            rss[0] += self.STAGING
+            return 0.0
+
+        engine._runtime_for = build
+        plan, sampler, _ = engine._build([Request("a cat", 512, 512, 7, 4.0, 14.0, "performance")],
+                                         lambda event: None)
+        sampler.stop()
+        self.assertIn(budget.COMPILED_GRAPH, plan["compile"])  # priced again: the safe side
+        engine.runtime(callback_on_step_end=lambda *a: None)  # its first block call
+        rss[0] += 0.2
+        engine._grow(first_image=True)
+        return (engine.credit - before) / GiB
+
+    def test_a_warm_up_that_failed_after_the_load_is_not_taken_twice(self):
+        # A review of the merged fixes of external review 7: a warm-up that failed after
+        # the graph loaded left no fact of it, so the next first image's growth, which
+        # did not load it, was lowered by it a second time.
+        engine = self.warm_up_failing(loads=True)
+        self.assertTrue(engine._graph_loaded())
+        credit = self.first_convrot_image(engine)
+        self.assertFalse(engine.built["graph"])
+        self.assertAlmostEqual(credit, self.STAGING + 0.2, delta=0.005)
+
+    def test_a_warm_up_that_failed_before_the_load_leaves_it_to_the_image(self):
+        engine = self.warm_up_failing(loads=False)
+        self.assertFalse(engine._graph_loaded())
+        credit = self.first_convrot_image(engine)
+        self.assertTrue(engine.built["graph"])
+        # The image loaded the graph: its growth gives up the graph's RAM, not credited.
+        graph = budget.WARM_UP_RAM / GiB
+        self.assertAlmostEqual(credit, max(0.0, self.STAGING + 0.2 + self.GRAPH - graph), delta=0.005)
+
 
 class TrackedStaging:
     """``streaming.Engine`` as the runtime makes it: its pinned staging, closed or not."""
@@ -1651,7 +1830,7 @@ class AbortThatFails(GateCase):
         for count in (1, 2):
             with self.subTest(images=count):
                 engine = self.engine(START / GiB, vram_free=6.0)
-                blocks = SimpleNamespace(calls=1)  # no graph to load
+                blocks = SimpleNamespace(calls=1, graph_loaded=True)  # no graph to load
                 rss = self.rss
                 before = engine.credit
 

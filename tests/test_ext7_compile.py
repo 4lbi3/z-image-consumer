@@ -403,10 +403,11 @@ def on_the_gpu(call):
 
 
 class GraphRan(unittest.TestCase):
-    """Whether the compiled graph ran in this process (``CompiledBlocks.calls``, read by the
-    engine as the graph loaded, and ``warm_ran``) is said only by a call that returned: a
-    first call out of memory before the graph loaded credited its load to the next
-    runtime's first image (ext7-engine's review of review 7)."""
+    """A compiled call is counted (``CompiledBlocks.calls``, the report's and the probe's)
+    only once it returned. Whether the graph is loaded (``graph_loaded``, which the engine
+    reads, ``Engine._graph_loaded``) is the inductor's return of it, before it runs: a call
+    that then raises leaves it loaded, one that raises before (the compile or the cache's
+    load) does not (ext7-engine's reviews of review 7)."""
 
     def failing(self, error):
         def function(*inputs):
@@ -428,20 +429,79 @@ class GraphRan(unittest.TestCase):
                     run_blocks(blocks, modules, 96)
                 self.assertEqual(blocks.calls, 1)
 
-    def test_a_warm_up_that_raises_is_not_one_that_ran(self):
+    @contextlib.contextmanager
+    def inductor(self, compile_fx):
+        """dynamo as ``StubbedInductor`` runs it, the inductor replaced by ``compile_fx``."""
+        import torch._dynamo
+        torch._dynamo.reset()
+        try:
+            with mock.patch("torch._inductor.compile_fx.compile_fx", compile_fx):
+                yield
+        finally:
+            torch._dynamo.reset()
+
+    def loaded_then_failing(self, error):
+        """The inductor returns the graph (loaded), and its run raises ``error``."""
+        def compile_fx(graph, example_inputs):
+            def run(*inputs):
+                raise error
+            return run
+        return self.inductor(compile_fx)
+
+    def failing_to_load(self, error):
+        """The inductor raises ``error`` before it returns the graph."""
+        def compile_fx(graph, example_inputs):
+            raise error
+        return self.inductor(compile_fx)
+
+    def errors(self):
         import torch
+        return (torch.OutOfMemoryError("CUDA out of memory (test)"), RuntimeError("a Triton kernel failed (test)"))
+
+    def test_an_image_call_that_raises_after_the_load_leaves_the_graph_loaded(self):
+        from tests.test_compiled import WarmUp, run_blocks
+        for error in self.errors():
+            with self.subTest(error=type(error).__name__):
+                blocks, modules = WarmUp().new_process()
+                self.assertFalse(blocks.graph_loaded)
+                with self.loaded_then_failing(error), self.assertRaises(type(error)):
+                    run_blocks(blocks, modules, 96)
+                self.assertTrue(blocks.graph_loaded)
+                self.assertEqual(blocks.calls, 0)
+
+    def test_a_warm_up_that_raises_after_the_load_leaves_the_graph_loaded(self):
+        # The case the engine read wrongly: the warm-up failed after the load, nothing
+        # recorded, and the next first image's growth gave up the graph a second time.
+        spec = real_call()
+        from tests.test_compiled import WarmUp
+        for error in self.errors():
+            with self.subTest(error=type(error).__name__):
+                blocks, _ = WarmUp().new_process()
+                with self.loaded_then_failing(error), self.assertRaises(type(error)):
+                    blocks.warm(spec, device="cpu")
+                self.assertTrue(blocks.graph_loaded)
+
+    def test_a_failure_before_the_load_leaves_it_unloaded(self):
+        from tests.test_compiled import WarmUp, run_blocks
+        spec = real_call()
+        for error in self.errors():
+            with self.subTest(error=type(error).__name__):
+                blocks, modules = WarmUp().new_process()
+                with self.failing_to_load(error), self.assertRaises(Exception):
+                    run_blocks(blocks, modules, 96)
+                self.assertFalse(blocks.graph_loaded)
+                blocks, _ = WarmUp().new_process()
+                with self.failing_to_load(error), self.assertRaises(Exception):
+                    blocks.warm(spec, device="cpu")
+                self.assertFalse(blocks.graph_loaded)
+
+    def test_a_warm_up_that_returns_loaded_the_graph(self):
         from tests.test_compiled import StubbedInductor, WarmUp
         spec = real_call()
         blocks, _ = WarmUp().new_process()
-        self.assertFalse(blocks.warm_ran)
-        blocks.function = self.failing(torch.OutOfMemoryError("CUDA out of memory"))
-        with self.assertRaises(torch.OutOfMemoryError):
-            blocks.warm(spec, device="cpu")
-        self.assertFalse(blocks.warm_ran)
-        blocks.function = None
         with StubbedInductor():
             blocks.warm(spec, device="cpu")
-        self.assertTrue(blocks.warm_ran)
+        self.assertTrue(blocks.graph_loaded)
         self.assertEqual(blocks.calls, 0)  # the warm-up is not an image's call
 
 

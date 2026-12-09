@@ -647,12 +647,14 @@ class CompiledBlocks:
         self.compiles = 0
         self.cache_keys = []  # the inductor's cache keys its graphs were looked up under (precompile.cache_keys)
         self.seconds = 0.0
-        # The compiled calls that returned: the graph loaded and ran in this process
-        # (``Engine._graph_loaded``). A call that raised (out of memory before the graph
-        # loaded) is not one: counted before the call, it credited the graph's load to the
-        # next runtime's first image (0.2.0's external review 7).
+        # The compiled calls that returned (``report``, tools/compiled_probe.py): a call that
+        # raised is not one. Whether the graph is loaded is ``graph_loaded``.
         self.calls = 0
-        self.warm_ran = False  # the warm-up's call returned: its graph ran here
+        # The compiled graph is loaded in this process: the inductor returned it (compiled,
+        # or loaded from its cache) to dynamo, before it first runs. A call that raises
+        # afterwards (out of memory in its kernels: an image's, or the warm-up's) leaves it
+        # loaded, and its RAM held (``Engine._graph_loaded``: 0.2.0's external review 7).
+        self.graph_loaded = False
         self.eager_calls = 0  # per-token modulation or no modulation: diffusers' own forward
         self.shapes = {}  # tokens -> calls
         self.patterns = set()  # the int8/bf16 patterns of the Linears seen
@@ -713,6 +715,7 @@ class CompiledBlocks:
             with cache_keys() as keys:
                 compiled = compile_fx(graph, example_inputs)
             self.cache_keys.extend(keys)
+            self.graph_loaded = True
             return compiled
 
         self.function = torch.compile(function, backend=backend, dynamic=False, fullgraph=False)
@@ -900,7 +903,6 @@ class CompiledBlocks:
             self.function(x, attn_mask, freqs, adaln_input, *tensors)
             if x.is_cuda:
                 torch.cuda.synchronize()
-        self.warm_ran = True
         del inputs, x, attn_mask, freqs, adaln_input, tensors
         if self.compiles != before:
             self.seconds += time.perf_counter() - started

@@ -551,8 +551,7 @@ class Engine:
                 f"to try ConvRot again", {"models": mode})
         if self._ready_with_lossless(mode):
             # DF11 is installed, and held back until its decoder is checked here (prepare_decoders).
-            why = (f"their decoder does not work here ({self.lossless_refused})" if self.lossless_refused
-                   else "their decoder is checked when the GPU is free (in a moment)")
+            why = self.lossless_refused or "their decoder is checked when the GPU is free (in a moment)"
             return budget.Infeasible(
                 f"the {mode} mode's compressed (DF11) weights are not usable yet: {why}; "
                 f"the bf16 weights work without it", {"models": mode})
@@ -739,14 +738,16 @@ class Engine:
     def _graph_loaded(self):
         """Whether ConvRot's graph is loaded in this process, one fact apart from whether an
         image ended or its growth was measured: the warm-up or an image recorded it
-        (``compiled_keys``), or a compiled block was called, which loads it (an image
-        cancelled after its first step, or failed, records nothing: 0.2.0's external
-        review 7, where a cancelled first image's graph was credited as reusable RAM). The
-        credit reads it here (``_build``, ``_grow``). The plan and the warm-up go by what
-        was recorded (``compiled_keys``): after such an image they price, or load, the
-        graph again, the safe side."""
-        calls = getattr(self.blocks, "calls", 0)
-        return budget.COMPILED_GRAPH in self.compiled_keys or (isinstance(calls, int) and calls > 0)
+        (``compiled_keys``), or the compiled blocks loaded it (``CompiledBlocks.graph_loaded``,
+        set when the inductor returned it, before it runs): an image cancelled after its
+        first step, and an image or a warm-up whose call failed after the load, record
+        nothing (0.2.0's external review 7, where a cancelled first image's graph was
+        credited as reusable RAM; and a warm-up that failed after the load had the next
+        first image's growth lowered by the graph a second time). The credit reads it here
+        (``_build``, ``_grow``). The plan and the warm-up go by what was recorded
+        (``compiled_keys``): after such a failure they price, or load, the graph again,
+        the safe side."""
+        return budget.COMPILED_GRAPH in self.compiled_keys or getattr(self.blocks, "graph_loaded", False) is True
 
     def _credit_cap(self):
         """The most the plan credits to runtimes: what the calibration's fresh process
@@ -783,7 +784,16 @@ class Engine:
         ones in ``lossless_pending``), so no plan compiles or runs anything on the GPU.
         The GPU's owner calls it where nothing else runs on the GPU: ``__init__``, before
         any image, and the server under its GPU lock after the models changed
-        (``App.refresh_engine``). Holds the engine's lock. Returns the offered inventory."""
+        (``App.refresh_engine``). Holds the engine's lock. Returns the offered inventory.
+
+        A decoder that does not work here (``compress.CodecUnavailable``) and a GPU out of
+        memory are refusals (``lossless_refused``, which ``missing`` says): the compressed
+        weights are held back, and checked again at the next refresh of the models (each
+        refresh reads them as pending again). Any other error (a CUDA error, which leaves
+        the context unusable) is raised, the weights refused with it. Before the fresh
+        review of external review 7 every error was a refusal: a GPU out of memory for a
+        moment at start refused DF11 under the words of a decoder that does not work, and
+        a broken context went unsaid."""
         if self.lossless_pending is None:
             return self.lossless
         from . import compress
@@ -793,9 +803,16 @@ class Engine:
                 return self.lossless
             try:
                 compress.kernel()
-            except Exception as error:  # CodecUnavailable, or the GPU's: the bf16 weights still work
-                self.lossless_refused = str(error)
+            except compress.CodecUnavailable as error:  # the bf16 weights still work
+                self.lossless_refused = f"their decoder does not work here ({error})"
                 return self.lossless
+            except torch.OutOfMemoryError:
+                self.lossless_refused = ("the GPU was out of memory when their decoder was checked; it is checked "
+                                         "again when the models change (Models), or at the next start")
+                return self.lossless
+            except BaseException as error:
+                self.lossless_refused = f"their decoder's check failed ({error_line(error)})"
+                raise
             self._codec_ok, self.lossless_refused = True, None
             # Offered as refresh_weights offers them, from the weights installed now (a refresh
             # may have run meanwhile): the inventory and ``allowed`` together.
@@ -946,11 +963,13 @@ class Engine:
         try:
             return self.plan_budgets(requests, replacing=replacing, max_group=max_group)
         except budget.Infeasible as refused:
-            if room >= asked or "ram_GiB" not in refused.needs:
+            if room >= asked:
                 raise
+            # Planned at the room: every refusal of that plan says so, whatever it is about
+            # (the VRAM at the smaller cache too: a fresh review of external review 7).
             raise budget.Infeasible(f"RAM: {asked:g} GiB asked, {room:.1f} GiB are free for this process now "
-                                    f"(other programs hold the rest); {refused.reason}",
-                                    {**refused.needs, "ram_free_GiB": room}) from refused
+                                    f"(other programs hold the rest), so it was planned at {room:.1f} GiB; "
+                                    f"{refused.reason}", {**refused.needs, "ram_free_GiB": room}) from refused
 
     def ram_room_gib(self):
         """The most RAM this process can hold now: its RSS and what the machine has

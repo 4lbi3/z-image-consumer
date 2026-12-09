@@ -1093,15 +1093,41 @@ MUTATIONS = [
      "            self._compile(block)\n        self.shapes[x.shape[1]]",
      "            self._compile(block)\n        self.calls += 1\n        self.shapes[x.shape[1]]",
      "tests.test_ext7_compile.GraphRan"),
-    ("X7-C24 a warm-up taken as run before it returns", "zimage_consumer/compiled.py",
-     "        started = time.perf_counter()\n        with torch.inference_mode():\n            inputs = [make_input(",
-     "        started = time.perf_counter()\n        self.warm_ran = True\n        with torch.inference_mode():\n"
-     "            inputs = [make_input(",
-     "tests.test_ext7_compile.GraphRan"),
     ("X7-C20 a compile without caches starts anyway", "zimage_consumer/precompile.py",
      "    off = caches_off()\n    if off is not None:\n        emit({\"done\": False,",
      "    off = None\n    if off is not None:\n        emit({\"done\": False,",
      "tests.test_ext7_compile.CacheSettings"),
+    # X7-E17 on: a review of the merged fixes of external review 7 (experimental 2a56bfc). The
+    # graph loaded is the inductor's return of it (``CompiledBlocks.graph_loaded``), which the
+    # engine reads; the decoder's check refuses only a decoder that does not work and a GPU out
+    # of memory; a plan lowered to the room says so whatever refuses it.
+    ("X7-E17 the graph taken as loaded before the inductor returns it", "zimage_consumer/compiled.py",
+     "                compiled = compile_fx(graph, example_inputs)\n            self.cache_keys.extend(keys)\n"
+     "            self.graph_loaded = True\n",
+     "                self.graph_loaded = True\n                compiled = compile_fx(graph, example_inputs)\n"
+     "            self.cache_keys.extend(keys)\n", "tests.test_ext7_compile.GraphRan"),
+    ("X7-E18 the graph's load not said", "zimage_consumer/compiled.py",
+     "            self.graph_loaded = True\n            return compiled\n", "            return compiled\n",
+     "tests.test_ext7_compile.GraphRan"),
+    ("X7-E19 the engine reads the graph from the calls that returned", "zimage_consumer/engine.py",
+     "getattr(self.blocks, \"graph_loaded\", False) is True\n", "getattr(self.blocks, \"calls\", 0) > 0\n",
+     "tests.test_held_ram.CancelledFirstConvRotImage"),
+    ("X7-E20 every error of the decoder's check a refusal", "zimage_consumer/engine.py",
+     "                self.lossless_refused = f\"their decoder's check failed ({error_line(error)})\"\n"
+     "                raise\n",
+     "                self.lossless_refused = f\"their decoder's check failed ({error_line(error)})\"\n"
+     "                return self.lossless\n", "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X7-E21 a GPU out of memory at the decoder's check raised", "zimage_consumer/engine.py",
+     "            except torch.OutOfMemoryError:\n                self.lossless_refused = (",
+     "            except ImportError:\n                self.lossless_refused = (",
+     "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X7-E22 the decoder's failed check raised without a reason", "zimage_consumer/engine.py",
+     "                self.lossless_refused = f\"their decoder's check failed ({error_line(error)})\"\n",
+     "", "tests.test_held_ram.LosslessCheckedAtStart"),
+    ("X7-E23 the RAM lowered said only when the RAM refuses", "zimage_consumer/engine.py",
+     "            if room >= asked:\n                raise\n",
+     "            if room >= asked or \"ram_GiB\" not in refused.needs:\n                raise\n",
+     "tests.test_held_ram.OneAdmission"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
