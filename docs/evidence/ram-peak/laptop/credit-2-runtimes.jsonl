@@ -1,0 +1,3 @@
+{"runtime": 1, "start": 0.89, "peak": 7.51, "cache": 5.42, "peak_less_cache": 2.09, "quiet_after": 7.506, "planned_held_MiB": 0, "after_close": 1.565, "credit": 0.676, "held_now": 0.0}
+{"runtime": 2, "start": 1.57, "peak": 7.51, "cache": 5.42, "peak_less_cache": 2.09, "quiet_after": 7.511, "planned_held_MiB": 0, "after_close": 1.572, "credit": 0.682, "held_now": 0.0}
+{"start_rss": 0.851, "base_rss": 2.205, "cap": 1.354, "left_by_the_first": 0.714, "peak_less_cache": [2.09, 2.09], "seconds": 54.9}

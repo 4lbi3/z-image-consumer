@@ -640,6 +640,26 @@ class ProcessTrees(unittest.TestCase):
         self.assertFalse(_alive(grandchild))
         self.assertIsNotNone(tree.process.poll())
 
+    @unittest.skipIf(POSIX, "the job's own count of its processes is Windows'")
+    def test_stop_waits_for_the_jobs_count(self):
+        # Terminating a job is asked, not waited for: stop() returns once the job's own
+        # count says none of its processes is left. On the laptop they were gone before the
+        # test looked, so a stop that did not wait (X6-C29) passed the test above; here the
+        # count says "empty" only from its fourth reading.
+        tree = self.tree("wait")
+        self.grandchild()
+        readings = []
+        real = downloads._job_empty
+
+        def counted(job):
+            readings.append(real(job))
+            return len(readings) >= 4 and readings[-1]
+
+        with mock.patch.object(downloads, "_job_empty", counted):
+            tree.stop()
+        self.assertGreaterEqual(len(readings), 4)
+        self.assertTrue(readings[-1])
+
     @unittest.skipUnless(POSIX, "SIGTERM and its grace are POSIX's (Windows: the job ends them at once)")
     def test_the_guard_outlives_its_groups_sigterm(self):
         # The group's SIGTERM (ProcessTree.stop) leaves the guard running until the rest is

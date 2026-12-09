@@ -942,9 +942,11 @@ MUTATIONS = [
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
 ONLY = {"nt": [
+    # The tool resumed but not put in the job: skipping _enter_job left it suspended, and
+    # the tests waiting for it hung the whole run (6 hours on the laptop, external review 6).
     ("X6-C18 the tool not put in its Job Object", "zimage_consumer/downloads.py",
-     "        if self.job is not None and not _enter_job(self.job, self.process):\n",
-     "        if self.job is not None:\n", "tests.test_ext6_compile.ProcessTrees"),
+     "        return bool(ctypes.windll.kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), handle))\n",
+     "        return True\n", "tests.test_ext6_compile.ProcessTrees"),
     ("X6-C29 the job's end not waited for", "zimage_consumer/downloads.py",
      "            while not _job_empty(self.job) and time.monotonic() < deadline:\n", "            while False:\n",
      "tests.test_ext6_compile.ProcessTrees"),
@@ -980,9 +982,49 @@ if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Wi
                       "tests.test_requests"))
 
 
-def run(copy, tests):
-    done = subprocess.run([PY, "-m", "unittest", *tests.split()], cwd=copy, capture_output=True, text=True)
-    return done.returncode, (done.stderr.strip().splitlines() or ["?"])[-1]
+CONTROL_LIMIT = 1800  # seconds for a control's modules; the whole suite has SUITE_LIMIT
+SUITE_LIMIT = 3600
+
+
+def run(copy, tests, limit=CONTROL_LIMIT):
+    """``python -m unittest TESTS`` in the copy: its exit status (None when it was still
+    running after ``limit`` seconds) and the last line of its stderr. Every process the
+    run started is ended when it ends, however it ends (Windows: a Job Object,
+    ``downloads.ProcessTree`` of the tree as it is, not of the copy; POSIX: its session),
+    and its output goes to files: a control that left a process behind, or hung, held the
+    pipe this read and stopped the whole run (X6-C18 left its tool suspended: 6 hours on
+    the laptop, external review 6)."""
+    command = [PY, "-m", "unittest", *tests.split()]
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        if os.name == "nt":
+            sys.path.insert(0, str(ROOT))
+            try:
+                from zimage_consumer.downloads import ProcessTree
+            finally:
+                sys.path.remove(str(ROOT))
+            tree = ProcessTree(command, cwd=copy, stdout=out, stderr=err)
+            process, stop = tree.process, tree.stop
+        else:
+            import signal
+            process = subprocess.Popen(command, cwd=copy, stdout=out, stderr=err, start_new_session=True)
+
+            def stop():
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                process.wait()
+        try:
+            status = process.wait(limit)
+        except subprocess.TimeoutExpired:
+            status = None
+        finally:
+            stop()
+        err.seek(0)
+        lines = err.read().decode("utf-8", "replace").strip().splitlines()
+    if status is None:
+        return None, f"HUNG: still running after {limit} s"
+    return status, (lines or ["?"])[-1]
 
 
 def link(target, link_path):
@@ -1055,12 +1097,14 @@ def main():
                 status, last = run(copy, tests)
             finally:
                 path.write_text(original, encoding="utf-8", newline="")
-            missed += status == 0
-            print(f"{'caught' if status else 'NOT CAUGHT'}: {name} -> {tests}: {last}", flush=True)
-        status, last = run(copy, "discover -s tests")
+            caught = status not in (0, None)  # a hang is a broken control, not a catch
+            missed += not caught
+            verdict = "caught" if caught else "NOT CAUGHT" if status == 0 else "HUNG"
+            print(f"{verdict}: {name} -> {tests}: {last}", flush=True)
+        status, last = run(copy, "discover -s tests", SUITE_LIMIT)
         print(f"restored, whole suite: {last}")
         print(f"{len(mutations) - missed}/{len(mutations)} regressions caught")
-        return 1 if missed or status else 0
+        return 1 if missed or status != 0 else 0  # None: the suite hung
     finally:
         if (copy / "models").exists():
             unlink(copy / "models")
