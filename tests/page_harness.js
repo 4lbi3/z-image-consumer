@@ -47,7 +47,7 @@ class Element {
 
 // One page: its elements, storage, server and script, made again by load().
 let elements, storage, documentListeners, context, events;
-let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts;
+let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 
 function newPage() {
   elements = new Map();
@@ -71,7 +71,7 @@ function newPage() {
   pending = [];  // [{kind, body, release}] held answers, oldest first
   posts = [];  // the bodies of /api/generate, with how they were sent and what was wrong
   requests = [];  // every /api/plan body of the page's own plans
-  way = null; modelsState = null; reloaded = 0; historyItems = []; reads = 0;
+  way = null; modelsState = null; reloaded = 0; historyItems = []; reads = 0; refuse = null;
   // What the user typed or chose last, by the request's keys: what every request sent must
   // carry (INVALID: a value that must stop Generate). Kept by the user's actions below.
   typed = {};
@@ -131,6 +131,7 @@ function typedValue(id, text) {
 }
 
 function respond(data) { return { ok: true, statusText: "OK", json: async () => data }; }
+function failure(error) { return { ok: false, statusText: "Error", json: async () => ({ error }) }; }
 function fetch(path, options = {}) {
   const body = options.body ? JSON.parse(options.body) : undefined;
   if (path === "/api/info") {
@@ -140,6 +141,7 @@ function fetch(path, options = {}) {
   if (path === "/api/history") return Promise.resolve(respond(historyItems));
   if (path === "/api/models") return Promise.resolve(respond(JSON.parse(JSON.stringify(modelsState))));
   if (path === "/api/generate") {
+    if (refuse) return Promise.resolve(failure(refuse));  // the server refused it: no image
     posts.push({ ...body, way, wrong: wrong(body) });
     // "New random seed for each image": the seed typed is sent once; the page draws the next.
     if (run("settings.newSeed")) delete typed.seed;
@@ -155,7 +157,8 @@ function fetch(path, options = {}) {
     const free = { ...defaults };  // the free memory when it was asked
     const answer = () => respond(kind === "defaults" ? free : { ...planFor(body), asked: body });
     if (!held[kind]) return Promise.resolve(answer());
-    return new Promise((resolve) => pending.push({ kind, body, release: () => resolve(answer()) }));
+    // release(error): the answer fails with that error.
+    return new Promise((resolve) => pending.push({ kind, body, release: (error) => resolve(error ? failure(error) : answer()) }));
   }
   return Promise.reject(new Error(`unexpected ${path}`));
 }
@@ -242,6 +245,16 @@ const info = (over = {}) => ({ sizes: [{ label: "1024²", width: 1024, height: 1
                                 steps: 8, out: "outputs", models: false,
                                 modes: {}, setup: false, device: "GPU", machine: "laptop", defaults: LAPTOP,
                                 fp8_available: false, lossless_available: false, convrot_available: false, ...over });
+
+// The page loaded again in the same tab (location.reload()): the same storage, server and
+// history, a new document and script. What the user typed is still what they meant.
+async function reopen() {
+  const kept = { storage, typed, texts, historyItems, posts, serverInfo };
+  newPage();
+  ({ storage, typed, texts, historyItems, posts, serverInfo } = kept);
+  run(source);
+  await settle();
+}
 
 async function load(settings, over, shots = []) {
   newPage();
@@ -426,6 +439,10 @@ async function typedCase(edit, redraw, timing, first) {
   for (const q of pending.splice(0)) q.release();
   await settle();
   const overwritten = Object.entries(texts).filter(([id, text]) => elements.get(id).value !== text).map(([id]) => id);
+  if (typed.prompt !== undefined && elements.get("prompt").value !== typed.prompt) overwritten.push("prompt");
+  for (const id of ["vram", "ram"])
+    if (typed[`${id}_gib`] !== undefined && +elements.get(id).value !== typed[`${id}_gib`]) overwritten.push(id);
+  if (edit.newSeed && elements.get("newSeed").checked !== true) overwritten.push("newSeed");
   // Generate pressed both ways at every step, the one the case names first; the answers its
   // new inputs ask for held or not, released one at a time.
   const tryBoth = () => {
@@ -477,6 +494,58 @@ const scenarios = {
     before = posts.length;
     page.click(); page.ctrlEnter();
     return { comparisons, sent, after: posts.slice(before), budget: page.budget };
+  },
+  // The page loaded again (the events back after a loss, or the engine started) with a width
+  // and a seed typed and not left, the prompt typed, and maybe another tab's settings saved
+  // since: it comes back with what this tab had typed, and Generate sends it.
+  async reload() {
+    const cases = [];
+    for (const trigger of ["the events back", "the engine started"]) for (const tabs of [1, 2]) {
+      await load(CUSTOM);
+      event(IDLE);
+      await settle();
+      page.type("a grey wolf at dusk");
+      page.fill("width", "768"); page.fill("seed", "7");
+      if (tabs === 2) storage.set("zic.settings", JSON.stringify({ ...CUSTOM, prompt: "another tab's prompt", width: 512, seed: "99", vram: 2.5 }));
+      const before = reloaded;
+      if (trigger === "the events back") { events.onerror(); events.onopen(); }
+      else { event({ ...IDLE, engine: false }); event(IDLE); }
+      const again = reloaded > before;
+      if (again) await reopen();
+      const shown = Object.fromEntries(["prompt", "width", "height", "seed"].map((id) => [id, elements.get(id).value]));
+      const start = posts.length;
+      page.click(); page.ctrlEnter();
+      cases.push({ trigger, tabs, again, shown, budget: page.budget, sent: posts.slice(start) });
+    }
+    return { cases };
+  },
+  // Answers that fail. A preset's read fails: the budget on screen stays, under the preset it
+  // is. A request refused with the new-seed box on: the seed sent comes back to the field.
+  async failures() {
+    const seen = {};
+    await load(CUSTOM);  // 3 / 4 GiB: Custom
+    held.defaults = true;
+    page.preset("fastest"); page.preset("fastest");
+    await settle();
+    pending.shift().release(); await settle();  // the first read: no longer the last, dropped
+    pending.shift().release("no answer"); await settle();  // the last read fails
+    let start = posts.length; page.click(); page.ctrlEnter();
+    seen.crossed = { budget: page.budget, sent: posts.slice(start) };
+    await load({ ...SAVED, preset: "balanced" });  // 4 / 6 GiB: Balanced's
+    held.defaults = true;
+    page.preset("fastest"); await settle();
+    pending.shift().release("no answer"); await settle();
+    start = posts.length; page.click(); page.ctrlEnter();
+    seen.balanced = { budget: page.budget, sent: posts.slice(start) };
+    await load(CUSTOM);
+    page.check(true); page.fill("seed", "7");
+    refuse = "the queue is full";
+    page.ctrlEnter(); await settle();
+    seen.refused = { seed: elements.get("seed").value, toast: elements.get("toast").textContent, posts: posts.length };
+    refuse = null;
+    page.ctrlEnter(); await settle();
+    seen.refused.then = posts.map((p) => ({ seed: p.seed, wrong: p.wrong }));
+    return seen;
   },
   // A preset chosen before /api/info has answered: no read of the free memory is started
   // (start() takes the preset's budget from /api/info), and nothing fails.

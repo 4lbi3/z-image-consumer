@@ -848,7 +848,7 @@ MUTATIONS = [
     ("X6-U10 a Models task over leaves the plan of the engine before", "zimage_consumer/ui/index.html",
      "    if (modelsKey !== null && key !== modelsKey) schedulePlan();\n", "", "tests.test_ui_page.PageScript"),
     ("X6-U11 the events back after a restart with the page kept as it was", "zimage_consumer/ui/index.html",
-     "  events.onopen = () => { if (lost) location.reload(); };", "", "tests.test_ui_page.PageScript"),
+     "  events.onopen = () => { if (lost) reloadPage(); };", "", "tests.test_ui_page.PageScript"),
     # X6-E: external review 6 (Codex, f51aaa5), the admission gate (P1-1) and the VRAM
     # evidence tool's GPU (P2-6), tests/test_held_ram.py.
     ("X6-E1 a runtime swap built on the plan made with the old runtime there", "zimage_consumer/engine.py",
@@ -959,14 +959,22 @@ MUTATIONS = [
      "  if (value === null) { toast(FIELD_ERRORS[id]); $(id).value = String(settings[id]); return false; }\n",
      "tests.test_ui_page.PageScript"),
     ("X7-U5 the new-seed box draws a seed over the one typed before it is sent", "zimage_consumer/ui/index.html",
-     "  const sent = api(\"/api/generate\", request());  // taken now, from the fields as they are\n",
-     "  if (settings.newSeed) change({ seed: randomSeed() });\n  const sent = api(\"/api/generate\", request());\n",
+     "  const body = request(), sent = api(\"/api/generate\", body);  // taken now, from the fields as they are\n",
+     "  if (settings.newSeed) change({ seed: randomSeed() });\n  const body = request(), sent = api(\"/api/generate\", body);\n",
      "tests.test_ui_page.PageScript"),
     ("X7-U6 the controls not written by change", "zimage_consumer/ui/index.html",
      "  showControls(patch);\n  render();\n", "  render();\n", "tests.test_ui_page.PageScript"),
     ("X7-U7 Generate waits for the comparison with Fastest", "zimage_consumer/ui/index.html",
      "  try { answer = await api(\"/api/plan\", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); }",
      "  try { answer = await ask(\"/api/plan\", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); }",
+     "tests.test_ui_page.PageScript"),
+    # Found by the fresh review of the fix: the page loaded again lost the fields typed and took
+    # another tab's settings; a refused request with the new-seed box on lost the seed typed.
+    ("X7-U8 the page loaded again without taking the fields and saving its settings", "zimage_consumer/ui/index.html",
+     "function reloadPage() { commitFields(); save(); location.reload(); }",
+     "function reloadPage() { location.reload(); }", "tests.test_ui_page.PageScript"),
+    ("X7-U9 a refused request keeps the seed drawn over the one typed", "zimage_consumer/ui/index.html",
+     "    if (next && settings.seed === next && $(\"seed\").value === next) change({ seed: body.seed });\n", "",
      "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on

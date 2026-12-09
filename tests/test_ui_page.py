@@ -113,7 +113,7 @@ class Budgets(unittest.TestCase):
         self.assertIn("else if (!info.setup) // Custom", body)
         self.assertIn("if (!info.setup) save();", body)
         self.assertEqual(body.count("save()"), 1)
-        self.assertIn("if (previous && previous.engine === false && state.engine) { location.reload(); return; }",
+        self.assertIn("if (previous && previous.engine === false && state.engine) { reloadPage(); return; }",
                       function("onState"))
         self.assertEqual((server.SETUP_DEFAULTS["device_total_gib"], server.SETUP_DEFAULTS["ram_total_gib"]), (6.0, 16.0))
 
@@ -340,6 +340,35 @@ class PageScript(unittest.TestCase):
         for post in seen["posts"]:
             self.assertEqual(post["wrong"], [], post)
             self.assertEqual((post["vram_gib"], post["ram_gib"]), (5.5, 7.5))
+
+    def test_a_reload_keeps_what_this_tab_typed(self):
+        # The page loads again when its events come back or the engine starts. A width and a
+        # seed typed and not left were lost (the saved 1024 and 42 sent), and another tab's
+        # settings saved since were taken. reloadPage() takes the fields and saves this tab's.
+        for case in self.scenario("reload")["cases"]:
+            with self.subTest(trigger=case["trigger"], tabs=case["tabs"]):
+                self.assertTrue(case["again"])
+                self.assertEqual(case["shown"], {"prompt": "a grey wolf at dusk", "width": "768", "height": "1024", "seed": "7"})
+                self.assertEqual(case["budget"], {"preset": "custom", "vram": 3, "ram": 4})
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+                for post in case["sent"]:
+                    self.assertEqual(post["wrong"], [], post)
+                    self.assertEqual((post["width"], post["seed"]), (768, "7"))
+
+    def test_failed_answers(self):
+        seen = self.scenario("failures")
+        # Fastest chosen twice from Custom 3 / 4, the last read failed: the label said Fastest
+        # over the Custom budget. The budget on screen stays, under the preset it is.
+        self.assertEqual(seen["crossed"]["budget"], {"preset": "custom", "vram": 3, "ram": 4})
+        self.assertEqual(seen["balanced"]["budget"], {"preset": "balanced", "vram": 4, "ram": 6})
+        for case in (seen["crossed"], seen["balanced"]):
+            self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+            for post in case["sent"]:
+                self.assertEqual(post["wrong"], [], post)
+        # The new-seed box on, seed 7 typed, the request refused: 7 comes back, and is sent next.
+        refused = seen["refused"]
+        self.assertEqual((refused["seed"], refused["toast"], refused["posts"]), ("7", "the queue is full", 0))
+        self.assertEqual(refused["then"], [{"seed": "7", "wrong": []}])
 
     def test_a_models_task_plans_again(self):
         # Polls: busy, busy, idle (+1), idle, the engine's modes (+1), the compile (+1).

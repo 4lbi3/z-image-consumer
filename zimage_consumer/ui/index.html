@@ -467,7 +467,6 @@ function presetOf(vram, ram) {
 // read while Generate waits (ask), and taken only if it is the last preset chosen and still on
 // (a slider, Custom or another preset since: that budget stands; the same one again: its read).
 async function choosePreset(name) {
-  const before = settings.preset;
   change({ preset: name });
   if (name === "custom") { openAdvanced(true); $("vram").focus(); }
   // Before the page has started, start() takes the preset's budget from /api/info itself.
@@ -477,7 +476,8 @@ async function choosePreset(name) {
   const read = budgetRev, mine = () => read === budgetRev;
   try { defaults = await ask("/api/defaults"); }
   catch (error) {
-    if (mine()) { change({ preset: before }); toast(`Cannot read the free memory: ${error.message}`); }
+    // Not read: the budget on screen stays, under the preset it is (Custom if none).
+    if (mine()) { change({ preset: presetOf(settings.vram, settings.ram) }); toast(`Cannot read the free memory: ${error.message}`); }
     return;
   }
   if (!mine()) return;
@@ -854,12 +854,17 @@ async function generate() {
   if (!commitFields()) return;  // a field not valid: said, and nothing sent
   if (!canGenerate()) return;  // the button and Ctrl+Enter: only the inputs the plan on screen answers
   if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
-  const sent = api("/api/generate", request());  // taken now, from the fields as they are
+  const body = request(), sent = api("/api/generate", body);  // taken now, from the fields as they are
   // A new random seed for each image: the next one, drawn and shown once this one is taken, so
-  // the seed in the field is always the one Generate sends.
-  if (settings.newSeed) change({ seed: randomSeed() });
+  // the seed in the field is always the one Generate sends. Refused, the seed sent comes back
+  // (unless another was typed since): no image used it.
+  const next = settings.newSeed ? randomSeed() : null;
+  if (next) change({ seed: next });
   try { await sent; }
-  catch (error) { toast(error.message); }
+  catch (error) {
+    toast(error.message);
+    if (next && settings.seed === next && $("seed").value === next) change({ seed: body.seed });
+  }
 }
 
 function randomSeed() { return String(Math.floor(Math.random() * 2 ** 32)); }
@@ -869,7 +874,7 @@ function onState(state) {
   const previous = lastState;
   lastState = state;
   lastState.received = performance.now();
-  if (previous && previous.engine === false && state.engine) { location.reload(); return; }
+  if (previous && previous.engine === false && state.engine) { reloadPage(); return; }
   $("warming").textContent = !state.ready ? "warming up the planner…" : state.warming ? "warming up ConvRot…" : "";
   // The warm-up over: a plan made during it priced the graph's start (or chose without
   // ConvRot to avoid it). Plan again, so the estimate is what Generate will run. The first
@@ -1187,6 +1192,11 @@ function compileNote(k) {
   return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
 }
 
+// The page loads again (the engine started, or the events came back: the server may have
+// restarted). What is typed is taken first, and this tab's settings saved, so the page comes
+// back as this tab had it: not with the fields' last saved values, nor another tab's.
+function reloadPage() { commitFields(); save(); location.reload(); }
+
 // ---- start ---------------------------------------------------------------------
 async function start() {
   info = await api("/api/info");
@@ -1229,7 +1239,7 @@ async function start() {
   // other totals and modes). The page starts again from /api/info, with the settings saved.
   let lost = false;
   events.onerror = () => { lost = true; };
-  events.onopen = () => { if (lost) location.reload(); };
+  events.onopen = () => { if (lost) reloadPage(); };
 }
 
 showControls(settings);  // the saved settings, before anything can be typed
