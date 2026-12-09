@@ -152,7 +152,7 @@ class Trust(TempDir):
                     self.assertAlmostEqual(planned_compile_s(self.dir), self.cached if trusted else self.cold, 2)
                     self.assertEqual(precompile.cached_graphs(self.dir), {GRAPH} if trusted else set())
                     # The warm-up's call, and the warm-up itself.
-                    self.assertEqual(precompile.recorded_call(self.dir), {"inputs": []} if trusted else None)
+                    self.assertEqual(precompile.recorded_call(self.dir), CALL if trusted else None)
                     engine = engine_at(self.dir, FakeBlocks())
                     self.assertEqual(engine.warm_compiled()["state"], "warm" if trusted else "off")
                     # The Models panel and the command line (the manager reads state_reason).

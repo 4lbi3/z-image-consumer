@@ -76,6 +76,12 @@ class Refused(Exception):
     """A task that cannot start (nothing written)."""
 
 
+class NothingToDo(Refused):
+    """An install asked for whose every component is installed already: not a failure, a
+    result with no task (``models install`` goes on to the compile's readiness as after
+    one that ran; the page answers it as any refusal)."""
+
+
 class VerifyError(Exception):
     """A file whose size or digest is not the expected one (its partial file removed)."""
 
@@ -260,7 +266,9 @@ class Manager:
         busy = self._pending_components()
         plan = [c for c in plan if c not in busy]
         if not plan:
-            raise Refused("already installed" if not busy else "already being installed")
+            if busy:
+                raise Refused("already being installed")
+            raise NothingToDo("already installed")
         download = self.registry.plan_bytes(plan)[0]
         # The tasks before it write first: the disk must hold theirs and this one's.
         before = [c for c in self._pending_components(ordered=True) if not self.registry.available(c)]
@@ -1325,6 +1333,23 @@ def _unlink(path, tries=50):
             time.sleep(0.1)
 
 
+def run_helper(command, timeout):
+    """A helper command the model manager runs to read its output (nvidia-smi, another
+    Python's pip): ``(status, stdout)``. Started as every process the manager starts, a
+    ``ProcessTree``, and stopped as one however it ends (its exit, ``timeout`` seconds:
+    ``subprocess.TimeoutExpired``, an error): a manager killed during a slow query left the
+    query running outside any guard or job (0.2.0's external review 7). OSError when it
+    cannot start (on POSIX the guard starts it: a status of 1 then)."""
+    tree = ProcessTree(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                       text=True, encoding="utf-8", errors="replace")
+    try:
+        out, _ = tree.process.communicate(timeout=timeout)
+    finally:
+        tree.stop()
+        tree.process.stdout.close()
+    return tree.process.returncode, out
+
+
 STOP_WAIT = 20.0  # seconds a stopped tool's processes have to exit on SIGTERM, before SIGKILL (POSIX)
 KILL_WAIT = 5.0  # ... and the system, to end them once killed (SIGKILL, the job terminated)
 
@@ -1336,7 +1361,8 @@ class ProcessTree:
     last handle closes on Windows (the tool is started suspended, put in the job, then
     resumed: none of its children can start outside it). ``stop()`` ends them all.
 
-    The one way the model manager starts a process (``Manager._run``). A server that dies
+    The one way the model manager starts a process (``Manager._run`` for its tools,
+    ``run_helper`` for the commands it reads). A server that dies
     without its shutdown (killed outright, its console window closed) takes the tools'
     processes with it: on Windows the system closes the job's handle, on POSIX the guard
     sees its parent gone and ends them. ``process`` is the guard on POSIX: it exits only

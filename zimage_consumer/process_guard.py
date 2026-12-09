@@ -12,8 +12,9 @@ left. The guard ends them all, SIGTERM then SIGKILL after GRACE seconds, when
 
 "The others" are every descendant of the guard (on Linux the guard is their subreaper, so
 one that left its parent, or its process group by ``setsid``, is still found under it) and
-every member of its group. So no process the model manager started outlives the guard,
-and the guard outlives none of them while it runs (0.2.0's external review 6). Windows
+every member of its group, listed from /proc on Linux and by ``ps`` elsewhere, whether the
+tool still runs or not. So no process the model manager started outlives the guard, and
+the guard outlives none of them while it runs (0.2.0's external reviews 6 and 7). Windows
 needs no guard: the tool's Job Object is closed by the system with its last handle.
 
 Run as a file, not a module: the standard library only, and nothing of the package to import
@@ -58,19 +59,26 @@ def _subreaper():
 
 
 def _end_all(child, grace):
-    """Every process but the guard ended: SIGTERM, up to ``grace`` seconds, SIGKILL."""
-    if not os.path.isdir("/proc"):  # no /proc to list them by: the group, the guard spared
-        if child.poll() is None:
-            os.killpg(0, signal.SIGTERM)
-            deadline = time.monotonic() + grace
-            while child.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
+    """Every process but the guard ended: SIGTERM, up to ``grace`` seconds, SIGKILL. The
+    same however the tool ended, alive or not: a group member it left behind is found by
+    the table (``_table``) even when the tool has exited. Without /proc the fallback only
+    signalled the group while the tool ran, and a tool that exited before its grandchild
+    left it running (0.2.0's external review 7)."""
+    for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, KILL_WAIT)):
+        others = _others(child)
+        if others is None:  # no table at all: the group signalled, the guard spared (it ignores SIGTERM)
+            if number == signal.SIGTERM:
+                try:
+                    os.killpg(0, signal.SIGTERM)
+                except OSError:
+                    pass
+                deadline = time.monotonic() + grace
+                while child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
             if child.poll() is None:
                 child.kill()
                 child.wait()
-        return
-    for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, KILL_WAIT)):
-        others = _others(child)
+            return
         if not others:
             return
         for pid in others:
@@ -83,21 +91,54 @@ def _end_all(child, grace):
             time.sleep(0.05)
 
 
+def _table():
+    """Every process as ``{pid: (state, parent, group)}``: from /proc (Linux), else from
+    ``ps`` (macOS, the BSDs); None when neither can be read."""
+    table = {}
+    if os.path.isdir("/proc"):
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat", "rb") as stat:
+                    fields = stat.read().rsplit(b")", 1)[1].split()
+                table[int(name)] = (fields[0], int(fields[1]), int(fields[2]))  # state, parent, group
+            except (OSError, IndexError, ValueError):
+                continue
+        return table
+    try:
+        listing = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    try:
+        out, _ = listing.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        listing.kill()
+        listing.wait()
+        return None
+    if listing.returncode != 0:
+        return None
+    for line in out.splitlines():
+        try:
+            pid, parent, group, state = line.split()[:4]
+            pid, parent, group = int(pid), int(parent), int(group)
+        except ValueError:
+            continue
+        if pid != listing.pid:  # ps itself, in the guard's group: exited and reaped
+            table[pid] = (state[:1], parent, group)
+    return table or None
+
+
 def _others(child):
     """The processes still running, but the guard, of its group or under it (zombies of
-    the guard reaped on the way: the tool by its Popen, the re-parented ones here)."""
+    the guard reaped on the way: the tool by its Popen, the re-parented ones here); None
+    when the processes cannot be listed (``_table``)."""
     me = os.getpid()
     child.poll()
-    table = {}
-    for name in os.listdir("/proc"):
-        if not name.isdigit():
-            continue
-        try:
-            with open(f"/proc/{name}/stat", "rb") as stat:
-                fields = stat.read().rsplit(b")", 1)[1].split()
-            table[int(name)] = (fields[0], int(fields[1]), int(fields[2]))  # state, parent, group
-        except (OSError, IndexError, ValueError):
-            continue
+    table = _table()
+    if table is None:
+        return None
     under, grew = {me}, True
     while grew:
         found = {pid for pid, (_, parent, _) in table.items() if parent in under} - under

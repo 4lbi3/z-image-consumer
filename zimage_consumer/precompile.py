@@ -30,7 +30,9 @@ looked them up under (``CompiledBlocks.cache_keys``), never by what else the cac
 directory holds: a file of another graph, written there by another program sharing
 ``TORCHINDUCTOR_CACHE_DIR``, does not stand for the blocks' graph. A record that names no
 file of the graph is unknown: stale, and its graph priced as a cold compile (0.2.0's
-external review 6).
+external review 6). So is a record read by a process whose inductor caches are off, or
+whose compiler settings differ from the record's (``caches_off``, ``compile_config``), and
+one whose call the warm-up could not make (``call_problem``): 0.2.0's external review 7.
 
 One writer at a time, across processes: the compile holds ``record_lock`` from its first
 read of the record to its mark, and an image's update of the record takes it too.
@@ -129,18 +131,22 @@ def _device_before_cuda():
     (no nvidia-smi, no GPU visible, several kinds of GPU in an order nvidia-smi does not
     share). Asked once per process: the GPUs a process sees do not change."""
     import subprocess
+    from .downloads import run_helper
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     first = visible.split(",")[0].strip() if visible is not None else None
     if first == "" or (first is not None and first.startswith("-")):
         return None  # no GPU visible to CUDA
     try:
-        done = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,compute_cap", "--format=csv,noheader"],
-                              capture_output=True, text=True, timeout=10)
-        rows = [[cell.strip() for cell in line.split(",")] for line in done.stdout.strip().splitlines()]
+        # As every process the model manager starts: a process tree that does not outlive
+        # it (downloads.run_helper; a slow query outlived a manager killed meanwhile:
+        # 0.2.0's external review 7).
+        status, out = run_helper(["nvidia-smi", "--query-gpu=index,uuid,name,compute_cap", "--format=csv,noheader"],
+                                 timeout=10)
+        rows = [[cell.strip() for cell in line.split(",")] for line in out.strip().splitlines()]
         gpus = [(index, uuid, f"{name} sm_{cap.replace('.', '')}") for index, uuid, name, cap in rows]
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if done.returncode != 0 or not gpus:
+    if status != 0 or not gpus:
         return None
     if first is not None and first.startswith("GPU-"):
         named = [gpu for _, uuid, gpu in gpus if uuid == first]
@@ -151,14 +157,73 @@ def _device_before_cuda():
     return named[0] if len(named) == 1 else None
 
 
+# The compiler's settings that PyTorch reads from the environment (inductor, dynamo,
+# torch.compile): they enter the inductor's cache keys, or decide whether it compiles or
+# looks in its caches at all. The cache's directory is compared on its own (``inductor``).
+CONFIG_PREFIXES = ("TORCHINDUCTOR_", "TORCHDYNAMO_", "TORCH_COMPILE_")
+CONFIG_OWN = ("TORCHINDUCTOR_CACHE_DIR",)
+
+
+def compile_config():
+    """The compiler's settings this process was given in its environment
+    (``CONFIG_PREFIXES``), as a record keeps them: a graph compiled under other ones is
+    looked up under other keys, or not looked up."""
+    return {name: value for name, value in sorted(os.environ.items())
+            if name.startswith(CONFIG_PREFIXES) and name not in CONFIG_OWN}
+
+
+def _env_flag(names, default):
+    """A flag of PyTorch's configuration as it reads it from the environment
+    (``torch.utils._config_module``): the first of ``names`` set decides, "1" true, "0"
+    false, any other value by its truth as a string (so "false" is true)."""
+    for name in names:
+        value = os.environ.get(name)
+        if value is not None:
+            return value != "0" and bool(value)
+    return default
+
+
+def caches_off():
+    """Why the inductor's caches cannot serve a compiled graph to this process, or None
+    when they can: torch.compile disabled, every cache disabled, or the FX graph or the
+    AOTAutograd cache off. As PyTorch reads its settings from the environment, and as it
+    holds them now once its configuration is loaded here (a program may set them)."""
+    flags = {"torch.compile is disabled (TORCH_COMPILE_DISABLE)":
+             os.environ.get("TORCH_COMPILE_DISABLE", "0") == "1",
+             "the inductor's caches are disabled (TORCH_COMPILE_FORCE_DISABLE_CACHES)":
+             _env_flag(("TORCHINDUCTOR_FORCE_DISABLE_CACHES", "TORCH_COMPILE_FORCE_DISABLE_CACHES"), False),
+             "the FX graph cache is off (TORCHINDUCTOR_FX_GRAPH_CACHE)":
+             not _env_flag(("TORCHINDUCTOR_FX_GRAPH_CACHE", "TORCHINDUCTOR_FX_GRAPH_CACHE_DEFAULT"), True),
+             "the AOTAutograd cache is off (TORCHINDUCTOR_AUTOGRAD_CACHE)":
+             not _env_flag(("TORCHINDUCTOR_AUTOGRAD_CACHE",), True)}
+    loaded = {"torch._dynamo.config": ("disable", "torch.compile is disabled (TORCH_COMPILE_DISABLE)", True),
+              "torch.compiler.config": ("force_disable_caches", "the inductor's caches are disabled "
+                                                                "(TORCH_COMPILE_FORCE_DISABLE_CACHES)", True),
+              "torch._inductor.config": ("fx_graph_cache", "the FX graph cache is off (TORCHINDUCTOR_FX_GRAPH_CACHE)",
+                                         False),
+              "torch._functorch.config": ("enable_autograd_cache", "the AOTAutograd cache is off "
+                                                                   "(TORCHINDUCTOR_AUTOGRAD_CACHE)", False)}
+    for module, (name, why, off_when) in loaded.items():
+        config = sys.modules.get(module)
+        if config is None:
+            continue
+        try:
+            flags[why] = flags[why] or bool(getattr(config, name)) == off_when
+        except Exception:  # a configuration that cannot be read: not evidence that they serve
+            flags[why] = True
+    return next((why for why, off in flags.items() if off), None)
+
+
 def environment(compile_dir, keys=()):
     """What a record must match besides the versions: the inductor's cache directory, the
     cache ``keys`` the compiled blocks' graph was looked up under
     (``CompiledBlocks.cache_keys``), the graph's files in the cache (``graph_entries``:
-    those of the keys only) and the GPU (``device``)."""
+    those of the keys only), the GPU (``device``) and the compiler's settings
+    (``compile_config``)."""
     directory = inductor_dir(compile_dir)
     keys = sorted({key for key in keys if isinstance(key, str) and key})
-    return {"inductor": str(directory), "keys": keys, "entries": graph_entries(directory, keys), "device": device()}
+    return {"inductor": str(directory), "keys": keys, "entries": graph_entries(directory, keys), "device": device(),
+            "config": compile_config()}
 
 
 def read_record(compile_dir):
@@ -177,7 +242,62 @@ def read_record(compile_dir):
         value = record.get(field)
         if value is not None and not (isinstance(value, list) and all(isinstance(e, str) for e in value)):
             return None
+    config = record.get("config")
+    if config is not None and not (isinstance(config, dict)
+                                   and all(isinstance(k, str) and isinstance(v, str) for k, v in config.items())):
+        return None
     return record
+
+
+# The call the warm-up makes (``CompiledBlocks.warm``): the one the engine's blocks make
+# (``Engine.compiled_blocks``: W8A8, one dynamic graph, ``budget.COMPILED_GRAPH``), with
+# the block function's inputs: the activations (x, the attention mask, the rotary
+# frequencies, the modulation's input), then the block's tensors (``CompiledBlocks.tensors``:
+# the 6 norms, the modulation's weight and bias, each of the 7 Linears' weight and scale,
+# the outliers' index and weights).
+CALL_MODE, CALL_DYNAMIC = "w8a8", True
+CALL_INPUTS = 4 + 6 + 2 + 2 * 7 + 2
+CALL_DTYPES = {"bfloat16", "float16", "float32", "float64", "int8", "uint8", "int16", "int32", "int64", "bool",
+               "float8_e4m3fn", "float8_e5m2"}
+
+
+def _number(value, integer=False):
+    kinds = int if integer else (int, float)
+    return isinstance(value, kinds) and not isinstance(value, bool)
+
+
+def _tensor_spec(spec):
+    """Whether ``spec`` is a tensor as ``compiled.describe_input`` describes one, which
+    ``compiled.make_input`` can build."""
+    if not isinstance(spec, dict):
+        return False
+    shape, stride = spec.get("shape"), spec.get("stride")
+    return (isinstance(shape, list) and all(_number(n, True) and n >= 0 for n in shape)
+            and isinstance(stride, list) and len(stride) == len(shape) and all(_number(n, True) for n in stride)
+            and spec.get("dtype") in CALL_DTYPES and spec.get("device") in ("cuda", "cpu")
+            and all(isinstance(spec.get(flag), bool) for flag in ("parameter", "requires_grad", "inference")))
+
+
+def call_problem(call):
+    """Why ``call`` is not a call the warm-up can make (None: it is): the engine's blocks'
+    mode and token handling, the block's constants, and every input of the block function,
+    the first one with its token count. Checked by ``load``, once for every reader: a
+    record whose call the warm-up refused showed Compiled (0.2.0's external review 7)."""
+    if not isinstance(call, dict):
+        return "it is not an object"
+    if call.get("mode") != CALL_MODE or call.get("dynamic") is not CALL_DYNAMIC:
+        return f"it is not the engine's ({CALL_MODE}, one dynamic graph)"
+    if not (_number(call.get("heads"), True) and call["heads"] > 0
+            and _number(call.get("eps")) and _number(call.get("qk_eps"))):
+        return "the block's constants are missing"
+    inputs = call.get("inputs")
+    if not isinstance(inputs, list) or len(inputs) != CALL_INPUTS:
+        return f"it does not have the block function's {CALL_INPUTS} inputs"
+    if not (_tensor_spec(inputs[0]) and len(inputs[0]["shape"]) >= 2):
+        return "its first input has no token count"
+    if not all(spec is None or _tensor_spec(spec) for spec in inputs):
+        return "an input is not a tensor's description"
+    return None
 
 
 _held = threading.RLock()  # the record's lock within this process (record_lock)
@@ -228,9 +348,14 @@ def load(compile_dir):
     taken with the other's provenance (0.2.0's external review 6).
 
     The evidence: this PyTorch and Triton (the inductor keys its cache on them), this
-    build's graph listed, the cache directory the one recorded, the graph's own cache keys
-    named with files of those keys and no other (``_attributed``), still on the disk, for
-    this GPU (``device``: a process that cannot tell which GPU it has trusts no record)."""
+    build's graph listed, the inductor's caches on in this process (``caches_off``) with
+    the compiler's settings the record was written under (``compile_config``: other ones
+    look the graph up under other keys), the cache directory the one recorded, the graph's
+    own cache keys named with files of those keys and no other (``_attributed``), still on
+    the disk, for this GPU (``device``: a process that cannot tell which GPU it has trusts
+    no record), and a call the warm-up can make, when the record has one
+    (``call_problem``). With the caches disabled, a finished compile still answered
+    "already" (0.2.0's external review 7)."""
     from . import budget
     if not (Path(compile_dir) / GRAPHS).is_file():
         return None, "not compiled yet"
@@ -245,6 +370,19 @@ def load(compile_dir):
         return None, "the record lists no graph of this build"
     if record.get("inductor") is None or record.get("entries") is None or record.get("keys") is None:
         return None, "the record does not name the compiled graph's files in the inductor's cache (an earlier build)"
+    if record.get("config") is None:
+        return None, "the record does not name the compiler's settings (an earlier build)"
+    off = caches_off()
+    if off is not None:
+        return None, f"{off} in this process"
+    now = compile_config()
+    if record["config"] != now:
+        changed = sorted(name for name in {*record["config"], *now} if record["config"].get(name) != now.get(name))
+        return None, f"the compiler's settings changed since the compile ({', '.join(changed)})"
+    if record.get("call") is not None:  # without one: the graph served, no warm-up (state_reason)
+        problem = call_problem(record["call"])
+        if problem is not None:
+            return None, f"the record's call for the warm-up is malformed: {problem}"
     directory = inductor_dir(compile_dir)
     if not _same_path(record["inductor"], directory):
         return None, "the inductor's cache directory changed since the compile"
@@ -270,8 +408,9 @@ def cached_graphs(compile_dir):
 
 
 def _call_of(record):
-    call = record.get("call") if record is not None else None
-    return call if isinstance(call, dict) and isinstance(call.get("inputs"), list) else None
+    """The call of a record ``load`` trusts (it checked it: ``call_problem``); None
+    without one."""
+    return record.get("call") if record is not None else None
 
 
 def recorded_call(compile_dir):
@@ -405,31 +544,38 @@ CACHE_LOGGERS = ("torch._functorch._aot_autograd.autograd_cache", "torch._induct
 
 
 class _CacheKeys(logging.Filter):
-    """Collects the keys of the caches' "hit for key K" and "miss for key K" lines, and
-    lets through only what the logger let through before (``level``)."""
+    """Collects the keys of the caches' "hit for key K" and "miss for key K" lines logged
+    by the thread ``thread`` (a filter runs in the thread that logs), and lets through only
+    what the logger let through before (``level``)."""
 
-    def __init__(self, keys, level):
+    def __init__(self, keys, level, thread):
         super().__init__()
-        self.keys, self.level = keys, level
+        self.keys, self.level, self.thread = keys, level, thread
 
     def filter(self, record):
-        try:
-            message = record.getMessage()
-        except Exception:
-            return True
-        if "cache" in message and " for key " in message:
-            self.keys.append(message.rsplit(" for key ", 1)[1].strip())
+        if threading.get_ident() == self.thread:
+            try:
+                message = record.getMessage()
+            except Exception:
+                return True
+            if "cache" in message and " for key " in message:
+                self.keys.append(message.rsplit(" for key ", 1)[1].strip())
         return record.levelno >= self.level
 
 
 @contextlib.contextmanager
 def cache_keys():
-    """The cache keys the graphs compiled or loaded meanwhile were looked up under (a
-    list, filled as it goes)."""
+    """The cache keys the graphs compiled or loaded meanwhile by this thread were looked up
+    under (a list, filled as it goes). The loggers are the process's: a lookup by another
+    thread of the process (a program compiling other code beside the engine) was taken for
+    this compile's, and could certify a graph that is not its own (0.2.0's external review
+    7). Inductor looks its caches up in the thread that compiles; were it ever to log a key
+    from another one, the compile would name no file and fail, not certify another's."""
     keys, restore = [], []
+    thread = threading.get_ident()
     for name in CACHE_LOGGERS:
         logger = logging.getLogger(name)
-        found = _CacheKeys(keys, logger.getEffectiveLevel())
+        found = _CacheKeys(keys, logger.getEffectiveLevel(), thread)
         restore.append((logger, logger.level, found))
         logger.addFilter(found)
         logger.setLevel(min(found.level, logging.INFO))

@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from zimage_consumer import budget, compiled, precompile, triton_setup
+from zimage_consumer import budget, compiled, downloads, precompile, triton_setup
 from zimage_consumer.downloads import Manager, Refused
 from zimage_consumer.engine import MAX_SIDE, MIN_SIDE
 
@@ -29,6 +29,14 @@ def versions():
     return (mock.patch.object(triton_setup, "torch_version", return_value=VERSIONS["torch"]),
             mock.patch.object(triton_setup, "triton_version", return_value=("triton-windows", VERSIONS["triton"])),
             mock.patch.object(precompile, "device", return_value=GPU))
+
+
+# A call the warm-up can make (precompile.call_problem): the engine's W8A8 blocks, one
+# dynamic graph, the block function's inputs, the first with its token count.
+CALL = {"heads": 30, "eps": 1e-05, "qk_eps": 1e-05, "mode": "w8a8", "dynamic": True,
+        "inputs": [{"shape": [1, 4096, 3840], "stride": [15728640, 3840, 1], "dtype": "bfloat16", "device": "cuda",
+                    "parameter": False, "requires_grad": False, "inference": True},
+                   *[None] * (precompile.CALL_INPUTS - 1)]}
 
 
 def complete(directory, keys=None, **fields):
@@ -48,7 +56,7 @@ def complete(directory, keys=None, **fields):
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_bytes(b"cached")
     environment = precompile.environment(directory, keys_in(cache) if keys is None else keys)
-    return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": {"inputs": []},
+    return {**VERSIONS, "graphs": [budget.COMPILED_GRAPH], "call": CALL,
             "validated": {"counts": 40, "entries": environment["entries"]}, **environment, **fields}
 
 
@@ -298,7 +306,7 @@ class CommandLine(unittest.TestCase):
                 self.registry = mock.Mock(available=lambda id_: True)
 
             def install(self, target):
-                raise Refused("already installed")
+                raise downloads.NothingToDo("already installed")
 
             def precompile(self):
                 asked.append("compile")

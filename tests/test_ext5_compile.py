@@ -27,7 +27,7 @@ import time
 import unittest
 from unittest import mock
 
-from zimage_consumer import budget, models, precompile, triton_setup
+from zimage_consumer import budget, downloads, models, precompile, triton_setup
 from zimage_consumer.downloads import Manager, Refused, Task
 
 from tests.test_codex_engine import CompileRun, TempDir
@@ -313,7 +313,7 @@ class InstallThenCompile(unittest.TestCase):
                 self.profile = mock.Mock(is_file=lambda: profile)
 
             def install(self, target):
-                raise Refused("already installed")
+                raise downloads.NothingToDo("already installed")
 
             def compile_blockers(self):
                 return [] if convrot and triton and profile else ["something is missing"]
