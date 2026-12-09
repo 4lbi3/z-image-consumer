@@ -188,21 +188,21 @@ def caches_off():
     when they can: torch.compile disabled, every cache disabled, or the FX graph or the
     AOTAutograd cache off. As PyTorch reads its settings from the environment, and as it
     holds them now once its configuration is loaded here (a program may set them)."""
-    flags = {"torch.compile is disabled (TORCH_COMPILE_DISABLE)":
-             os.environ.get("TORCH_COMPILE_DISABLE", "0") == "1",
-             "the inductor's caches are disabled (TORCH_COMPILE_FORCE_DISABLE_CACHES)":
-             _env_flag(("TORCHINDUCTOR_FORCE_DISABLE_CACHES", "TORCH_COMPILE_FORCE_DISABLE_CACHES"), False),
-             "the FX graph cache is off (TORCHINDUCTOR_FX_GRAPH_CACHE)":
-             not _env_flag(("TORCHINDUCTOR_FX_GRAPH_CACHE", "TORCHINDUCTOR_FX_GRAPH_CACHE_DEFAULT"), True),
-             "the AOTAutograd cache is off (TORCHINDUCTOR_AUTOGRAD_CACHE)":
-             not _env_flag(("TORCHINDUCTOR_AUTOGRAD_CACHE",), True)}
-    loaded = {"torch._dynamo.config": ("disable", "torch.compile is disabled (TORCH_COMPILE_DISABLE)", True),
-              "torch.compiler.config": ("force_disable_caches", "the inductor's caches are disabled "
-                                                                "(TORCH_COMPILE_FORCE_DISABLE_CACHES)", True),
-              "torch._inductor.config": ("fx_graph_cache", "the FX graph cache is off (TORCHINDUCTOR_FX_GRAPH_CACHE)",
-                                         False),
-              "torch._functorch.config": ("enable_autograd_cache", "the AOTAutograd cache is off "
-                                                                   "(TORCHINDUCTOR_AUTOGRAD_CACHE)", False)}
+    # Each reason names every variable that sets it, as PyTorch reads them: the one set
+    # is among them (or a program changed the configuration itself).
+    disabled = "torch.compile is disabled (TORCH_COMPILE_DISABLE)"
+    no_caches = ("the inductor's caches are disabled (TORCHINDUCTOR_FORCE_DISABLE_CACHES or "
+                 "TORCH_COMPILE_FORCE_DISABLE_CACHES)")
+    no_fx = "the FX graph cache is off (TORCHINDUCTOR_FX_GRAPH_CACHE or TORCHINDUCTOR_FX_GRAPH_CACHE_DEFAULT)"
+    no_autograd = "the AOTAutograd cache is off (TORCHINDUCTOR_AUTOGRAD_CACHE)"
+    flags = {disabled: os.environ.get("TORCH_COMPILE_DISABLE", "0") == "1",
+             no_caches: _env_flag(("TORCHINDUCTOR_FORCE_DISABLE_CACHES", "TORCH_COMPILE_FORCE_DISABLE_CACHES"), False),
+             no_fx: not _env_flag(("TORCHINDUCTOR_FX_GRAPH_CACHE", "TORCHINDUCTOR_FX_GRAPH_CACHE_DEFAULT"), True),
+             no_autograd: not _env_flag(("TORCHINDUCTOR_AUTOGRAD_CACHE",), True)}
+    loaded = {"torch._dynamo.config": ("disable", disabled, True),
+              "torch.compiler.config": ("force_disable_caches", no_caches, True),
+              "torch._inductor.config": ("fx_graph_cache", no_fx, False),
+              "torch._functorch.config": ("enable_autograd_cache", no_autograd, False)}
     for module, (name, why, off_when) in loaded.items():
         config = sys.modules.get(module)
         if config is None:
@@ -698,7 +698,7 @@ def _compile(engine, emit, force, started):
     off = caches_off()
     if off is not None:
         emit({"done": False, "error": f"{off} in this process: the compiled graph would not be kept for the next "
-                                      "one (unset it and compile again)"})
+                                      "one (unset that and compile again)"})
         return 3
     # Not finished until the check passes: a run stopped or failed from here on leaves
     # the record unchecked (``stale``), whatever an earlier run left.
