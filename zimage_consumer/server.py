@@ -253,7 +253,12 @@ class App:
                 self.building = True
                 self.notify()
                 try:
-                    engine = self.make_engine()
+                    # The engine measures its start and checks the decoders on the GPU:
+                    # not beside a task that has the GPU (the measure, a conversion, the
+                    # compile). No image runs without an engine, and nothing that holds
+                    # ``gpu_lock`` takes ``engine_lock``.
+                    with self.gpu_lock:
+                        engine = self.make_engine()
                     self.defaults = engine.defaults()
                     self.engine, self.engine_error = engine, None
                 except (Exception, SystemExit) as error:
@@ -264,8 +269,25 @@ class App:
         self.notify()
         if built:
             self._warm()
-        elif self.engine is not None:  # Triton or the compile may have just been installed
+        elif self.engine is not None:  # DF11, Triton or the compile may have just been installed
+            self._prepare_decoders()
             self._warm_compiled()
+
+    def _prepare_decoders(self):
+        """Compressed weights installed while the server runs: their decoder is compiled and
+        checked on the GPU with ``gpu_lock`` (never beside an image, a conversion or the
+        measure), and only then offered to the planner (``Engine.prepare_decoders``; until
+        then the refreshed inventory holds them back). Before 0.2.0's external review 7 the
+        next page's plan did it, beside a running image."""
+        prepare = getattr(self.engine, "prepare_decoders", None)
+        if prepare is None:
+            return
+        try:
+            with self.gpu_lock:
+                prepare()
+        except Exception:  # never stop the server for it: the bf16 weights still work
+            traceback.print_exc()
+        self.notify()
 
     def models(self):
         if self.manager is None:

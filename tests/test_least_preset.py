@@ -41,6 +41,7 @@ def performance_pack_engine():
     engine.encoded = OrderedDict()
     engine.caption_tokens = lambda prompt: 128
     engine.vram_free_gib = lambda: 6.0
+    engine.ram_room_gib = lambda: 64.0  # the host's free RAM is not the limit here (the admission reads it)
     engine.compiled_cached = lambda: set()
     return engine
 

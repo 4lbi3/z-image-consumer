@@ -1,7 +1,7 @@
 """What the process holds when an image starts, after the images before it (one process,
 as the server). Steps: ITEM:MODE:VRAM/RAM[xN] (xN: a group of N prompts of that size).
 
-    python held_check.py SNAPSHOT PROFILE OUT.jsonl STEP...
+    python held_check.py SNAPSHOT PROFILE OUT.jsonl [--exclusive] STEP...
 
 Run from the repo root. One JSON line per image: the plan's RAM peak, the RSS when the
 image started, its peak, the private peak, after the image; and its VRAM, three ways:
@@ -17,7 +17,14 @@ image started, its peak, the private peak, after the image; and its VRAM, three 
   ``within_vram`` compares it with the budget. The other programs' use is read once,
   before the context; when the GPU's use outside this process's allocator falls below
   the run's first reading (by more than ``DRIFT``) before or after an image, another
-  program gave memory back, and the line has no verdict. The NVML device is the one the engine
+  program gave memory back, and the line has no verdict. That reading comes after the
+  engine is built, so a program that gives memory back before it goes unseen (0.2.0's
+  external review 7): the subtraction holds only on a GPU nothing else uses during the
+  run, which the tool cannot see. So ``device_peak_gib`` and ``within_vram`` are given
+  only with ``--exclusive``, the operator's word that the run has the GPU to itself (the
+  VAST's runs: under its GPU lock, ``/workspace/LOCK.*``); without it they are null, and
+  ``device_used_peak_gib``, the whole device's peak, other programs included, is the
+  figure. The NVML device is the one the engine
   runs on: PyTorch's CUDA device matched to NVML by its UUID, with its PCI bus id
   checked (``device_identity``). When they do not match, or a sample fails, the line has
   no device figure and no ``within_vram`` (null): no verdict rather than one about
@@ -225,9 +232,13 @@ def baseline_holds(floor, *readings):
     return floor is not None and all(r is not None and r >= floor - DRIFT for r in readings)
 
 
-def device_verdict(device, others, vram_gib, baseline=True):
+def device_verdict(device, others, vram_gib, baseline=True, exclusive=False):
     """``(device_peak_gib, within_vram)``: both None without a whole sampling of the
-    matched GPU, or when the other programs' use fell during the run (``baseline``)."""
+    matched GPU, when the other programs' use fell during the run (``baseline``), or
+    without ``exclusive`` (the run alone on the GPU, ``--exclusive``): the other programs'
+    use read before the context holds only then."""
+    if not exclusive:
+        return None, None
     if device.peak is None or others is None or not baseline:
         return None, None
     peak = device.peak - others
@@ -284,7 +295,10 @@ def mapped_check(memory):
 
 
 def main():
-    snapshot, profile, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+    arguments = sys.argv[1:]
+    exclusive = "--exclusive" in arguments  # the operator's word: nothing else uses the GPU meanwhile
+    arguments = [a for a in arguments if a != "--exclusive"]
+    snapshot, profile, out = Path(arguments[0]), Path(arguments[1]), Path(arguments[2])
     try:  # before this process's CUDA context: what each GPU used then
         memory = DeviceMemory()
     except Exception as error:
@@ -297,13 +311,13 @@ def main():
     import psutil
     process = psutil.Process()
     with open(out, "a", encoding="utf-8") as f:
-        record = {"step": "check", "device_identity": identity,
+        record = {"step": "check", "device_identity": identity, "exclusive": exclusive,
                   "others_mib": others // MiB if others is not None else None, **mapped_check(memory)}
         floor = outside_allocator(memory)  # the context made: the run's first reading
         f.write(json.dumps(record) + "\n")
         print(json.dumps(record), flush=True)
         kept = []
-        for index, step in enumerate(sys.argv[4:]):
+        for index, step in enumerate(arguments[3:]):
             if step.startswith("hold:"):  # memory the process keeps, as a tool run beside it
                 block = bytearray(int(float(step[5:]) * 2**30))
                 for offset in range(0, len(block), 4096):
@@ -352,9 +366,11 @@ def main():
             m = r.memory
             end = outside_allocator(memory)
             baseline = baseline_holds(floor, start, end)
-            device_peak, within_vram = device_verdict(device, others, vram, baseline)
+            device_peak, within_vram = device_verdict(device, others, vram, baseline, exclusive)
             if memory is not None and not baseline and device.error is None:
                 device.error = "the other programs' use of the GPU fell during the run: no verdict"
+            if memory is not None and not exclusive and device.error is None:
+                device.error = "the GPU was not stated to be this run's alone (--exclusive): no per-process verdict"
             info = process.memory_info()
             record = {"index": index, "step": step, "profile": r.plan["profile"],
                       "planned_ram_peak_gib": round(r.plan["memory"]["ram_peak_MiB"] / 1024, 2),
@@ -368,6 +384,7 @@ def main():
                       "allocator_peak_gib": m.get("gpu_peak_GiB"),
                       "mapped_host_peak_gib": round(MAPPED["peak"] / GiB, 2),
                       "device_peak_gib": device_peak, "device_error": device.error,
+                      "device_used_peak_gib": round(device.peak / GiB, 2) if device.peak is not None else None,
                       "planned_vram_peak_gib": round(r.plan["memory"]["vram_peak_MiB"] / 1024, 2),
                       "seconds": r.seconds.get("total"),
                       "within_ram": (m.get("process_rss_peak_GiB") or 0) <= ram,

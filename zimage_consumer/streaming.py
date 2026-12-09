@@ -346,11 +346,15 @@ class Engine:
     def __init__(self, max_host_bytes, io="direct", staging_count=2, cache_plan=()):
         self.reader = Reader(io)
         self.host = HostPool(max_host_bytes, staging_count)
-        self.cache_plan = set(cache_plan)
-        self.cache = {}
-        self.copy_stream = torch.cuda.Stream()
-        self.stats = Stats()
-        self.lock = threading.Lock()  # host buffers are shared by the loader and synchronous loads
+        try:  # the staging is pinned now: nothing after it may leave it registered
+            self.cache_plan = set(cache_plan)
+            self.cache = {}
+            self.copy_stream = torch.cuda.Stream()
+            self.stats = Stats()
+            self.lock = threading.Lock()  # host buffers are shared by the loader and synchronous loads
+        except BaseException:
+            self.host.close()
+            raise
 
     def set_cache_plan(self, names):
         """Change the cached units; evicted entries are freed. Call with no copies in flight."""
