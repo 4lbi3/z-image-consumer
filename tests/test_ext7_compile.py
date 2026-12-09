@@ -402,6 +402,49 @@ def on_the_gpu(call):
     return {**call, "inputs": [s if s is None else {**s, "device": "cuda"} for s in call["inputs"]]}
 
 
+class GraphRan(unittest.TestCase):
+    """Whether the compiled graph ran in this process (``CompiledBlocks.calls``, read by the
+    engine as the graph loaded, and ``warm_ran``) is said only by a call that returned: a
+    first call out of memory before the graph loaded credited its load to the next
+    runtime's first image (ext7-engine's review of review 7)."""
+
+    def failing(self, error):
+        def function(*inputs):
+            raise error
+        return function
+
+    def test_an_image_call_that_raises_is_not_counted(self):
+        import torch
+        from tests.test_compiled import StubbedInductor, WarmUp, run_blocks
+        for error in (torch.OutOfMemoryError("CUDA out of memory"), RuntimeError("a Triton kernel failed")):
+            with self.subTest(error=type(error).__name__):
+                blocks, modules = WarmUp().new_process()
+                blocks.function = self.failing(error)
+                with self.assertRaises(type(error)):
+                    run_blocks(blocks, modules, 96)
+                self.assertEqual(blocks.calls, 0)
+                blocks.function = None  # the next image: compiled, and it returns
+                with StubbedInductor():
+                    run_blocks(blocks, modules, 96)
+                self.assertEqual(blocks.calls, 1)
+
+    def test_a_warm_up_that_raises_is_not_one_that_ran(self):
+        import torch
+        from tests.test_compiled import StubbedInductor, WarmUp
+        spec = real_call()
+        blocks, _ = WarmUp().new_process()
+        self.assertFalse(blocks.warm_ran)
+        blocks.function = self.failing(torch.OutOfMemoryError("CUDA out of memory"))
+        with self.assertRaises(torch.OutOfMemoryError):
+            blocks.warm(spec, device="cpu")
+        self.assertFalse(blocks.warm_ran)
+        blocks.function = None
+        with StubbedInductor():
+            blocks.warm(spec, device="cpu")
+        self.assertTrue(blocks.warm_ran)
+        self.assertEqual(blocks.calls, 0)  # the warm-up is not an image's call
+
+
 # ---- P2-8: every install ends in the readiness --------------------------------------------
 
 class RepeatedInstall(unittest.TestCase):
