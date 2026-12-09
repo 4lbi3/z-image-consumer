@@ -327,7 +327,7 @@ class RetryMetrics(unittest.TestCase):
         the error, read before the next attempt resets them."""
         engine = self.engine()
         plan = {"profile": {"dit": "convrot", "text": "bf16", "decode": "tiles"}}
-        engine.plan = lambda request: plan
+        engine._admitted = lambda requests, replacing=False, max_group=None: plan  # every build's plan
 
         class Pipe:
             def __call__(self, **kwargs):

@@ -4,6 +4,7 @@ is still held beyond the plan's figures is counted in the plan, so that an image
 cannot start over its budget because of the one before it (0.2.0: an SSIM run in the
 same process left ~0.9 GiB, and the next image's RSS peak was 8.56 GiB at 5.5 / 8)."""
 
+import contextlib
 from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
@@ -167,12 +168,13 @@ class Baseline(unittest.TestCase):
         self.assertAlmostEqual(reference["runtime"]["ram_cache_gib"] - plan["runtime"]["ram_cache_gib"], 0.41,
                                delta=0.05)
 
-    def test_measured_at_start_before_any_runtime(self):
-        # __init__ measures it once the CUDA context exists and before the warm-up.
-        import inspect
-        source = inspect.getsource(Engine.__init__)
-        self.assertIn("self.start_rss = self._baseline_rss()", source)
-        self.assertLess(source.index("DeviceView()"), source.index("self._baseline_rss()"))
+    def test_measured_at_start_with_the_context_before_any_runtime(self):
+        # __init__ measures it once it has made the CUDA context, on every platform (on
+        # Linux DeviceView makes none: external review 7), before the warm-up and any
+        # runtime; then the compressed weights' decoder is prepared, after the start.
+        order, engine = constructed()
+        self.assertEqual(engine.start_rss, int(1.5 * GiB))  # with the context's RSS
+        self.assertEqual(order, ["init", "context", "measured", "decoder"])
 
 
 class GroupChoice(unittest.TestCase):
@@ -278,7 +280,7 @@ class CommandLineGroups(unittest.TestCase):
         self.assertEqual(engine.asked, [(4, budget.MAX_GROUP), (4, 3)])
 
 class Released(unittest.TestCase):
-    def check(self, call, plan_name):
+    def check(self, call):
         engine = make_engine()
         events = []
 
@@ -286,18 +288,18 @@ class Released(unittest.TestCase):
             events.append("plan")
             raise RuntimeError("stop here")
 
-        setattr(engine, plan_name, plan)
+        engine.plan_budgets = plan  # the planner's call inside the admission (_admitted)
         with mock.patch.object(engine_module, "release_host_memory", lambda: events.append("release")):
             with self.assertRaises(RuntimeError):
                 call(engine)
         self.assertEqual(events, ["release", "plan"])
 
     def test_before_an_image(self):
-        self.check(lambda e: e._generate(Request("a cat", 512, 512, 7, 5.5, 8.0), lambda event: None, None), "plan")
+        self.check(lambda e: e._generate(Request("a cat", 512, 512, 7, 5.5, 8.0), lambda event: None, None))
 
     def test_before_a_group(self):
         requests = [Request(p, 512, 512, 7, 5.5, 8.0) for p in ("a cat", "a dog")]
-        self.check(lambda e: e._generate_group(requests, lambda event: None, None), "plan_group")
+        self.check(lambda e: e._generate_group(requests, lambda event: None, None))
 
     def test_it_runs_here(self):
         engine_module.release_host_memory()
@@ -336,7 +338,7 @@ class ShrunkFirst(unittest.TestCase):
 
     def test_given_back_before_the_measure(self):
         engine = self.engine(5 * GiB)
-        engine.plan = lambda request, **kwargs: self.PLAN
+        engine.plan_budgets = lambda requests, **kwargs: self.PLAN  # the planner's answer in the admission
 
         def start():
             self.events.append("measure")
@@ -358,7 +360,7 @@ class ShrunkFirst(unittest.TestCase):
         # 0.2.0's Codex review: on a switch of weights the outgoing cache stayed resident
         # into the next image's measure (9.84 GiB at the start of an 8 GiB image).
         engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
-        engine.plan = lambda request, **kwargs: self.PLAN
+        engine.plan_budgets = lambda requests, **kwargs: self.PLAN
 
         def start():
             self.events.append("measure")
@@ -375,7 +377,7 @@ class ShrunkFirst(unittest.TestCase):
 
     def test_a_group_closes_it_too(self):
         engine = self.engine(5 * GiB, loaded={"dit": "bf16", "text": "bf16"})
-        engine.plan_group = lambda requests, **kwargs: self.PLAN
+        engine.plan_budgets = lambda requests, **kwargs: self.PLAN
 
         def start():
             self.events.append("measure")
@@ -467,21 +469,21 @@ class GateCase(unittest.TestCase):
             before = int(rss * GiB) - old_staging - cache
             engine.loaded, engine.credit = dict(loaded), old_staging
             engine.built = {"rss": before, "credit": 0, "held": max(0, before - START), "growth": old_staging,
-                            "first_image": True}
+                            "measured": True}
         if performance:
             engine.convrot = synthetic.convrot()
             engine.allowed = {"dit": {"bf16", "convrot"}, "text": {"bf16"}}
             engine.compiled_cached = lambda: set()
         if lossless:  # the compressed weights are installed, and their decoder does not compile here
             from zimage_consumer import compress
-            engine.lossless = synthetic.lossless()
+            engine.lossless_pending = synthetic.lossless()
 
             def refused():
                 raise compress.CodecUnavailable("no decoder here (test)")
 
-            patch = mock.patch.object(compress, "kernel", refused)
-            patch.start()
-            self.addCleanup(patch.stop)
+            with mock.patch.object(compress, "kernel", refused):
+                engine.prepare_decoders()
+            self.assertIsNone(engine.lossless)
         self.builds = []
 
         def build(plan, request):
@@ -903,15 +905,163 @@ class Credit(GateCase):
 
 
 class LosslessCheckedAtStart(unittest.TestCase):
-    def test_the_decoder_is_checked_before_the_server_takes_images(self):
-        # Its first check compiles and runs on the GPU: at the start, not in a page's
-        # plan beside a running image.
+    """The compressed weights are offered only once their GPU decoder is compiled and
+    checked here, and only ``Engine.prepare_decoders`` does it: at the engine's start,
+    and in the server under its GPU lock after the models changed. A plan never does
+    (external review 7: DF11 installed while the server ran was compiled and checked by
+    the next page's plan, beside an image)."""
+
+    DIT = {"bf16", "lossless"}  # the transformers installed
+
+    @contextlib.contextmanager
+    def installed(self):
+        """The disk as ``refresh_weights`` reads it: ``DIT``, a bf16 text encoder."""
+        found = SimpleNamespace(allowed=lambda: {"dit": set(self.DIT), "text": {"bf16"}})
+        inventory = synthetic.inventory() if "bf16" in self.DIT else synthetic.lossless()
+        inventories = (inventory, None, synthetic.lossless() if "lossless" in self.DIT else None, None)
+        with mock.patch.object(engine_module.models, "planner_weights", lambda *a, **k: found), \
+                mock.patch.object(budget, "installed_inventories", lambda *a: inventories):
+            yield
+
+    def engine(self, codec_ok=False):
         engine = make_engine()
-        order = []
-        engine._lossless = lambda: order.append("lossless")
-        with mock.patch.object(budget, "plan", lambda *a, **k: order.append("plan")):
-            engine.warm()
-        self.assertEqual(order, ["lossless", "plan"])
+        engine._codec_ok = codec_ok
+        engine.snapshot, engine.fp8_dir, engine.lossless_dir = Path("snap"), Path("f"), Path("l")
+        engine.lossless_wanted, engine.convrot_dir, engine.convrot_error = True, Path("c"), None
+        engine.triton_ready = lambda: False
+        with self.installed():
+            engine.refresh_weights()
+        return engine
+
+    def plan(self, engine):
+        return engine.plan(Request("a cat", 512, 512, 7, 5.5, 6.0))
+
+    def test_a_refresh_holds_new_compressed_weights_back(self):
+        engine = self.engine()
+        self.assertIsNone(engine.lossless)
+        self.assertIsNotNone(engine.lossless_pending)
+        engine = self.engine(codec_ok=True)  # checked in this process before: offered at once
+        self.assertIsNotNone(engine.lossless)
+        self.assertIsNone(engine.lossless_pending)
+
+    def test_a_plan_never_compiles_the_decoder(self):
+        from zimage_consumer import compress
+        engine = self.engine()
+        # Counted, not raised: a decoder's error is caught as "does not work here".
+        with mock.patch.object(compress, "kernel", mock.Mock()) as kernel, self.installed():
+            plan = self.plan(engine)
+            with self.assertRaises(budget.Infeasible):  # App.minimum's probe
+                engine.plan_budgets([Request("a cat", 512, 512, 7, 0.1, 1024.0)])
+            engine.group_size([Request("a cat", 512, 512, 7, 5.5, 6.0), Request("a dog", 512, 512, 7, 5.5, 6.0)])
+        self.assertEqual(kernel.call_count, 0, "a plan compiled the decoder")
+        self.assertNotEqual(plan["profile"]["dit"], "lossless")
+        self.assertIsNotNone(engine.lossless_pending)  # still held for the GPU's owner
+
+    def test_offered_once_prepared(self):
+        from zimage_consumer import compress
+        engine = self.engine()
+        self.assertNotIn("lossless", engine.allowed["dit"])  # held back: not allowed either
+        with mock.patch.object(compress, "kernel", lambda: None), self.installed():
+            engine.prepare_decoders()
+        self.assertIsNotNone(engine.lossless)
+        self.assertIn("lossless", engine.allowed["dit"])
+        self.assertEqual(self.plan(engine)["profile"]["dit"], "lossless")  # the laptop's choice at 512², 5.5 / 6
+
+    def test_offered_from_the_weights_installed_when_prepared(self):
+        # A refresh between the hold and the check (the weights removed meanwhile): the
+        # check offers what the disk has now, not what it held back.
+        from zimage_consumer import compress
+        engine = self.engine()
+        self.DIT = {"bf16"}
+        with mock.patch.object(compress, "kernel", lambda: None), self.installed():
+            engine.prepare_decoders()
+        self.assertIsNone(engine.lossless)
+        self.assertNotIn("lossless", engine.allowed["dit"])
+
+    def refused(self, engine):
+        from zimage_consumer import compress
+
+        def refused():
+            raise compress.CodecUnavailable("no NVRTC (test)")
+
+        with mock.patch.object(compress, "kernel", refused):
+            engine.prepare_decoders()
+
+    def test_a_decoder_that_does_not_compile_is_not_offered(self):
+        engine = self.engine()
+        self.refused(engine)
+        self.assertIsNone(engine.lossless)
+        self.assertNotIn("lossless", engine.allowed["dit"])
+        self.assertIn("NVRTC", engine.lossless_refused)
+        self.assertNotEqual(self.plan(engine)["profile"]["dit"], "lossless")  # bf16 still works
+
+    def test_df11_alone_says_why_it_is_not_usable(self):
+        # Only DF11 installed: exact is not ready while its decoder is held back or refused,
+        # and the reason is the decoder, not a download.
+        self.DIT = {"lossless"}
+        engine = self.engine()
+        self.assertFalse(engine.mode_ready("exact"))
+        with self.assertRaises(budget.Infeasible) as pending:
+            self.plan(engine)
+        self.assertIn("checked when the GPU is free", str(pending.exception))
+        self.refused(engine)
+        with self.assertRaises(budget.Infeasible) as refused:
+            self.plan(engine)
+        self.assertIn("NVRTC", str(refused.exception))
+        # Another missing model (no text encoder) keeps its own reason.
+        engine.weights_found = SimpleNamespace(allowed=lambda: {"dit": {"lossless"}, "text": set()})
+        engine.allowed = {"dit": set(), "text": set()}
+        self.assertFalse(engine._ready_with_lossless("exact"))
+
+    def app(self, engine, events):
+        from zimage_consumer import server
+        app = server.App.__new__(server.App)
+        app.engine, app.engine_lock, app.gpu_lock = engine, threading.Lock(), threading.Lock()
+        app.make_engine, app.can_build, app.building = None, lambda: False, False
+        app.notify = lambda: None
+        app._warm_compiled = lambda: events.append("warm-up")
+        return app
+
+    def test_the_server_prepares_them_under_its_gpu_lock_after_a_refresh(self):
+        from zimage_consumer import compress
+        engine = self.engine()
+        events = []
+        app = self.app(engine, events)
+        engine.defaults = lambda: {}
+        engine.reload_machine = lambda: None
+
+        def refresh():
+            Engine.refresh_weights(engine)
+            events.append(("refreshed", engine.lossless is None))
+
+        engine.refresh_weights = refresh
+
+        def kernel():
+            events.append(("decoder", app.gpu_lock.locked()))
+
+        with self.installed(), mock.patch.object(compress, "kernel", kernel):
+            app.refresh_engine()
+        # Held back by the refresh, compiled with the GPU lock, then offered from the disk.
+        self.assertEqual(events, [("refreshed", True), ("decoder", True), ("refreshed", False), "warm-up"])
+        self.assertIsNotNone(engine.lossless)
+
+    def test_the_server_builds_a_late_engine_under_its_gpu_lock(self):
+        # No engine yet (models installed while the server ran): the engine measures its
+        # start and checks its decoders, so it is built with the GPU lock, as a task's
+        # conversion or the measure hold it.
+        events = []
+        app = self.app(None, events)
+        app.can_build = lambda: True
+        app.ready = False
+
+        def make():
+            events.append(("built", app.gpu_lock.locked()))
+            engine = SimpleNamespace(defaults=lambda: {}, warm=lambda: None)
+            return engine
+
+        app.make_engine = make
+        app.refresh_engine()
+        self.assertEqual(events, [("built", True), "warm-up"])
 
 
 class RetryWithoutConvRot(GateCase):
@@ -1137,7 +1287,7 @@ class DeviceIdentity(unittest.TestCase):
     def peak(self, memory, others, vram_gib):
         with self.tool.DevicePeak(memory, period=0.001) as device:
             pass
-        return device, self.tool.device_verdict(device, others, vram_gib)
+        return device, self.tool.device_verdict(device, others, vram_gib, exclusive=True)
 
     def test_the_engines_gpu_not_nvmls_first(self):
         nvml = FakeNvml([self.A, self.B])
@@ -1187,8 +1337,8 @@ class DeviceIdentity(unittest.TestCase):
         nvml = FakeNvml([self.A, self.B])
         memory, others, _ = self.bound(nvml, cuda_device(*self.B[:2]))
         device, _ = self.peak(memory, others, 4.0)
-        self.assertEqual(tool.device_verdict(device, others, 4.0, baseline=False), (None, None))
-        self.assertIsNotNone(tool.device_verdict(device, others, 4.0)[1])
+        self.assertEqual(tool.device_verdict(device, others, 4.0, baseline=False, exclusive=True), (None, None))
+        self.assertIsNotNone(tool.device_verdict(device, others, 4.0, exclusive=True)[1])
 
     def test_no_verdict_when_a_sample_fails(self):
         nvml = FakeNvml([self.A, self.B])
@@ -1197,6 +1347,457 @@ class DeviceIdentity(unittest.TestCase):
         device, verdict = self.peak(memory, others, 4.0)
         self.assertEqual(verdict, (None, None))
         self.assertIn("memory information", device.error)
+
+    def test_no_verdict_without_the_gpu_to_itself(self):
+        # External review 7: the other programs' use is read before the engine is built,
+        # the drift floor after it. A program that gave 1 GiB back in between goes unseen:
+        # a 4.5 GiB peak at a 4 GiB budget comes out as 3.5, within. Without --exclusive
+        # (the operator's word that nothing else uses the GPU) there is no verdict.
+        nvml = FakeNvml([self.A, self.B])
+        memory, others, _ = self.bound(nvml, cuda_device(*self.B[:2]))
+        others += GiB  # read with the other program's 1 GiB, which it then gave back
+        nvml.gpus[1][2] = others - GiB + int(4.5 * GiB)  # the engine alone: 4.5 GiB
+        with self.tool.DevicePeak(memory, period=0.001) as device:
+            pass
+        self.assertEqual(self.tool.device_verdict(device, others, 4.0, baseline=True), (None, None))
+        self.assertEqual(self.tool.device_verdict(device, others, 4.0, baseline=True, exclusive=True), (3.5, True))
+
+
+# ---- External review 7 ------------------------------------------------------------------
+
+def constructed():
+    """``Engine(...)`` built through ``__init__`` with no GPU and no files (the Linux path:
+    ``DeviceView`` makes no context). Returns the order of the CUDA context, the start's
+    measure and the decoder's check, and the engine. The RSS is 1.0 GiB before the context
+    and 1.5 GiB with it."""
+    from zimage_consumer import compress, runtime as runtime_module
+    order, state = [], {"context": False}
+    cuda = engine_module.torch.cuda
+
+    def init():
+        order.append("init")
+
+    def mem_get_info():
+        state["context"] = True
+        order.append("context")
+        return (5 * GiB, 6 * GiB)
+
+    def rss():
+        if "measured" not in order:
+            order.append("measured")
+        return 1.5 if state["context"] else 1.0
+
+    def refresh(engine):  # as refresh_weights: DF11 held back until its decoder is checked
+        checked = getattr(engine, "_codec_ok", False)
+        engine.inventory = synthetic.inventory()
+        engine.lossless = synthetic.lossless() if checked else None
+        engine.lossless_pending = None if checked else synthetic.lossless()
+
+    laptop = synthetic.laptop()
+    with mock.patch.object(budget.Machine, "load", lambda path: laptop), \
+            mock.patch.object(Engine, "refresh_weights", refresh), \
+            mock.patch("transformers.Qwen2Tokenizer.from_pretrained", lambda *a, **k: object()), \
+            mock.patch.object(runtime_module, "enable_expandable_segments", lambda: None), \
+            mock.patch.object(engine_module, "DeviceView", lambda: SimpleNamespace(others_bytes=lambda: None)), \
+            mock.patch.object(cuda, "init", init), mock.patch.object(cuda, "mem_get_info", mem_get_info), \
+            mock.patch.object(engine_module, "_rss_gib", rss), \
+            mock.patch.object(engine_module, "release_host_memory", lambda: None), \
+            mock.patch.object(compress, "kernel", lambda: order.append("decoder")), \
+            mock.patch.dict("os.environ", {}):
+        engine = Engine(Path("snap"), Path("profile.json"), compile_dir=Path("compile"))
+    return order, engine
+
+
+class OneAdmission(GateCase):
+    """External review 7, P2-2: one calculation (``Engine._admitted``) admits a plan that
+    may run, for the page's plan, the command line's ``--plan-only`` and its group, and
+    ``_build`` before the runtime. The reviewer's case: the laptop's profile, 2.0 GiB of
+    RSS, 3.2 GiB the process can have, 14 GiB asked, 512² exact. The page planned a
+    13,908 MiB peak, and the image was refused at a 3.7 GiB minimum."""
+
+    REQUEST = Request("a cat", 512, 512, 7, 5.5, 14.0)
+
+    def answers(self, engine, request=REQUEST):
+        """What each path says: ("plan", plan) or ("refused", reason, needs)."""
+        from zimage_consumer import server
+        from zimage_consumer import __main__ as cli
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        import io
+        found = {}
+        app = server.App.__new__(server.App)
+        app.engine = engine
+        page = app.plan({"prompt": request.prompt, "width": request.width, "height": request.height,
+                         "seed": request.seed, "vram_gib": request.vram_gib, "ram_gib": request.ram_gib,
+                         "mode": request.mode})
+        found["page"] = ("plan", page["memory"]) if page["ok"] else ("refused", page["reason"])
+        found["minimum"] = page["minimum"]
+        printed = io.StringIO()
+        args = Namespace(prompt=[request.prompt], prompt_file=None, vram=request.vram_gib, ram=request.ram_gib,
+                         mode=request.mode, size=(request.width, request.height), seed=[request.seed], group=None,
+                         plan_only=True, out=Path("."))
+        engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
+        with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(printed):
+            try:
+                cli.generate(args)
+                found["command line"] = ("plan", printed.getvalue())
+            except SystemExit as stopped:
+                found["command line"] = ("refused", str(stopped).removeprefix("does not fit: "))
+        try:
+            found["group"] = ("plan", engine.group_size([request, replace(request, prompt="a dog")]))
+        except budget.Infeasible as refused:
+            found["group"] = ("refused", refused.reason)
+        outcome, events = self.run_gate(engine, [request])
+        found["image"] = ("plan", self.builds[0]["plan"]) if outcome == "built" else ("refused", self.refused.reason)
+        return found
+
+    def test_the_reviewers_case_is_refused_everywhere_with_one_reason(self):
+        engine = self.engine(2.0, room=3.2)
+        found = self.answers(engine)
+        for path in ("page", "command line", "group", "image"):
+            with self.subTest(path):
+                self.assertEqual(found[path][0], "refused")
+                self.assertIn("3.2 GiB are free for this process now", found[path][1])
+        self.assertEqual(len({found[path][1] for path in ("page", "command line", "group", "image")}), 1)
+        # The least RAM the page shows is the probe's (hypothetical budgets, apart): 3.7 GiB.
+        self.assertAlmostEqual(found["minimum"]["ram"], 3.7, delta=0.15)
+
+    def test_a_budget_above_the_room_is_planned_at_it_everywhere(self):
+        engine = self.engine(2.0, room=4.5)
+        found = self.answers(engine)
+        image = found["image"][1]
+        self.assertEqual(found["page"], ("plan", summarize_memory(image)))
+        self.assertIn(budget.format_plan(image), found["command line"][1])
+        self.assertEqual(found["group"][0], "plan")
+        self.assertLessEqual(image["memory"]["ram_peak_MiB"] * MiB + budget.RAM_MARGIN, 4.5 * GiB)
+
+    def test_the_vram_free_now_refuses_everywhere(self):
+        engine = self.engine(2.0, vram_free=3.0)
+        found = self.answers(engine)
+        for path in ("page", "command line", "group", "image"):
+            with self.subTest(path):
+                self.assertEqual(found[path][0], "refused")
+                self.assertIn("3.0 GiB of the GPU are free", found[path][1])
+
+    def test_plan_only_shows_the_first_group_that_runs(self):
+        # Five images, groups of at most four: the run's first group is three (4 and 1
+        # are not as even as 3 and 2), and --plan-only plans those three.
+        from zimage_consumer import __main__ as cli
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        import io
+        engine = self.engine(2.0)
+        planned, ran = [], []
+        engine.group_size = lambda requests, max_group: 4
+        real = engine.plan_group
+        engine.plan_group = lambda requests, **k: planned.append(len(requests)) or real(requests, **k)
+
+        def generate_group(chunk, progress):
+            ran.append(len(chunk))
+            raise SystemExit("stop")
+
+        engine.generate_group = generate_group
+        engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
+        for plan_only in (True, False):
+            args = Namespace(prompt=["a cat"], prompt_file=None, vram=5.5, ram=8.0, mode="exact", size=(512, 512),
+                             seed=[1, 2, 3, 4, 5], group=None, plan_only=plan_only, out=Path("."))
+            with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(io.StringIO()):
+                try:
+                    cli.generate(args)
+                except SystemExit:
+                    pass
+        self.assertEqual(planned, [3])
+        self.assertEqual(ran, [3])
+
+
+def summarize_memory(plan):
+    from zimage_consumer import server
+    return server.summarize(plan)["memory"]
+
+
+class GraphRuntime:
+    """A ConvRot runtime whose first block call loads the graph (``blocks.calls``; the RSS
+    grows by ``libraries`` and ``graph`` GiB) and whose first step is cancelled."""
+
+    text_encoder = transformer = mock.Mock()
+
+    def __init__(self, rss, blocks, libraries, graph):
+        self.rss, self.blocks, self.libraries, self.graph = rss, blocks, libraries, graph
+        self.pipeline = self
+        self.engine = SimpleNamespace(cache_bytes=0)
+        self.ram_cache_bytes = 0
+        self.closed = False
+
+    def __call__(self, callback_on_step_end=None, **kwargs):
+        if not self.blocks.calls:
+            self.rss[0] += self.graph
+        self.blocks.calls += 1
+        self.rss[0] += self.libraries
+        callback_on_step_end(self, 0, None, {})
+
+    def generate_group(self, prompts, jobs):
+        return [job(self) for job in jobs]
+
+    def abort(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def configure_cache(self, ram_cache_bytes, dit_cache_blocks):
+        pass
+
+    def cached_units(self):
+        return set()
+
+
+class CancelledFirstConvRotImage(GateCase):
+    """External review 7, P2-4: a first ConvRot image cancelled after its first block call
+    loaded the graph records no compiled key (only an image that ends does), and its graph
+    was credited as reusable RAM: 0.41 GiB credited, nothing held after a switch to exact.
+    Whether the graph is loaded is a fact of its own (``_graph_loaded``), apart from
+    whether the image ended and from whether its growth was measured."""
+
+    STAGING, LIBRARIES, GRAPH = 0.385, 0.6, 0.41
+
+    def cancelled(self):
+        # One image: a group never runs ConvRot (it plans FP8, bf16 and the tiled decode).
+        engine = self.engine(START / GiB, performance=True, vram_free=6.0)
+        engine.compiled_keys = set()
+        blocks = SimpleNamespace(calls=0)
+        engine.blocks = blocks
+        rss = self.rss
+
+        def build(plan, request):
+            self.assertEqual(plan["profile"]["dit"], "convrot")
+            engine.runtime = GraphRuntime(rss, blocks, self.LIBRARIES, self.GRAPH)  # the first image's, cancelled
+            engine.loaded = {"dit": "convrot", "text": plan["profile"]["text"]}
+            rss[0] += self.STAGING
+            return 0.0
+
+        recording, engine._runtime_for = engine._runtime_for, build
+        request = Request("a dog", 512, 512, 7, 4.0, 14.0, "performance")
+        with mock.patch.object(engine_module, "generator", lambda seed: None):
+            with self.assertRaises(engine_module.Cancelled):
+                engine.generate(request, cancel=lambda: True)
+        engine._runtime_for = recording  # the next build is recorded (``self.builds``)
+        return engine
+
+    def test_the_graph_is_not_credited_and_is_held_after_a_switch(self):
+        engine = self.cancelled()
+        self.assertNotIn(budget.COMPILED_GRAPH, engine.compiled_keys)  # nothing recorded
+        self.assertTrue(engine._graph_loaded())
+        graph = budget.WARM_UP_RAM / GiB
+        self.assertAlmostEqual(engine.credit / GiB, self.STAGING + self.LIBRARIES + self.GRAPH - graph,
+                               delta=0.005)
+        # The switch to exact: the runtime closed, its staging given back.
+        engine.runtime.engine.cache_bytes = 0
+        engine.runtime.close = lambda: self.rss.__setitem__(0, self.rss[0] - self.STAGING)
+        with mock.patch("torch.cuda.empty_cache", lambda: None):
+            outcome, _ = self.run_gate(engine, [Request("a cat", 512, 512, 7, 5.5, 14.0)])
+        self.assertEqual(outcome, "built")
+        plan = self.builds[-1]["plan"]
+        self.assertEqual(plan["profile"]["dit"], "bf16")
+        self.assertGreaterEqual(plan["memory"]["held_MiB"], self.GRAPH * 1024 - 5)  # the graph is held
+
+    def test_the_next_convrot_runtime_does_not_take_the_graph_again(self):
+        # The graph stays loaded in the process: a later runtime's first image does not
+        # load it, and its growth is not reduced by it a second time.
+        engine = self.cancelled()
+        rss = self.rss
+        engine.runtime.close = lambda: rss.__setitem__(0, rss[0] - self.STAGING)
+        with mock.patch("torch.cuda.empty_cache", lambda: None):
+            engine.drop_runtime()
+        before = engine.credit
+
+        def build(plan, request):
+            self.assertEqual(plan["profile"]["dit"], "convrot")
+            engine.runtime = GraphRuntime(rss, engine.blocks, 0.0, 0.0)
+            engine.loaded = {"dit": plan["profile"]["dit"], "text": plan["profile"]["text"]}
+            rss[0] += self.STAGING
+            return 0.0
+
+        engine._runtime_for = build
+        engine._build([Request("a cat", 512, 512, 7, 4.0, 14.0, "performance")], lambda event: None)
+        self.assertFalse(engine.built["graph"])
+        rss[0] += 0.2  # what its first image brings
+        engine._grow(first_image=True)
+        self.assertAlmostEqual(engine.credit / GiB, before / GiB + self.STAGING + 0.2, delta=0.005)
+
+
+class TrackedStaging:
+    """``streaming.Engine`` as the runtime makes it: its pinned staging, closed or not."""
+
+    made = []
+
+    def __init__(self, max_host_bytes, io="direct", staging_count=2, cache_plan=()):
+        self.closes = 0
+        self.cache = {}
+        TrackedStaging.made.append(self)
+
+    def set_cache_plan(self, names):
+        pass
+
+    def close(self):
+        self.closes += 1
+
+
+class AbortThatFails(GateCase):
+    """A cancel whose ``runtime.abort()`` raises: the runtime is not kept, and its first
+    image's growth is not credited later (a fresh review of external review 7's fixes: the
+    measure was skipped, so the next image's end credited what arrived meanwhile)."""
+
+    def test_the_runtime_is_dropped_and_credits_nothing(self):
+        for count in (1, 2):
+            with self.subTest(images=count):
+                engine = self.engine(START / GiB, vram_free=6.0)
+                blocks = SimpleNamespace(calls=1)  # no graph to load
+                rss = self.rss
+                before = engine.credit
+
+                def build(plan, request):
+                    runtime = GraphRuntime(rss, blocks, 0.6, 0.0)
+
+                    def abort():
+                        raise RuntimeError("abort failed (test)")
+
+                    runtime.abort = abort
+                    engine.runtime = runtime
+                    engine.loaded = {"dit": plan["profile"]["dit"], "text": plan["profile"]["text"]}
+                    return 0.0
+
+                engine._runtime_for = build
+                requests = [Request(f"prompt {i}", 512, 512, 7, 5.5, 14.0) for i in range(count)]
+                with mock.patch.object(engine_module, "generator", lambda seed: None), \
+                        mock.patch("torch.cuda.empty_cache", lambda: None):
+                    with self.assertRaises(RuntimeError):
+                        if count == 1:
+                            engine.generate(requests[0], cancel=lambda: True)
+                        else:
+                            engine.generate_group(requests, cancel=lambda: True)
+                self.assertIsNone(engine.runtime)
+                self.assertIsNone(engine.built)
+                self.assertEqual(engine.credit, before)
+
+
+class StagingEngineRollback(unittest.TestCase):
+    """``streaming.Engine`` pins its staging first: a failure after that (the copy stream)
+    unpins it before it raises, since nothing else holds it yet."""
+
+    def test_the_staging_is_unpinned_when_the_stream_fails(self):
+        from zimage_consumer import streaming
+        closed = []
+        pool = SimpleNamespace(close=lambda: closed.append(True))
+        with mock.patch.object(streaming, "Reader", lambda io: object()), \
+                mock.patch.object(streaming, "HostPool", lambda *a: pool), \
+                mock.patch.object(streaming.torch.cuda, "Stream", side_effect=RuntimeError("no stream (test)")):
+            with self.assertRaises(RuntimeError):
+                streaming.Engine(MiB)
+        self.assertEqual(closed, [True])
+
+
+class ConstructorRollback(GateCase):
+    """External review 7, P2-5: ``ConsumerRuntime(...)`` pins its staging buffers, then
+    can fail (an unreadable scheduler file): it raised before it was assigned, so
+    nothing could close it, and the pinned buffers stayed. The constructor closes what it
+    made, whatever step fails after its first resource."""
+
+    STEPS = ("text encoder", "staging", "step cache", "tokenizer", "scheduler", "pipeline")
+
+    def runtime_patches(self, failing):
+        import contextlib
+        import torch
+        from zimage_consumer import runtime as runtime_module
+        unit = SimpleNamespace(decodes=None, host_bytes=MiB, name="unit")
+
+        def fail(step):
+            def raising(*args, **kwargs):
+                raise OSError(f"{step} failed (test)")
+            return raising
+
+        def text(self):
+            if failing == "text encoder":
+                raise OSError("text encoder failed (test)")
+            self.text_units, self.text_encoder = [unit], object()
+
+        def transformer(self):
+            self.dit_step_units, self.refiner_units, self.dit_base, self.transformer = [unit], [], unit, object()
+
+        def vae(self):
+            self.vae_unit, self.vae = unit, object()
+
+        real_empty = torch.empty
+        patches = [
+            mock.patch.object(torch.cuda, "init", lambda: None),
+            mock.patch.object(torch, "empty", lambda *a, device=None, **k: real_empty(*a, **k)),
+            mock.patch.object(torch.cuda, "mem_get_info", lambda *a: (5 * GiB, 6 * GiB)),
+            mock.patch.object(torch.cuda, "memory_reserved", lambda *a: 0),
+            mock.patch.object(torch.cuda, "set_per_process_memory_fraction", lambda *a: None),
+            mock.patch.object(torch.cuda, "synchronize", lambda *a: None),
+            mock.patch.object(torch.cuda, "empty_cache", lambda: None),
+            mock.patch.object(runtime_module, "enable_expandable_segments", lambda: None),
+            mock.patch.object(runtime_module.ConsumerRuntime, "_build_text_encoder", text),
+            mock.patch.object(runtime_module.ConsumerRuntime, "_build_transformer", transformer),
+            mock.patch.object(runtime_module.ConsumerRuntime, "_build_vae", vae),
+            mock.patch.object(runtime_module.ConsumerRuntime, "_plan_cache", lambda self: []),
+            mock.patch.object(runtime_module, "Engine", fail("staging") if failing == "staging" else TrackedStaging),
+            mock.patch.object(runtime_module.ConsumerRuntime, "set_step_cache", fail("step cache")),
+            mock.patch.object(runtime_module.Qwen2Tokenizer, "from_pretrained",
+                              fail("tokenizer") if failing == "tokenizer" else (lambda *a, **k: object())),
+            mock.patch.object(runtime_module.FlowMatchEulerDiscreteScheduler, "from_pretrained",
+                              fail("scheduler") if failing == "scheduler" else (lambda *a, **k: object())),
+            mock.patch.object(runtime_module, "ConsumerZImagePipeline",
+                              fail("pipeline") if failing == "pipeline" else mock.Mock()),
+        ]
+        stack = contextlib.ExitStack()
+        for patch in patches:
+            stack.enter_context(patch)
+        return stack
+
+    def test_every_failure_after_the_staging_closes_it(self):
+        from zimage_consumer.runtime import ConsumerRuntime
+        for failing in self.STEPS:
+            with self.subTest(failing):
+                TrackedStaging.made = []
+                with self.runtime_patches(failing), self.assertRaises(OSError) as failed:
+                    ConsumerRuntime(Path("snap"), step_cache=(3,) if failing == "step cache" else None)
+                self.assertIn(failing, str(failed.exception))  # its own error, not the rollback's
+                made = TrackedStaging.made
+                self.assertEqual(len(made), 0 if failing in ("text encoder", "staging") else 1)
+                self.assertTrue(all(staging.closes == 1 for staging in made))
+
+    def test_the_engines_build_leaves_nothing_pinned(self):
+        # Through the gate, with the real _runtime_for: the error reaches the caller, no
+        # runtime is kept, and the staging the constructor pinned is closed once.
+        engine = self.engine(3.0)
+        del engine._runtime_for  # the real one
+        engine.snapshot = Path("snap")
+        TrackedStaging.made = []
+        with self.runtime_patches("scheduler"), self.assertRaises(OSError):
+            engine._generate(Request("a cat", 512, 512, 7, 5.5, 6.0), lambda event: None, None)
+        self.assertIsNone(engine.runtime)
+        self.assertEqual([staging.closes for staging in TrackedStaging.made], [1])
+        self.assertEqual(engine.credit, 0)
+
+
+class StartWithTheContext(unittest.TestCase):
+    """External review 7, P2-6: on Linux ``DeviceView`` makes no CUDA context, so the start
+    (``start_rss``) was measured before it, and the context's RSS came with the first
+    runtime and was counted as held. A real engine makes the context before measuring;
+    the planner's preview (no ``__init__``) still makes none (``Held``)."""
+
+    def test_the_context_comes_before_the_start(self):
+        order, engine = constructed()
+        self.assertEqual(order[:3], ["init", "context", "measured"])
+        self.assertEqual(engine.start_rss, int(1.5 * GiB))
+        with rss_at(1.5 + 0.1), mock.patch.object(engine_module, "release_host_memory", lambda: None):
+            self.assertEqual(engine.held_extra(), (0, ""))  # the context is not held
+
+    def test_the_decoder_is_prepared_after_the_start_and_offered(self):
+        order, engine = constructed()
+        self.assertEqual(order[-1], "decoder")
+        self.assertIsNotNone(engine.lossless)
+        self.assertIsNone(engine.lossless_pending)
 
 
 if __name__ == "__main__":

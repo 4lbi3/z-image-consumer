@@ -91,11 +91,14 @@ def generate(args):
     except ValueError as error:
         sys.exit(str(error))
     try:
+        # The admission (Engine._admitted) chooses the group and plans it, as each image
+        # is admitted again when it starts: what --plan-only prints is what would run.
         size = engine.group_size(requests, args.group or budget.MAX_GROUP)
         if args.plan_only:
-            print(budget.format_plan(engine.plan_group(requests[:size])))
+            groups = budget.group_sizes(len(requests), size)  # the run's own chunks (below)
+            print(budget.format_plan(engine.plan_group(requests[:groups[0]])))
             if len(requests) > 1:
-                print(f"  {len(requests)} images in groups of {size}")
+                print(f"  {len(requests)} images in groups of {', '.join(str(g) for g in groups)}")
             return
     except budget.Infeasible as error:
         sys.exit(f"does not fit: {error.reason}")

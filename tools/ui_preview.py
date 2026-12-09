@@ -96,6 +96,9 @@ def preview_engine(vram_free_gib=5.4, ram_available_gib=None, device_total_gib=6
                 "ram_available_gib": round(available, 1)}
 
     engine.defaults = defaults
+    if ram_available_gib is not None:  # the admission's RAM room (Engine.ram_room_gib) from the RAM given
+        from zimage_consumer.engine import _rss_gib
+        engine.ram_room_gib = lambda: math.floor((_rss_gib() + ram_available_gib - budget.RAM_MARGIN / GiB) * 100) / 100
     return engine
 
 

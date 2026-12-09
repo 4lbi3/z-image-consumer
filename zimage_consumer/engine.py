@@ -266,7 +266,8 @@ def _uuid_before_cuda():
 class Engine:
     """One runtime, one image at a time; plans may be asked for from any thread."""
 
-    lossless = None  # the compressed weights' inventory (budget.lossless_inventory), when usable
+    lossless = None  # the compressed weights' inventory (budget.lossless_inventory), when offered
+    lossless_pending = None  # installed, their decoder not checked here yet (prepare_decoders)
     lossless_refused = None  # why the compressed weights cannot be used here
     _codec_ok = False  # their GPU decoder compiled and checked in this process
     allowed = None  # {"dit": kinds, "text": kinds} installed (refresh_weights); None: not gated
@@ -290,7 +291,7 @@ class Engine:
         self.machine = budget.Machine.load(self.machine_path)
         self.fp8_dir = Path(fp8_dir) if fp8_dir else Path(str(self.snapshot) + "-fp8")
         # Compressed weights (tools/convert_lossless.py): offered when complete and when
-        # the GPU decoder compiles (checked at the first plan, see _lossless).
+        # the GPU decoder compiles (checked before any image: prepare_decoders).
         self.lossless_dir = Path(lossless_dir) if lossless_dir else Path(str(self.snapshot) + "-lossless")
         self.lossless_wanted = lossless
         # ConvRot's int8 transformer (docs/convrot.md, tools/import_comfy_int8.py), run by
@@ -314,7 +315,8 @@ class Engine:
         self.lock = threading.Lock()  # held while an image runs
         self.busy = False
         self.device_view = DeviceView()  # before anything else touches the GPU
-        self.start_rss = self._baseline_rss()
+        self.start_rss = self._baseline_rss(cuda=True)
+        self.prepare_decoders()  # nothing else runs on the GPU yet
 
     # ---- weights --------------------------------------------------------------------
 
@@ -333,11 +335,21 @@ class Engine:
         transformer or a text encoder is missing altogether."""
         found = models.planner_weights(self.snapshot, self.fp8_dir, self.lossless_dir, lossless=self.lossless_wanted,
                                        convrot_dir=self.convrot_dir)
-        inventories = budget.installed_inventories(self.snapshot, found)
+        inventory, fp8, lossless, convrot = budget.installed_inventories(self.snapshot, found)
+        pending = None
+        if lossless is not None and not getattr(self, "_codec_ok", False):
+            # Offered once their decoder is checked here, on the GPU: prepare_decoders, by
+            # the GPU's owner (0.2.0's external review 7: installed while the server ran,
+            # the next page's plan compiled and checked it beside an image).
+            lossless, pending = None, lossless
         # Swapped together: plans may be asked for from other threads.
-        self.inventory, self.fp8, self.lossless, self.convrot = inventories
+        self.inventory, self.fp8, self.lossless, self.convrot = inventory, fp8, lossless, convrot
+        self.lossless_pending = pending
         triton = self.triton_ready() and self.convrot_error is None
-        self.allowed = {role: {k for k in kinds if k in models.PLANNER_KINDS and (k != "convrot" or triton)}
+        # Compressed weights are allowed only while offered: a DF11-only install whose decoder
+        # is pending or refused has no exact transformer (``missing`` says why).
+        self.allowed = {role: {k for k in kinds if k in models.PLANNER_KINDS and (k != "convrot" or triton)
+                               and (k != "lossless" or lossless is not None)}
                         for role, kinds in found.allowed().items()}
         self.weights_found = found
         return found
@@ -518,6 +530,17 @@ class Engine:
         allowed = models.EXACT_KINDS if mode == "exact" else models.PLANNER_KINDS
         return self.inventory is not None and all(self.allowed[role] & set(allowed) for role in ("dit", "text"))
 
+    def _ready_with_lossless(self, mode):
+        """Whether ``mode`` lacks only the compressed weights held back for their decoder."""
+        found = getattr(self, "weights_found", None)
+        if (self.lossless is not None or found is None or self.allowed is None
+                or (self.lossless_pending is None and not self.lossless_refused)):
+            return False
+        kinds = set(models.EXACT_KINDS if mode == "exact" else models.PLANNER_KINDS)
+        installed = found.allowed()
+        return all((self.allowed[role] | ({"lossless"} & set(installed.get(role, ())))) & kinds
+                   for role in ("dit", "text"))
+
     def missing(self, mode):
         """``budget.Infeasible`` for a mode whose models are not installed: what to download."""
         if mode == "performance" and self.convrot_error is not None and self.convrot is not None:
@@ -526,6 +549,13 @@ class Engine:
                 f"ConvRot failed in this process ({self.convrot_error}), and the performance mode has no other "
                 f"transformer: install another transformer in Models (bf16, DF11 or FP8), or restart the server "
                 f"to try ConvRot again", {"models": mode})
+        if self._ready_with_lossless(mode):
+            # DF11 is installed, and held back until its decoder is checked here (prepare_decoders).
+            why = (f"their decoder does not work here ({self.lossless_refused})" if self.lossless_refused
+                   else "their decoder is checked when the GPU is free (in a moment)")
+            return budget.Infeasible(
+                f"the {mode} mode's compressed (DF11) weights are not usable yet: {why}; "
+                f"the bf16 weights work without it", {"models": mode})
         try:
             need = models.missing_for(mode, models.Registry(self.snapshot.parent))
             what = (f"download {need['download_GB']:g} GB in Models" if need["download_GB"]
@@ -544,10 +574,6 @@ class Engine:
         """Run the planner once: its first call builds the decode plans' meta model (seconds)."""
         if self.inventory is None:
             return
-        # The compressed weights' decoder compiles and checks itself on the GPU at the
-        # first plan that offers them: here, before the server takes images, rather than
-        # in a page's plan beside a running image.
-        self._lossless()
         try:
             budget.plan(self.inventory, self.machine, 1024, 1024, 6.0, 12.0)
         except budget.Infeasible:
@@ -558,10 +584,10 @@ class Engine:
         return caption_tokens(self.tokenizer, prompt)
 
     def plan(self, request, replacing=False):
-        """The plan for ``request`` from the runtime's state now (weights, caches).
-        Raises ``budget.Infeasible`` when it does not fit. ``replacing``: see
-        ``plan_budgets``."""
-        return self.plan_group([request], replacing=replacing)
+        """The plan for ``request`` from the state measured now (``_admitted``): the one the
+        image would run with. Raises ``budget.Infeasible`` when it does not fit.
+        ``replacing``: see ``plan_budgets``."""
+        return self._admitted([request], replacing=replacing)
 
     def _same_kind(self, requests):
         """The requests' common size, mode and budgets; ValueError when they differ."""
@@ -575,28 +601,28 @@ class Engine:
         return requests[0]
 
     def plan_group(self, requests, replacing=False):
-        """The plan of ``requests`` run as one group (one request: the plan of one image).
-        They must share size, mode and budgets; prompts and seeds may differ.
-        ``replacing``: see ``plan_budgets``."""
-        request = self._same_kind(requests)
-        if not self.mode_ready(request.mode):
-            raise self.missing(request.mode)
-        free_now = self.vram_free_gib()
-        if request.vram_gib > free_now:
-            raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
-                                    f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
-        return self.plan_budgets(requests, replacing=replacing)
+        """The plan of ``requests`` run as one group (one request: the plan of one image),
+        from the state measured now (``_admitted``). They must share size, mode and
+        budgets; prompts and seeds may differ. ``replacing``: see ``plan_budgets``."""
+        return self._admitted(requests, replacing=replacing)
 
-    def plan_budgets(self, requests, replacing=False):
-        """``plan_group`` without the check of the VRAM free now: the planner's answer for
-        these budgets, with the same inventories and constraints (installed weights,
-        ConvRot, caches, compiles). ``App.minimum`` probes budgets with it.
-        ``replacing``: the runtime was closed a moment ago for other weights
-        (``_build``): building the new one is priced as a rebuild."""
+    def plan_budgets(self, requests, replacing=False, max_group=None):
+        """The planner's answer for these budgets as asked, with the same inventories and
+        constraints (installed weights, ConvRot, caches, compiles, the RAM held), without
+        what the machine has free now (the VRAM free, the RAM available): ``_admitted``
+        adds them. Hypothetical budgets are probed with it (``App.minimum``: the least
+        VRAM and RAM); a plan that may run is ``_admitted``'s. ``replacing``: the runtime
+        was closed a moment ago for other weights (``_build``): building the new one is
+        priced as a rebuild. ``max_group``: the group the planner chooses among
+        ``requests`` (``budget.plan_group``'s answer) instead of the plan of all of them."""
         request = requests[0]
         fresh = self._fresh(request)
         machine, held, source = self._held()
         try:
+            if max_group is not None:
+                return budget.plan_group(self.inventory, machine, request.width, request.height, request.vram_gib,
+                                         request.ram_gib, len(requests), max_group=max_group,
+                                         **self._plan_options(requests, fresh))
             result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
                                  request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
         except budget.Infeasible as refused:
@@ -680,19 +706,47 @@ class Engine:
         later is held. ConvRot's graph is not of the calibration's kind (its process made a
         bf16 image, with no compile) and a runtime of other weights does not reuse it: when
         the first image loaded it, ``budget.WARM_UP_RAM`` (what the graph keeps, measured
-        410 MiB on the VAST) is not credited (0.2.0's external review 6, the review of A2)."""
+        410 MiB on the VAST) is not credited (0.2.0's external review 6, the review of A2),
+        whether that image ended or was cancelled (``_graph_loaded``, review 7).
+
+        ``built`` keeps the facts apart: ``measured`` (the growth was measured, never
+        again for this runtime), ``graph`` (its first image was to load the graph, decided
+        at the build); whether the graph is loaded is ``_graph_loaded``."""
         built = self.built
-        if built is None or built["first_image"] or self.start_rss is None:
+        if built is None or built["measured"] or self.start_rss is None:
             return
         release_host_memory()
         cache = int(getattr(getattr(self.runtime, "engine", None), "cache_bytes", 0) or 0)
         prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
         growth = int(_rss_gib() * 2**30) - built["rss"] - cache - prompts
-        if first_image and built.get("graph") and budget.COMPILED_GRAPH in self.compiled_keys:
+        if first_image and built.get("graph") and self._graph_loaded():
             growth -= budget.WARM_UP_RAM
         built["growth"] = max(0, growth)
-        built["first_image"] = first_image
+        built["measured"] = first_image
         self.credit = min(self._credit_cap(), built["credit"] + built["growth"])
+
+    def _cancelled(self, runtime):
+        """An image cancelled: its runtime stops, and a first image's growth is measured now
+        (what arrives before the next image is held). A runtime whose abort fails is not
+        kept: it is dropped, crediting nothing new, and the abort's error is raised."""
+        try:
+            runtime.abort()
+        except BaseException:
+            self.drop_runtime()
+            raise
+        self._grow(first_image=True)
+
+    def _graph_loaded(self):
+        """Whether ConvRot's graph is loaded in this process, one fact apart from whether an
+        image ended or its growth was measured: the warm-up or an image recorded it
+        (``compiled_keys``), or a compiled block was called, which loads it (an image
+        cancelled after its first step, or failed, records nothing: 0.2.0's external
+        review 7, where a cancelled first image's graph was credited as reusable RAM). The
+        credit reads it here (``_build``, ``_grow``). The plan and the warm-up go by what
+        was recorded (``compiled_keys``): after such an image they price, or load, the
+        graph again, the safe side."""
+        calls = getattr(self.blocks, "calls", 0)
+        return budget.COMPILED_GRAPH in self.compiled_keys or (isinstance(calls, int) and calls > 0)
 
     def _credit_cap(self):
         """The most the plan credits to runtimes: what the calibration's fresh process
@@ -700,13 +754,18 @@ class Engine:
         return max(0, self.machine.base_rss - self.start_rss)
 
     @staticmethod
-    def _baseline_rss():
+    def _baseline_rss(cuda=False):
         """The RSS of this process with its CUDA context and no runtime, after what it can
         give back (``release_host_memory``): the state the calibration's ``base_rss``
-        starts from. ``__init__`` measures it, before any runtime and the warm-up, after
-        ``DeviceView`` made the CUDA context. Measured later (an engine made without
+        starts from. ``__init__`` measures it (``cuda``), before any runtime and the
+        warm-up, once it has made the CUDA context itself: ``DeviceView`` makes it on
+        Windows only, and on Linux the context came with the first runtime, its RSS then
+        counted as held (0.2.0's external review 7). Measured later (an engine made without
         ``__init__``: the planner's preview, tests) it does not touch CUDA: a process that
         has none stays without one, and its start is lower (the plan counts more)."""
+        if cuda:
+            torch.cuda.init()
+            torch.cuda.mem_get_info()  # the context exists from here, on every platform
         release_host_memory()
         return int(_rss_gib() * 2**30)
 
@@ -717,16 +776,30 @@ class Engine:
         return self.runtime is None or (request.mode != "performance"
                                         and bool(set(self.loaded.values()) & set(budget.LOSSY_WEIGHTS)))
 
-    def _lossless(self):
-        """The compressed weights' inventory, once their GPU decoder compiled here."""
-        if self.lossless is not None and not self._codec_ok:
-            from . import compress
+    def prepare_decoders(self):
+        """Compile and check the compressed weights' GPU decoder (``compress.kernel``), then
+        offer them: the one place it runs. The planner offers compressed weights only once
+        their decoder is checked in this process (``refresh_weights`` keeps newly installed
+        ones in ``lossless_pending``), so no plan compiles or runs anything on the GPU.
+        The GPU's owner calls it where nothing else runs on the GPU: ``__init__``, before
+        any image, and the server under its GPU lock after the models changed
+        (``App.refresh_engine``). Holds the engine's lock. Returns the offered inventory."""
+        if self.lossless_pending is None:
+            return self.lossless
+        from . import compress
+        with self.lock:
+            pending, self.lossless_pending = self.lossless_pending, None
+            if pending is None:
+                return self.lossless
             try:
                 compress.kernel()
-                self._codec_ok = True
-            except compress.CodecUnavailable as error:
+            except Exception as error:  # CodecUnavailable, or the GPU's: the bf16 weights still work
                 self.lossless_refused = str(error)
-                self.lossless = None
+                return self.lossless
+            self._codec_ok, self.lossless_refused = True, None
+            # Offered as refresh_weights offers them, from the weights installed now (a refresh
+            # may have run meanwhile): the inventory and ``allowed`` together.
+            self.refresh_weights()
         return self.lossless
 
     def _plan_options(self, requests, fresh):
@@ -737,26 +810,21 @@ class Engine:
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
-                "lossless": self._lossless(), "allowed": self.allowed,
+                "lossless": self.lossless, "allowed": self.allowed,
                 "convrot": self.convrot if performance else None, "compiled": set(self.compiled_keys),
                 "compiled_cached": self.compiled_cached() if performance and self.convrot is not None else set()}
 
     def group_size(self, requests, max_group=budget.MAX_GROUP):
         """How many of ``requests`` (same size, mode and budgets) to run together: the
-        planner's choice (``budget.plan_group``), with the RAM the process holds now
-        counted as ``plan_group`` counts it (``_held``). Raises ``budget.Infeasible`` when
-        not even one fits."""
-        request = self._same_kind(requests)
-        if not self.mode_ready(request.mode):
-            raise self.missing(request.mode)
+        planner's choice (``budget.plan_group``) from the admission's state
+        (``_admitted``: the RAM held, the VRAM free, the RAM the machine has), so the
+        group it chooses is one the group's own plan accepts (0.2.0's external reviews 5
+        and 7). Raises ``budget.Infeasible`` when not even one fits."""
+        self._same_kind(requests)
         if len(requests) == 1 or max_group <= 1:
+            self._admitted(requests[:1])
             return 1
-        fresh = self._fresh(request)
-        machine, _, _ = self._held()
-        chosen = budget.plan_group(self.inventory, machine, request.width, request.height, request.vram_gib,
-                                   request.ram_gib, len(requests), max_group=max_group,
-                                   **self._plan_options(requests, fresh))
-        return chosen["group"]
+        return self._admitted(requests, max_group=max_group)["group"]
 
     def vram_others_bytes(self):
         """Device memory that other programs hold now: all that is used, less this process's
@@ -836,9 +904,9 @@ class Engine:
         new = self.runtime is None
         if new:  # released above: the state the new runtime's growth starts from
             self.built = {"rss": int(_rss_gib() * 2**30), "credit": self.credit, "held": max(0, self._beyond()[0]),
-                          "growth": 0, "first_image": False,
+                          "growth": 0, "measured": False,
                           # ConvRot's graph, when this runtime's first image loads it (_grow)
-                          "graph": plan["profile"]["dit"] == "convrot" and budget.COMPILED_GRAPH not in self.compiled_keys}
+                          "graph": plan["profile"]["dit"] == "convrot" and not self._graph_loaded()}
         try:
             load = self._runtime_for(plan, requests[0])
         except BaseException:
@@ -849,22 +917,34 @@ class Engine:
             self._grow()  # until its first image ends (_generate, _generate_group)
         return plan, rss, load
 
-    def _admitted(self, requests, replacing=False):
-        """The plan of ``requests`` (``plan`` or ``plan_group``) from the state measured
-        now, with a RAM budget of at most what this process can have now: its RSS and the
-        RAM the machine has available (``ram_room_gib``). A budget above it is planned at
-        it (a smaller RAM cache), and refused, with both figures, when even that does not
-        fit: the budget asked is a limit, not RAM the machine has (external review 6's
-        review of the gate: 64 GiB asked on a 16 GiB machine was admitted)."""
-        asked = requests[0].ram_gib
+    def _admitted(self, requests, replacing=False, max_group=None):
+        """The admission: the plan of ``requests`` from the state measured now, or
+        ``budget.Infeasible``. One calculation, which allocates nothing, for every plan
+        that may run: the page's plan (``App.plan``), the command line's ``--plan-only``
+        and its group (``group_size``, with ``max_group``), and ``_build`` before every
+        runtime, again after closing one (0.2.0's external review 7: the previews planned
+        without the RAM the machine has, and showed a plan that the image then refused).
+        Hypothetical budgets are ``plan_budgets``'s (``App.minimum``).
+
+        The modes' models must be installed; the VRAM asked must be free on the GPU now;
+        the RAM budget is at most what this process can have now: its RSS and the RAM the
+        machine has available (``ram_room_gib``). A budget above it is planned at it (a
+        smaller RAM cache), and refused, with both figures, when even that does not fit:
+        the budget asked is a limit, not RAM the machine has (external review 6's review
+        of the gate: 64 GiB asked on a 16 GiB machine was admitted)."""
+        request = self._same_kind(requests)
+        if not self.mode_ready(request.mode):
+            raise self.missing(request.mode)
+        free_now = self.vram_free_gib()
+        if request.vram_gib > free_now:
+            raise budget.Infeasible(f"VRAM: {request.vram_gib:g} GiB asked, {free_now:.1f} GiB of the GPU are free for "
+                                    f"this process now (other programs hold the rest)", {"vram_GiB": free_now})
+        asked = request.ram_gib
         room = self.ram_room_gib()
         if room < asked:
             requests = [replace(request, ram_gib=room) for request in requests]
-        again = {"replacing": True} if replacing else {}
         try:
-            if len(requests) == 1:
-                return self.plan(requests[0], **again)
-            return self.plan_group(requests, **again)
+            return self.plan_budgets(requests, replacing=replacing, max_group=max_group)
         except budget.Infeasible as refused:
             if room >= asked or "ram_GiB" not in refused.needs:
                 raise
@@ -1006,8 +1086,7 @@ class Engine:
                               callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
             torch.cuda.synchronize()
         except Cancelled:
-            runtime.abort()
-            self._grow(first_image=True)  # measured now: what arrives before the next image is held
+            self._cancelled(runtime)
             raise
         except BaseException as error:
             # A failure inside a phase may leave buffers bound: start over with a new runtime.
@@ -1111,8 +1190,7 @@ class Engine:
             with torch.inference_mode():
                 images = runtime.generate_group([r.prompt for r in requests], [job(i) for i in range(count)])
         except Cancelled:
-            runtime.abort()
-            self._grow(first_image=True)  # measured now: what arrives before the next image is held
+            self._cancelled(runtime)
             raise
         except BaseException as error:
             self.drop_runtime()
@@ -1183,7 +1261,7 @@ class Engine:
         if built is not None and self.start_rss is not None:
             release_host_memory()
             left = max(0, int(_rss_gib() * 2**30) - built["rss"] - during)
-            reused = min(left, built["growth"]) if built["first_image"] else 0
+            reused = min(left, built["growth"]) if built["measured"] else 0
             self.credit = min(self._credit_cap(), built["credit"] + reused)
 
 

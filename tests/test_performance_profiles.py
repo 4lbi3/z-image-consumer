@@ -345,8 +345,7 @@ class CompiledGraphs(Base):
         engine.cached_now, engine.loaded, engine.runtime = set(), None, None
         engine.tokenizer = mock.Mock()
         with mock.patch.object(Engine, "caption_tokens", return_value=128), \
-                mock.patch.object(Engine, "compiled_cached", return_value={4224}), \
-                mock.patch.object(Engine, "_lossless", return_value=None):
+                mock.patch.object(Engine, "compiled_cached", return_value={4224}):
             options = engine._plan_options([Request("a cat", 1024, 1024, 1, 5.5, 8.0, "performance")], True)
             self.assertIs(options["convrot"], engine.convrot)
             self.assertEqual(options["compiled"], {4096})
@@ -524,7 +523,7 @@ class CompileFailures(unittest.TestCase):
 
         def generate(request, progress, cancel):
             engine.calls.append(set(engine.allowed["dit"]))
-            if not engine.mode_ready(request.mode):  # as Engine.plan_group does
+            if not engine.mode_ready(request.mode):  # as the admission (Engine._admitted) does
                 raise engine.missing(request.mode)
             if len(engine.calls) == 1:
                 error = RuntimeError("triton: launch failed")

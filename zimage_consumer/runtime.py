@@ -522,45 +522,59 @@ class ConsumerRuntime:
         self.prompt_cache_options = (prompt_cache_entries, prompt_cache_dir)
         if expandable_segments:
             enable_expandable_segments()
-        torch.cuda.init()
-        torch.empty(1, device="cuda")
-        free, total = torch.cuda.mem_get_info()
-        self.device_total = total
-        # The device memory outside PyTorch's allocator now: this process's context, but also
-        # whatever other programs hold. The budget counts only this process's own context, so
-        # with a machine profile the calibrated one is given (the planner uses the same).
-        self.outside_bytes = total - free - torch.cuda.memory_reserved()
-        self.context_bytes = self.outside_bytes if context_bytes is None else int(context_bytes)
-        self.cap_allocator = cap_allocator
-        self.set_vram_budget(vram_budget_gib)
-        self.planned_decode = None  # built with the VAE, for vae_tiling="exact"
+        # What close() frees, None until made: the constructor closes what it made when it
+        # fails at any point after this (0.2.0's external review 7: an unreadable scheduler
+        # file left the pinned staging buffers of a runtime nobody could close).
+        self.engine = self.text = self.dit = self.planned_decode = None
+        self.pipeline = self.transformer = self.text_encoder = self.vae = None
+        self.text_units, self.dit_step_units, self.refiner_units = [], [], []
+        try:
+            torch.cuda.init()
+            torch.empty(1, device="cuda")
+            free, total = torch.cuda.mem_get_info()
+            self.device_total = total
+            # The device memory outside PyTorch's allocator now: this process's context, but also
+            # whatever other programs hold. The budget counts only this process's own context, so
+            # with a machine profile the calibrated one is given (the planner uses the same).
+            self.outside_bytes = total - free - torch.cuda.memory_reserved()
+            self.context_bytes = self.outside_bytes if context_bytes is None else int(context_bytes)
+            self.cap_allocator = cap_allocator
+            self.set_vram_budget(vram_budget_gib)
+            self.planned_decode = None  # built with the VAE, for vae_tiling="exact"
 
-        self._build_text_encoder()
-        self._build_transformer()
-        self._build_vae()
-        units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit]
-        if any(u.decodes for u in units):
-            compress.kernel()  # compiled and checked here, before any loader thread uses it
-        self.dit_cache_need = len(self.dit_step_units) if cache_policy == "dit-first" else 0
-        self.cache_plan = self._plan_cache()
-        self.engine = Engine(max(u.host_bytes for u in units), io=io, staging_count=staging,
-                             cache_plan=[u.name for u in self.cache_plan])
-        self.slots = slots  # the text encoder's streaming slots
-        self.dit_slots = slots  # the transformer's (budget.plan may choose fewer, see configure_slots)
-        self.resident_override = resident
-        self.reserve = (reserve_mib_per_token, reserve_base_mib)
-        self.text = None
-        self.dit = None
-        self.group = None  # during generate_group: {"images", "caption_tokens", "text_pass"}
-        self.plans = []
-        self.step_cache = None
-        if step_cache:
-            self.set_step_cache(step_cache)
+            self._build_text_encoder()
+            self._build_transformer()
+            self._build_vae()
+            units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit]
+            if any(u.decodes for u in units):
+                compress.kernel()  # compiled and checked here, before any loader thread uses it
+            self.dit_cache_need = len(self.dit_step_units) if cache_policy == "dit-first" else 0
+            self.cache_plan = self._plan_cache()
+            self.engine = Engine(max(u.host_bytes for u in units), io=io, staging_count=staging,
+                                 cache_plan=[u.name for u in self.cache_plan])
+            self.slots = slots  # the text encoder's streaming slots
+            self.dit_slots = slots  # the transformer's (budget.plan may choose fewer, see configure_slots)
+            self.resident_override = resident
+            self.reserve = (reserve_mib_per_token, reserve_base_mib)
+            self.text = None
+            self.dit = None
+            self.group = None  # during generate_group: {"images", "caption_tokens", "text_pass"}
+            self.plans = []
+            self.step_cache = None
+            if step_cache:
+                self.set_step_cache(step_cache)
 
-        tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
-        scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(self.snapshot / "scheduler")
-        self.pipeline = ConsumerZImagePipeline(scheduler=scheduler, vae=self.vae, text_encoder=self.text_encoder,
-                                               tokenizer=tokenizer, transformer=self.transformer)
+            tokenizer = Qwen2Tokenizer.from_pretrained(self.snapshot / "tokenizer")
+            scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(self.snapshot / "scheduler")
+            self.pipeline = ConsumerZImagePipeline(scheduler=scheduler, vae=self.vae,
+                                                   text_encoder=self.text_encoder, tokenizer=tokenizer,
+                                                   transformer=self.transformer)
+        except BaseException:
+            try:
+                self.close()
+            except Exception:  # the constructor's own error is the one to report
+                pass
+            raise
 
     def set_vram_budget(self, vram_budget_gib):
         """The whole-device budget for the next images (CUDA context included). Call it
@@ -1161,8 +1175,9 @@ class ConsumerRuntime:
             torch.cuda.synchronize()
         except Exception:
             pass
-        self.engine.set_cache_plan([])
-        self.engine.close()
+        if self.engine is not None:  # None: the constructor failed before the staging
+            self.engine.set_cache_plan([])
+            self.engine.close()
         if self.planned_decode is not None:
             self.planned_decode.host.clear()
             self.planned_decode = None

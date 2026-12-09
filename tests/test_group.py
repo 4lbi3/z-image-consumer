@@ -243,6 +243,7 @@ class EngineGroup(unittest.TestCase):
         engine.cached_now, engine.encoded = set(), OrderedDict()
         engine.lock, engine.busy, engine.device_view = threading.Lock(), False, None
         engine.vram_free_gib = lambda: 6.0
+        engine.ram_room_gib = lambda: 64.0  # the host's free RAM is not the limit here
         engine.caption_tokens = lambda prompt: 128
         self.fake = FakeRuntime()
 

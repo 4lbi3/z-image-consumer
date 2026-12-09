@@ -135,7 +135,6 @@ class Warm(Base):
         # What the plan is given (Engine._plan_options): the graph as this process's.
         options = Engine._plan_options.__get__(engine)
         with mock.patch.object(Engine, "caption_tokens", lambda self, prompt: 64), \
-                mock.patch.object(Engine, "_lossless", lambda self: None), \
                 mock.patch.object(Engine, "compiled_cached", lambda self: {budget.COMPILED_GRAPH}):
             engine.runtime, engine.prompt_cache, engine.encoded, engine.cached_now = None, (16, None), {}, set()
             engine.fp8 = None
