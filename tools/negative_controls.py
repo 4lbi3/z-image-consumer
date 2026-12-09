@@ -824,9 +824,10 @@ MUTATIONS = [
     ("X6-U2 an answer for older inputs applied", "zimage_consumer/ui/index.html",
      "  if (seq !== planSeq || rev !== inputsRev) return;", "  if (seq !== planSeq) return;",
      "tests.test_ui_page.PageScript"),
+    # change() decides from the keys whether a patch is planned again (external review 7 took away its
+    # replan argument), so the prompt's place as an input of the plan is the list of keys left unplanned.
     ("X6-U3 the prompt is not an input of the plan", "zimage_consumer/ui/index.html",
-     '$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));',
-     '$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }, false));',
+     'const UNPLANNED = ["seed", "newSeed"];', 'const UNPLANNED = ["seed", "newSeed", "prompt"];',
      "tests.test_ui_page.PageScript"),
     ("X6-U4 Generate enabled while a plan of the same inputs is on its way", "zimage_consumer/ui/index.html",
      "  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;\n",
