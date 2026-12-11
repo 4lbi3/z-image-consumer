@@ -57,13 +57,15 @@ function newPage() {
   for (const m of markup.matchAll(/<(\w+)\b([^>]*)\bid="([\w-]+)"([^>]*)>/g)) {
     const node = new Element(m[1]);
     node.hidden = /\shidden\b/.test(m[2] + m[4]);
+    node.disabled = /\sdisabled\b/.test(m[2] + m[4]);
     elements.set(m[3], node);
   }
   for (const [id, attr] of [["presets", "preset"], ["mode", "mode"]]) {
     const block = markup.slice(markup.indexOf(`id="${id}"`));
     const inner = block.slice(0, block.indexOf("</div>"));
-    for (const m of inner.matchAll(new RegExp(`data-${attr}="(\\w+)"`, "g"))) {
-      const b = new Element("button"); b.dataset[attr] = m[1]; elements.get(id).append(b);
+    for (const m of inner.matchAll(new RegExp(`<button\\b([^>]*)\\bdata-${attr}="(\\w+)"`, "g"))) {
+      const b = new Element("button"); b.dataset[attr] = m[2]; b.disabled = /\sdisabled\b/.test(m[1]);
+      elements.get(id).append(b);
     }
   }
   documentListeners = {};
@@ -190,15 +192,20 @@ const page = {
   get budget() { return run("({ preset: settings.preset, vram: settings.vram, ram: settings.ram })"); },
   stored() { return storage.get("zic.settings") ?? null; },
   // The user's actions, as a browser delivers them; each notes what the user chose (typed).
+  // A browser sends no click or input to a disabled control: nothing chosen, nothing typed.
   preset(name) {
+    const button = elements.get("presets").children.find((b) => b.dataset.preset === name);
+    if (button.disabled) return;
     delete typed.vram_gib; delete typed.ram_gib;  // the preset's budget, checked by the rows' `want`
-    elements.get("presets").children.find((b) => b.dataset.preset === name).onclick();
+    button.onclick();
   },
   // Text typed into the width, the height or the seed: no event until the field is left.
   fill(id, text) { elements.get(id).value = text; texts[id] = text; typed[id] = typedValue(id, text); },
   leave(id) { const field = elements.get(id); field.listeners.change({ target: field }); },
   slide(id, value) {
-    const slider = elements.get(id); slider.value = String(value);
+    const slider = elements.get(id);
+    if (slider.disabled) return;
+    slider.value = String(value);
     typed[`${id}_gib`] = +(+value).toFixed(1);
     slider.listeners.input({ target: slider });
   },
@@ -269,7 +276,7 @@ async function reopen(meanwhile = null, discarded = false) {
     document.visibilityState = "hidden";
     for (const fn of documentListeners.visibilitychange || []) fn({});
   } else for (const fn of windowListeners.pagehide || []) fn({ persisted: false });
-  if (meanwhile) meanwhile();
+  if (meanwhile) await meanwhile();
   const kept = { storage, session, typed, texts, historyItems, posts, serverInfo };
   newPage();
   ({ storage, session, typed, texts, historyItems, posts, serverInfo } = kept);
@@ -661,22 +668,71 @@ const scenarios = {
     }
     return seen;
   },
-  // A preset chosen before /api/info has answered: no read of the free memory is started
-  // (start() takes the preset's budget from /api/info), and nothing fails.
+  // Before /api/info has answered, a budget slider or a preset: disabled (the budget is not
+  // set, the sliders have no ends), so start() replaces nothing the user chose. Each slider and
+  // each preset, tried while /api/info is held, on a fresh page and on one with a budget saved;
+  // then the sliders and presets take input, and a slider moved is sent as it is.
   async early() {
-    newPage();
-    storage.set("zic.settings", JSON.stringify(CUSTOM));
-    serverInfo = info(); defaults = { ...LAPTOP, ram_gib: 10.5 }; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
-    held.info = true;
-    run(source);
-    await sleep(5);
-    page.preset("fastest");
-    await settle();
-    const readsBefore = reads;
-    for (const q of pending.splice(0)) q.release();
-    await settle();
-    page.click(); page.ctrlEnter();
-    return { readsBefore, reads, budget: page.budget, posts };
+    const cases = [];
+    for (const saved of ["none", "custom"]) for (const action of ["nothing", "vram", "ram", "fastest", "balanced", "lightest", "custom"]) {
+      newPage();
+      if (saved === "custom") storage.set("zic.settings", JSON.stringify(CUSTOM));
+      serverInfo = info(); defaults = { ...LAPTOP, ram_gib: 10.5 }; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
+      held.info = true;
+      run(source);
+      await sleep(5);
+      const disabled = [elements.get("vram"), elements.get("ram"), ...elements.get("presets").children].every((c) => c.disabled);
+      if (action === "vram") page.slide("vram", 3.2);
+      else if (action === "ram") page.slide("ram", 4);
+      else if (action !== "nothing") page.preset(action);
+      await settle();
+      const readsBefore = reads;
+      for (const q of pending.splice(0)) q.release();
+      await settle();
+      event(IDLE); await settle();
+      page.type("a grey wolf at dusk"); await settle();
+      const enabled = [elements.get("vram"), elements.get("ram"), ...elements.get("presets").children].every((c) => !c.disabled);
+      const budget = page.budget;
+      let start = posts.length;
+      page.click(); page.ctrlEnter();
+      const sent = posts.slice(start);
+      // Started: a slider moved now is the budget sent.
+      page.slide("ram", 4); await settle();
+      start = posts.length;
+      page.click(); page.ctrlEnter();
+      cases.push({ saved, action, disabled, enabled, readsBefore, budget, sent, after: posts.slice(start) });
+    }
+    return { cases };
+  },
+  // An answer that saves (a preset's read, Lightest's plan, a slider's plan) arriving while the
+  // tab is hidden, after the fields were kept and before the browser discards it: this tab's
+  // copy still has the texts not valid, so the page loaded again shows them marked, and nothing
+  // is sent until they are put right.
+  async background() {
+    const cases = [];
+    const ACTIONS = { fastest: ["defaults", () => page.preset("fastest")], balanced: ["defaults", () => page.preset("balanced")],
+                      lightest: ["plan", () => page.preset("lightest")] };
+    const FILLS = { "width not valid": [["width", "770"]], "seed not valid": [["seed", "7x"]],
+                    "width not valid, height valid": [["width", "770"], ["height", "640"]] };
+    for (const [action, [kind, act]] of Object.entries(ACTIONS)) for (const [fill, texts_] of Object.entries(FILLS)) {
+      await load(CUSTOM);
+      event(IDLE); await settle();
+      held[kind] = true;
+      act();
+      for (const [id, text] of texts_) page.fill(id, text);
+      await settle();
+      const answers = pending.length;
+      // Hidden (the fields kept), then the answer, then discarded and loaded again.
+      await reopen(async () => { for (const q of pending.splice(0)) q.release(); await settle(); }, true);
+      event(IDLE); await settle();
+      const fields = ["width", "height", "seed"];
+      const shown = Object.fromEntries(fields.map((id) => [id, elements.get(id).value]));
+      const marked = fields.filter((id) => elements.get(id).attributes["aria-invalid"] === "true");
+      let start = posts.length;
+      page.click(); page.ctrlEnter();
+      cases.push({ action, fill, answers, shown, marked, typed: { ...texts }, sent: posts.slice(start) });
+    }
+    return { cases };
   },
   // Every input × both timings: what each saw (tests/test_ui_page.py checks them).
   async inputs() {

@@ -221,17 +221,20 @@ class Submission(unittest.TestCase):
         # the reload was on its way, or before an F5, was lost. The fields are taken as the page
         # is left (pagehide), into this tab's own copy, which every save() keeps too, and a load
         # of this tab takes that copy first.
+        # External review 8 (P2-2): an answer's save() while the tab was hidden wrote the copy
+        # without the texts keepTab() had kept. save() is the copy's one writer, with the texts.
         keep = function("keepTab")
         self.assertNotIn("commitFields", keep)
-        self.assertIn("for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);",
-                      keep)
-        self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings, texts }));", keep)
+        self.assertIn("for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);", keep)
+        self.assertNotIn("writeStore", keep)
+        self.assertIn("for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value;", function("save"))
+        self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings, texts }));", function("save"))
+        self.assertEqual(script().count("writeStore(tab, TAB,"), 1)
         self.assertIn('addEventListener("pagehide", keepTab);', script())
         # A tab discarded or killed while hidden gets no pagehide (the third fresh review).
         self.assertIn('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepTab(); });',
                       script())
         self.assertEqual(function("reloadPage"), "function reloadPage() { location.reload(); }")
-        self.assertIn("writeStore(tab, TAB, JSON.stringify({ settings }));", function("save"))
         self.assertIn("showControls(settings, keptTexts);", script())
         self.assertIn('const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");',
                       script())
@@ -387,16 +390,45 @@ class PageScript(unittest.TestCase):
                 self.assertEqual((post["prompt"], post["vram_gib"], post["ram_gib"]), ("a grey wolf at dusk", 4, 6))
         self.assertEqual(seen["budget"], {"preset": "balanced", "vram": 4, "ram": 6})
 
-    def test_a_preset_chosen_before_the_page_started(self):
-        # The page reads the free memory for a preset only once /api/info has answered; before,
-        # start() takes the preset's budget from it. Nothing read, nothing failed.
+    def test_the_budget_waits_for_the_page_to_start(self):
+        # External review 8 (P2-1): a slider moved while /api/info was on its way was replaced by
+        # start() (both budgets Balanced's, under Custom: 6 GiB of RAM sent after 4 chosen). The
+        # sliders and the presets are disabled until start() has set the budget. Each, tried
+        # while /api/info is held, on a fresh page and with a budget saved: nothing is read or
+        # changed, the budget is start()'s own, and a slider moved after is the budget sent.
         seen = self.scenario("early")
-        self.assertEqual((seen["readsBefore"], seen["reads"]), (0, 0))
-        self.assertEqual(seen["budget"], {"preset": "fastest", "vram": 5.5, "ram": 7.5})
-        self.assertEqual([p["way"] for p in seen["posts"]], ["button", "keys"])
-        for post in seen["posts"]:
-            self.assertEqual(post["wrong"], [], post)
-            self.assertEqual((post["vram_gib"], post["ram_gib"]), (5.5, 7.5))
+        self.assertEqual(len(seen["cases"]), 14)
+        first = {c["saved"]: c["budget"] for c in seen["cases"] if c["action"] == "nothing"}
+        self.assertEqual(first, {"none": {"preset": "balanced", "vram": 4, "ram": 6},
+                                 "custom": {"preset": "custom", "vram": 3, "ram": 4}})
+        for case in seen["cases"]:
+            with self.subTest(saved=case["saved"], action=case["action"]):
+                self.assertTrue(case["disabled"])
+                self.assertTrue(case["enabled"])
+                self.assertEqual(case["readsBefore"], 0)
+                self.assertEqual(case["budget"], first[case["saved"]])
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"])
+                self.assertEqual([p["way"] for p in case["after"]], ["button", "keys"])
+                for post in case["sent"] + case["after"]:
+                    self.assertEqual(post["wrong"], [], post)
+                for post in case["after"]:
+                    self.assertEqual(post["ram_gib"], 4)
+
+    def test_an_answer_saved_while_hidden_keeps_the_texts(self):
+        # External review 8 (P2-2): Fastest's read held, a width 770 typed, the tab hidden (its
+        # texts kept), then the read's save() wrote this tab's copy without them: discarded and
+        # loaded again, Ctrl+Enter sent 1024. Each answer that saves (a preset's read,
+        # Lightest's plan) arrives between the hide and the discard: the texts come back marked,
+        # a valid field typed with them is kept, and nothing is sent.
+        seen = self.scenario("background")
+        self.assertEqual(len(seen["cases"]), 9)
+        for case in seen["cases"]:
+            with self.subTest(action=case["action"], fill=case["fill"]):
+                self.assertGreaterEqual(case["answers"], 1)
+                self.assertEqual(case["sent"], [])
+                for field, text in case["typed"].items():
+                    self.assertEqual(case["shown"][field], text)
+                self.assertEqual(sorted(case["marked"]), sorted(f for f, t in case["typed"].items() if t in ("770", "7x")))
 
     def test_a_reload_keeps_what_this_tab_typed(self):
         # The page loads again when its events come back or the engine starts. A width and a
