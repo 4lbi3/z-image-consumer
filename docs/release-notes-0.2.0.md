@@ -343,6 +343,12 @@ A Codex review of experimental 916168a found no P1. These P2 findings are fixed;
 - **The release matrix's VRAM verdict says it is the allocator's.** `release_perf_check.py` compared PyTorch's reserved peak plus the context with the budget and called it `within_vram`: at 2048² exact it reserved 4.14 GiB at a 4 GiB budget while the device held 3.57 GiB. Its fields are now `vram_allocator_peak_gib`, `within_vram_allocator` and `all_within_vram_allocator`, and each summary names the physical verdict's source, `held_check.py --exclusive`. The committed `matrix.jsonl` keeps the old names (docs/performance.md says what they are).
 - **Controls that bring back their bug.** X6-E13 is retired: the reader refuses a call without inputs for every reader, so its mutation changed nothing a user sees, and its test caught it only through a stub the reader would refuse. X6-E14 is renamed for what it removes, the decoder's preparation at the engine's start. Negative controls X8-E1 to X8-E4 (X8-E2 on POSIX) bring each fix back; tests in `tests/test_ext7_compile.py` (`Calls`, `GuardWithoutProc`, `AllocatorVerdict`).
 
+## Checked on the laptop after external review 9
+
+- **Tests.** The whole suite passes on Windows with the GPU: 786 tests, 15 of them skipped because they are POSIX's.
+- **A component installed again.** `models install text-encoder-bf16`, already installed, says "already installed", then asks the compile's readiness and compiles: the laptop's record predated the compiler settings it now keeps (34 s). `models compile` then says there is nothing to do.
+- **The negative controls of the plan, the engine and the compile.** The X7-E, X7-C, X8-E and X6-E controls run on Windows: 72 of 72 caught, and the restored suite passes.
+
 ## Known limits
 
 - **Held RAM on Windows, when the system trims the working set.** The plan reads the RSS, on Windows the working set, and subtracts the RAM cache's size. When Windows trims the cache's pages out of the working set, the reading drops below what the plan counts, and memory held beyond the plan, up to the trimmed amount, is not seen (in the evidence runs a working set of 7.49 GiB fell to 6.45 with a 5.46 GiB cache). Measuring the non-cache part as private memory would close it; it is not done in 0.2.0.
