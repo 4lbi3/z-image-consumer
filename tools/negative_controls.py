@@ -1151,12 +1151,12 @@ MUTATIONS = [
      "    if (mine()) { change({ preset: [\"balanced\", \"fastest\"].find((n) => presetBudget(n).vram === settings.vram "
      "&& presetBudget(n).ram === settings.ram) || \"custom\" });", "tests.test_ui_page.PageScript"),
     ("X7-U12 a reload stops at the first field not valid", "zimage_consumer/ui/index.html",
-     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
-     "  for (const id of FIELDS) { if (fieldValue(id) === null) { texts[id] = $(id).value; break; } commitField(id); }\n",
+     "  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);\n",
+     "  for (const id of FIELDS) { if (fieldValue(id) === null) break; commitField(id); }\n",
      "tests.test_ui_page.PageScript"),
     ("X7-U13 a field not valid not kept over a reload", "zimage_consumer/ui/index.html",
-     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n",
-     "  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);\n", "tests.test_ui_page.PageScript"),
+     "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value;\n",
+     "", "tests.test_ui_page.PageScript"),
     # Found by the fresh review of round 2: every tab loads again on the same event, so another
     # tab's save could land before this tab's new page read the settings; a write the browser
     # refused threw out of change() before the new revision, and the old plan sent the new prompt.
@@ -1183,6 +1183,29 @@ MUTATIONS = [
     ("X7-U17 a tab discarded while hidden loses the fields typed", "zimage_consumer/ui/index.html",
      "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n",
      "", "tests.test_ui_page.PageScript"),
+    # External review 8 (P2-1): a budget slider moved while /api/info was on its way was replaced
+    # by start(), and the page sent Balanced's budget under Custom. Each slider on its own.
+    ("X8-U1 the RAM slider moved before the page started is replaced", "zimage_consumer/ui/index.html",
+     "<input type=\"range\" id=\"ram\" step=\"0.5\" disabled>", "<input type=\"range\" id=\"ram\" step=\"0.5\">",
+     "tests.test_ui_page.PageScript"),
+    ("X8-U2 the VRAM slider moved before the page started is replaced", "zimage_consumer/ui/index.html",
+     "<input type=\"range\" id=\"vram\" step=\"0.1\" disabled>", "<input type=\"range\" id=\"vram\" step=\"0.1\">",
+     "tests.test_ui_page.PageScript"),
+    # External review 8 (P2-2): an answer's save() while the tab was hidden wrote this tab's copy
+    # with the settings alone, over the texts keepTab() had kept: two writers of the copy.
+    ("X8-U3 an answer saved while the tab is hidden drops the texts kept", "zimage_consumer/ui/index.html",
+     ["  const texts = {};\n"
+      "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value;\n"
+      "  writeStore(shared, \"zic.settings\", JSON.stringify(settings));\n"
+      "  writeStore(tab, TAB, JSON.stringify({ settings, texts }));\n",
+      "  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);\n  save();\n}"],
+     ["  writeStore(shared, \"zic.settings\", JSON.stringify(settings));\n"
+      "  writeStore(tab, TAB, JSON.stringify({ settings }));\n",
+      "  const texts = {};\n"
+      "  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);\n"
+      "  save();\n"
+      "  writeStore(tab, TAB, JSON.stringify({ settings, texts }));\n}"],
+     "tests.test_ui_page.PageScript"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

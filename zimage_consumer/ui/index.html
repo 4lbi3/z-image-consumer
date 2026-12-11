@@ -305,20 +305,20 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 
           <h3 id="budgetHead"><span id="presetLabel">Budget</span><span class="hint" id="warming"></span></h3>
           <div class="presets" id="presets" role="group" aria-labelledby="presetLabel">
-            <button class="chip" data-preset="fastest">Fastest</button>
-            <button class="chip" data-preset="balanced">Balanced</button>
-            <button class="chip" data-preset="lightest">Lightest</button>
-            <button class="chip custom" data-preset="custom">Custom</button>
+            <button class="chip" disabled data-preset="fastest">Fastest</button>
+            <button class="chip" disabled data-preset="balanced">Balanced</button>
+            <button class="chip" disabled data-preset="lightest">Lightest</button>
+            <button class="chip custom" disabled data-preset="custom">Custom</button>
           </div>
           <div class="preset-note" id="presetNote"></div>
           <div class="slider">
             <div class="top"><label class="name" for="vram">VRAM</label><span class="value num" id="vramValue"></span></div>
-            <input type="range" id="vram" step="0.1">
+            <input type="range" id="vram" step="0.1" disabled>
             <div class="sub num" id="vramSub"></div>
           </div>
           <div class="slider">
             <div class="top"><label class="name" for="ram">RAM</label><span class="value num" id="ramValue"></span></div>
-            <input type="range" id="ram" step="0.5">
+            <input type="range" id="ram" step="0.5" disabled>
             <div class="sub num" id="ramSub"></div>
           </div>
 
@@ -443,9 +443,14 @@ function seedText(value) {
 }
 settings.seed = seedText(settings.seed) ?? "42";
 
+// Every save writes this tab's copy with the texts of its fields not valid as typed, whatever
+// saves (an answer that arrives while the tab is hidden too): the copy never loses a text that
+// must come back, marked, and stop Generate.
 function save() {
+  const texts = {};
+  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value;
   writeStore(shared, "zic.settings", JSON.stringify(settings));
-  writeStore(tab, TAB, JSON.stringify({ settings }));
+  writeStore(tab, TAB, JSON.stringify({ settings, texts }));
 }
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
@@ -481,7 +486,7 @@ function presetBudget(name) {
 async function choosePreset(name) {
   change({ preset: name });
   if (name === "custom") { openAdvanced(true); $("vram").focus(); }
-  // Before the page has started, start() takes the preset's budget from /api/info itself.
+  // The presets take no click before start() has set the budget (they are disabled until then).
   if (name === "custom" || name === "lightest" || !info) return;
   let defaults;
   // No budget replaced since this click: a preset, a slider, the fix, Use these settings.
@@ -1215,10 +1220,8 @@ function compileNote(k) {
 // values, nor with another tab's, saved as every tab loads again on the same event; a field not
 // valid shown again as typed, marked, stopping Generate.
 function keepTab() {
-  const texts = {};
-  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value; else commitField(id);
+  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);
   save();
-  writeStore(tab, TAB, JSON.stringify({ settings, texts }));
 }
 addEventListener("pagehide", keepTab);
 // A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),
@@ -1252,6 +1255,9 @@ async function start() {
   // engine starts (onState), with the measured totals, and clamps and saves then.
   if (!info.setup) save();
   showControls({ vram: settings.vram, ram: settings.ram });  // the sliders' ends are set: their values
+  // The budget set: the sliders and the presets take input from now on. Before, a slider moved
+  // had no ends and would have been replaced here (disabled in the markup until then).
+  for (const control of [$("vram"), $("ram"), ...$("presets").children]) control.disabled = false;
   for (const size of info.sizes) {
     const chip = el("button", "chip", size.label);
     chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;
