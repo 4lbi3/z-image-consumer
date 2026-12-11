@@ -25,11 +25,12 @@ from zimage_consumer.engine import GUIDANCE, STEPS, Engine, Request, generator, 
 
 CAT = "a watercolor painting of a cat wearing a red scarf"
 CASES = [  # input, prompt, width, height, strength, seed
-    *[("cat-1024-s42", CAT, 1024, 1024, k / 8, 42) for k in (2, 4, 5, 6, 8)],
+    *[("cat-1024-s42", CAT, 1024, 1024, k / 8, 42) for k in (2, 4, 5, 6, 7, 8)],
     ("portrait-512-s42", "an oil painting portrait, thick brush strokes", 512, 512, 0.6, 42),
     ("landscape-wide-s42", "the same landscape in winter, covered in snow", 1344, 768, 0.6, 7),
     ("food-1024-s42", "a pencil sketch of a plate of food", 1184, 880, 0.7, 1),  # cropped and resized
     ("cat-1024-s42", "a bronze statue of a cat in a garden", 2048, 2048, 0.6, 42),
+    ("landscape-wide-s42", "the same landscape in winter, covered in snow", 1344, 768, 7 / 8, 7),
 ]
 
 
@@ -52,7 +53,7 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cases", default="", help="only the cases whose name contains this")
     parser.add_argument("--machine", type=Path, default=Path("profile.json"))
-    parser.add_argument("--convrot-dir", type=Path)
+    parser.add_argument("--convrot-dir", type=Path, help="the directory that holds transformer/")
     parser.add_argument("--fp8-dir", type=Path)
     parser.add_argument("--mode", default="exact", choices=["exact", "performance"])
     parser.add_argument("--vram", type=float, default=5.5)
@@ -87,7 +88,8 @@ def main():
         record["wall_seconds"] = round(time.monotonic() - started, 2)
         line = f"{name}: {record['wall_seconds']} s"
         if args.which == "ours":
-            line += f" {record['seconds']} planned {record['predicted_seconds']} memory {record['memory']}"
+            line += (f" {record['seconds']} planned {record['predicted_seconds']} {record['profile']}"
+                     f" memory {record['memory']}")
         if args.reference:
             from PIL import Image
             with Image.open(args.reference / f"{name}.png") as original:
