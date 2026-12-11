@@ -1223,6 +1223,18 @@ MUTATIONS = [
       "  save();\n"
       "  writeStore(tab, TAB, JSON.stringify({ settings, texts }));\n}"],
      "tests.test_ui_page.PageScript"),
+    # Image to image (0.3, docs/img2img.md)
+    ("I2I-1 the encode in the decoder's layout (needs a GPU)", "zimage_consumer/decode.py",
+     "    layout = torch.channels_last\n", "", "tests.test_img2img"),
+    ("I2I-2 an input image the server lost is ignored", "zimage_consumer/server.py",
+     "        if key is None:\n", "        if key not in self.images:\n", "tests.test_img2img"),
+    ("I2I-3 the step cache planned for fewer steps", "zimage_consumer/budget.py",
+     "                       and img2img_steps is None else [])", "                       else [])", "tests.test_img2img"),
+    ("I2I-4 several images from an image as a group", "zimage_consumer/engine.py",
+     "        if len(requests) > 1 and any(request.image is not None for request in requests):\n", "        if False:\n",
+     "tests.test_img2img"),
+    ("I2I-5 the input image's encode not in the plan", "zimage_consumer/budget.py",
+     "    if image_encode is not None:", "    if False:", "tests.test_img2img"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

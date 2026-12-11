@@ -1043,10 +1043,13 @@ function showImage(file) {
   const reuse = el("button", "small-btn", "Use these settings");
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
   // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
-  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
-                                 ram: r.ram_gib, newSeed: false, preset: "custom",
-                                 // The input image is not in the PNG: the one on screen stays, if any.
-                                 ...(r.image_sha256 ? { strength: Math.max(1, Math.ceil(r.strength * 8)) } : { image: null }) });
+  // The input image is not in the PNG: the one on screen stays, if any.
+  reuse.onclick = () => {
+    if (r.image_sha256 && !settings.image) toast("This result started from an image: choose it too.");
+    change({ ...(r.image_sha256 ? { strength: Math.max(1, Math.ceil(r.strength * 8)) } : { image: null }),
+                                 prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
+                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
+  };
   const again = el("button", "small-btn", "Start from this image");
   again.title = "Image to image: this result becomes the input image";
   again.onclick = () => setInputImage({ file });
