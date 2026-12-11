@@ -382,6 +382,7 @@ uv run python tools/ui_screenshots.py --outputs outputs
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
+| [docs/img2img.md](docs/img2img.md) | Image to image (0.3, in progress) |
 | [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (DF11, exact) |
 | [docs/performance.md](docs/performance.md) | Performance mode: ConvRot's int8 transformer run through `torch.compile`, the step cache, FP8 weights and the tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
@@ -404,6 +405,9 @@ uv run python tools/ui_screenshots.py --outputs outputs
 3. Performance mode: **done**.
 4. User interface, local reference on the laptop, release 0.1.0: **done**.
 5. Release 0.2.0: streaming slots chosen by the planner, groups of images, DF11 lossless weights, ConvRot's int8 transformer, the step cache and the model manager: **done** ([release notes](docs/release-notes-0.2.0.md)).
+6. Release 0.3.0: image to image: **in progress** on `experimental` ([docs/img2img.md](docs/img2img.md)).
+
+On `main`, 0.2.0 is one commit. Its full history, with the reasons for its choices commit by commit, is in the branch [`archive/0.2`](https://github.com/4lbi3/z-image-consumer/tree/archive/0.2).
 
 ## License
 

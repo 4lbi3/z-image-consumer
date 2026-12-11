@@ -30,12 +30,14 @@ def prepare(image, width, height):
 
 def open_image(source):
     """The image of a path or a binary file, upright and loaded; ValueError when it is not one."""
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, UnidentifiedImageError
     try:
         with Image.open(source) as image:
             return ImageOps.exif_transpose(image)
     except FileNotFoundError:
         raise
+    except UnidentifiedImageError:
+        raise ValueError("the input is not an image this program can read") from None
     except (OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise ValueError(f"cannot read the input image: {error}") from None
 

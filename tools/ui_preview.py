@@ -126,7 +126,7 @@ class PreviewApp(server.App):
                 "convrot_available": True, "preview": True}
 
     def submit(self, data):
-        server.Request.from_dict(data)
+        self.request(data)
         raise server.NotReady("planner preview: no GPU here, images are made by `serve`")
 
 
