@@ -1,0 +1,11 @@
+# disk_read.py extents (models/...)
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00001-of-00003.safetensors: 4.99 GB, 890 fragments, median 2.77 MiB
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00002-of-00003.safetensors: 4.99 GB, 9384 fragments, median 0.25 MiB
+Z-Image-Turbo/transformer/diffusion_pytorch_model-00003-of-00003.safetensors: 2.34 GB, 4341 fragments, median 0.31 MiB
+Z-Image-Turbo-lossless/transformer/diffusion_pytorch_model-00001-of-00003.safetensors: 3.35 GB, 27 fragments, median 140.83 MiB
+Z-Image-Turbo-lossless/transformer/diffusion_pytorch_model-00002-of-00003.safetensors: 3.34 GB, 26 fragments, median 114.15 MiB
+Z-Image-Turbo-lossless/transformer/diffusion_pytorch_model-00003-of-00003.safetensors: 1.58 GB, 12 fragments, median 106.6 MiB
+Z-Image-Turbo/text_encoder/model-00001-of-00003.safetensors: 3.96 GB, 8066 fragments, median 0.38 MiB
+Z-Image-Turbo/text_encoder/model-00002-of-00003.safetensors: 3.99 GB, 8455 fragments, median 0.31 MiB
+Z-Image-Turbo/text_encoder/model-00003-of-00003.safetensors: 0.10 GB, 29 fragments, median 3.5 MiB
+Z-Image-Turbo/vae/diffusion_pytorch_model.safetensors: 0.17 GB, 61 fragments, median 2.81 MiB

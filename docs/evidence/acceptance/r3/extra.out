@@ -1,0 +1,23 @@
+15:37:39 capture g2-512-llforced-v5.5-r8: exit 0
+15:37:39 RSS within the budget, g2-512-llforced-v5.5-r8: exit 0
+15:37:39 compare g2-512-llforced-v5.5-r8: exit 0
+15:38:18 capture g4-512-llforced-v4.0-r6: exit 0
+15:38:18 RSS within the budget, g4-512-llforced-v4.0-r6: exit 0
+15:38:18 compare g4-512-llforced-v4.0-r6: exit 0
+15:39:21 capture g2-1024-llforced-v5.5-r8: exit 0
+15:39:21 RSS within the budget, g2-1024-llforced-v5.5-r8: exit 0
+15:39:21 compare g2-1024-llforced-v5.5-r8: exit 0
+15:40:50 command line images df11-hanfu-1024-s42-v5.5-r4 (transformer bf16): exit 0
+15:40:52 pixels df11-hanfu-1024-s42-v5.5-r4 hanfu-1024-s42: exit 0
+15:41:15 command line images df11-cat-512-s42-v5.5-r4 (transformer lossless): exit 0
+15:41:17 pixels df11-cat-512-s42-v5.5-r4 cat-512-s42: exit 0
+15:41:55 command line images df11-hanfu-1024-s42-v4.0-r6 (transformer bf16): exit 0
+15:41:57 pixels df11-hanfu-1024-s42-v4.0-r6 hanfu-1024-s42: exit 0
+15:42:20 command line images df11-cat-512-s42-v4.0-r6 (transformer lossless): exit 0
+15:42:22 pixels df11-cat-512-s42-v4.0-r6 cat-512-s42: exit 0
+15:43:06 command line images df11-hanfu-1024-s42-v3.0-r12 (transformer bf16): exit 0
+15:43:08 pixels df11-hanfu-1024-s42-v3.0-r12 hanfu-1024-s42: exit 0
+15:43:36 command line images df11-cat-512-s42-v3.0-r12 (transformer lossless): exit 0
+15:43:38 pixels df11-cat-512-s42-v3.0-r12 cat-512-s42: exit 0
+command line images with the lossless transformer: 3
+15:43:38 the command line ran the lossless transformer at least once: exit 0

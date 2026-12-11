@@ -1,0 +1,12 @@
+C:\dev\tools\ao-venv\Lib\site-packages\torchao\quantization\quant_api.py:1558: SyntaxWarning: invalid escape sequence '\.'
+  * regex for parameter names, must start with `re:`, e.g. `re:language\.layers\..+\.q_proj.weight`.
+W1206 22:28:08.029000 57416 Lib\site-packages\torch\utils\_pytree.py:646] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+W1206 22:28:08.186000 57416 Lib\site-packages\torch\utils\_pytree.py:646] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+Unable to import `torchao` Tensor objects. This may affect loading checkpoints serialized with `torchao`
+C:\dev\tools\ao-venv\Lib\site-packages\torch\_inductor\lowering.py:2827: UserWarning: Torchinductor does not support code generation for complex operators. Performance may be worse than eager.
+  warnings.warn(
+C:\dev\tools\ao-venv\Lib\site-packages\torch\_functorch\_aot_autograd\autograd_cache.py:798: UserWarning: Int8Tensor does not implement _stable_hash_for_caching. For PT2-compatible tensor subclasses, it is recommended to implement _stable_hash_for_caching(self) -> str for stable AOT autograd caching.
+  warn_once(
+W1206 22:28:44.172000 57416 Lib\site-packages\torch\_inductor\utils.py:2143] [0/1] Not enough SMs to use max_autotune_gemm mode
+{"tokens": 1152, "block": {"bf16_eager": 23.972, "bf16_compiled": 20.229, "manual_w8a8_compiled": 9.055}, "errors": {"torchao_w8a8_compiled": "RuntimeError: self.size(0) needs to be greater than 16, but got 1"}}
+{"tokens": 4224, "block": {"bf16_eager": 94.574, "bf16_compiled": 82.279, "manual_w8a8_compiled": 42.925}, "errors": {"torchao_w8a8_compiled": "RuntimeError: self.size(0) needs to be greater than 16, but got 1"}}

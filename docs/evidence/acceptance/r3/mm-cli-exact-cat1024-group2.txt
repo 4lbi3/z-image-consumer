@@ -1,0 +1,13 @@
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4128 tokens
+  RAM cache: 5.1 GiB (0 transformer blocks, 23 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  group of 2 images, run block by block: 27.9 s per image
+  time: 56 s = encode 2.1 + denoise 43.9 (step 5.38, compute) + decode 1.5
+  building the runtime
+  encoding the prompts
+  step 1/8 of 2 images    13.7 s  step 2/8 of 2 images    18.2 s  step 3/8 of 2 images    23.5 s  step 4/8 of 2 images    28.8 s  step 5/8 of 2 images    34.1 s  step 6/8 of 2 images    39.4 s  step 7/8 of 2 images    44.7 s  step 8/8 of 2 images    50.0 s
+  decoding
+r3/mm-out/exact-cat1024-group2/20261207-153433-42.png  52.6 s (predicted 56 s) (group of 2, 26.3 s per image)  exact  pixels 0007e1b0fa17e25a
+r3/mm-out/exact-cat1024-group2/20261207-153433-7.png  52.6 s (predicted 56 s) (group of 2, 26.3 s per image)  exact  pixels 5097b7d32859face

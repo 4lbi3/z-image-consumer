@@ -1,0 +1,330 @@
+{
+ "root": "C:\\dev\\tools\\zic-accept\\models",
+ "components": [
+  {
+   "id": "base",
+   "title": "Base files",
+   "pack": "base",
+   "role": "base",
+   "kind": null,
+   "state": "available",
+   "disk_bytes": 184000000,
+   "download_bytes": 183550857,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo",
+   "requires": [],
+   "needs": [],
+   "note": "VAE, tokenizer, scheduler and configs: every mode needs them",
+   "planner": true,
+   "usable": false,
+   "verified": "2026-12-07T16:57:39",
+   "installed_at": "2026-12-07T16:57:39"
+  },
+  {
+   "id": "transformer-bf16",
+   "title": "Transformer, bf16 (original)",
+   "pack": "exact",
+   "role": "dit",
+   "kind": "bf16",
+   "state": "missing",
+   "disk_bytes": 12310000000,
+   "download_bytes": 24619739857,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo (float32, cast to bf16 here)",
+   "requires": [],
+   "needs": [],
+   "note": "published in float32 (24.6 GB): each shard is downloaded and cast to bf16 here, one at a time",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  },
+  {
+   "id": "transformer-df11",
+   "title": "Transformer, bf16 compressed (DF11)",
+   "pack": "exact",
+   "role": "dit",
+   "kind": "lossless",
+   "state": "missing",
+   "disk_bytes": 8270000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, transformer-bf16 (tools/convert_lossless.py)",
+   "requires": [
+    "base",
+    "transformer-bf16"
+   ],
+   "needs": [],
+   "note": "the same bits as bf16 in two thirds of the bytes, decoded on the GPU by a kernel compiled with NVRTC (docs/compression.md)",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  },
+  {
+   "id": "text-encoder-bf16",
+   "title": "Text encoder, bf16 (original)",
+   "pack": "exact",
+   "role": "text",
+   "kind": "bf16",
+   "state": "available",
+   "disk_bytes": 8045014819,
+   "download_bytes": 8045014819,
+   "partial_bytes": 0,
+   "source": "Tongyi-MAI/Z-Image-Turbo",
+   "requires": [],
+   "needs": [],
+   "note": "",
+   "planner": true,
+   "usable": true,
+   "verified": "2026-12-07T17:01:42",
+   "installed_at": "2026-12-07T17:01:42"
+  },
+  {
+   "id": "transformer-convrot",
+   "title": "Transformer, int8 ConvRot",
+   "pack": "performance",
+   "role": "dit",
+   "kind": "convrot",
+   "state": "available",
+   "disk_bytes": 6299200000,
+   "download_bytes": 6201050265,
+   "partial_bytes": 0,
+   "source": "Comfy-Org/Z-Image-Turbo (imported with tools/import_comfy_int8.py)",
+   "requires": [
+    "base"
+   ],
+   "needs": [
+    "triton"
+   ],
+   "note": "Comfy-Org's ConvRot file (6.2 GB), imported into our layout (10 s, about 7 GB of RAM); runs through torch.compile, which needs triton (the panel installs and checks it)",
+   "planner": true,
+   "usable": true,
+   "verified": "2026-12-07T16:59:54",
+   "installed_at": "2026-12-07T16:59:54"
+  },
+  {
+   "id": "text-encoder-fp8",
+   "title": "Text encoder, FP8",
+   "pack": "performance",
+   "role": "text",
+   "kind": "fp8",
+   "state": "missing",
+   "disk_bytes": 4414000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, text-encoder-bf16 (tools/convert_fp8.py)",
+   "requires": [
+    "base",
+    "text-encoder-bf16"
+   ],
+   "needs": [],
+   "note": "",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  },
+  {
+   "id": "transformer-fp8",
+   "title": "Transformer, FP8",
+   "pack": "performance",
+   "role": "dit",
+   "kind": "fp8",
+   "state": "missing",
+   "disk_bytes": 6172000000,
+   "download_bytes": 0,
+   "partial_bytes": 0,
+   "source": "local conversion from base, transformer-bf16 (tools/convert_fp8.py)",
+   "requires": [
+    "base",
+    "transformer-bf16"
+   ],
+   "needs": [],
+   "note": "optional: the performance mode's transformer without Triton (converted from the original until our repository publishes it)",
+   "planner": true,
+   "usable": true,
+   "verified": null,
+   "installed_at": null
+  }
+ ],
+ "packs": {
+  "exact": {
+   "title": "Exact",
+   "ready": false,
+   "plan": [
+    "transformer-bf16"
+   ],
+   "download_bytes": 24619739857,
+   "disk_bytes": 12310000000,
+   "peak_bytes": 22283714824,
+   "components": [
+    "base",
+    "transformer-df11",
+    "transformer-bf16",
+    "text-encoder-bf16"
+   ],
+   "extras": [],
+   "needs_triton": false
+  },
+  "performance": {
+   "title": "Performance",
+   "ready": true,
+   "plan": [],
+   "download_bytes": 0,
+   "disk_bytes": 0,
+   "peak_bytes": 0,
+   "components": [
+    "base",
+    "transformer-convrot",
+    "text-encoder-bf16"
+   ],
+   "extras": [
+    "transformer-fp8",
+    "text-encoder-fp8"
+   ],
+   "needs_triton": false
+  }
+ },
+ "planner_kinds": [
+  "bf16",
+  "lossless",
+  "fp8",
+  "convrot"
+ ],
+ "current": null,
+ "queue": [],
+ "recent": [
+  {
+   "id": 4,
+   "kind": "triton",
+   "target": "triton",
+   "components": [],
+   "status": "done",
+   "component": null,
+   "phase": null,
+   "file": null,
+   "done_bytes": 0,
+   "total_bytes": 0,
+   "file_done": 0,
+   "file_total": 0,
+   "speed_Bps": null,
+   "eta_s": null,
+   "error": null,
+   "log": [
+    "C:\\dev\\tools\\zic-accept\\.venv\\Lib\\site-packages\\triton\\knobs.py:524: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.",
+    "  warn_once(FP_FUSION_DEFAULT_WARNING)",
+    "triton ok",
+    "$ python.exe calibrate.py C:\\dev\\tools\\zic-accept\\models\\Z-Image-Turbo C:\\dev\\tools\\zic-accept\\profile.json --convrot-only",
+    "W1207 17:05:33.938000 15544 .venv\\Lib\\site-packages\\torch\\_inductor\\utils.py:2143] [0/0] Not enough SMs to use max_autotune_gemm mode",
+    "C:\\dev\\tools\\zic-accept\\.venv\\Lib\\site-packages\\triton\\knobs.py:524: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.",
+    "  warn_once(FP_FUSION_DEFAULT_WARNING)",
+    "ConvRot block: 1056 tokens 8 ms, 2080 tokens 18 ms, 4128 tokens 43 ms; a compile 9.6 s, 0.6 s from the cache on disk"
+   ],
+   "elapsed": 85.5
+  },
+  {
+   "id": 3,
+   "kind": "calibrate",
+   "target": "C:\\dev\\tools\\zic-accept\\profile.json",
+   "components": [],
+   "status": "done",
+   "component": null,
+   "phase": null,
+   "file": null,
+   "done_bytes": 0,
+   "total_bytes": 0,
+   "file_done": 0,
+   "file_total": 0,
+   "speed_Bps": null,
+   "eta_s": null,
+   "error": null,
+   "log": [
+    "compressed weights: GPU decode 81 GB/s of bf16",
+    "host to device 5.1 GB/s, pinning 0.35 s/GiB",
+    "disk (unbuffered) 1.65 GB/s",
+    "transformer block: 1056 tokens 26 ms, 2080 tokens 48 ms, 4128 tokens 94 ms, 6176 tokens 147 ms, 9344 tokens 239 ms, 12416 tokens 342 ms, 16512 tokens 502 ms",
+    "ConvRot: Triton not installed, not measured",
+    "VAE decode: 512\u00b2 0.17 s, 768\u00b2 0.38 s",
+    "exact decode transfers: copies 5.4 GB/s, kernels reading host RAM 2.3 GB/s, writing 2.5 GB/s, workspace in host RAM 4.6 s/GiB; exact decodes 1024\u00b2 in 1.2 and 1 GiB of VRAM 2.8 and 14.0 s: copies and host writes 1.0x slower inside the decode, workspace in host RAM 9.0 s/GiB",
+    "profile written to C:\\dev\\tools\\zic-accept\\profile.json"
+   ],
+   "elapsed": 106.5
+  },
+  {
+   "id": 2,
+   "kind": "install",
+   "target": "pack:performance",
+   "components": [
+    "transformer-convrot",
+    "text-encoder-bf16"
+   ],
+   "status": "done",
+   "component": "text-encoder-bf16",
+   "phase": null,
+   "file": "Z-Image-Turbo/text_encoder/model.safetensors.index.json",
+   "done_bytes": 14246065084,
+   "total_bytes": 14246065084,
+   "file_done": 32819,
+   "file_total": 32819,
+   "speed_Bps": 59474358,
+   "eta_s": null,
+   "error": null,
+   "log": [
+    "$ python.exe import_comfy_int8.py C:\\dev\\tools\\zic-accept\\models\\.zic-staging\\transformer-convrot\\z_image_turbo_int8_convrot.safetensors C:\\dev\\tools\\zic-accept\\models\\.zic-staging\\transformer-convrot\\snapshot C:\\dev\\tools\\zic-accept\\models\\Z-Image-Turbo-convrot",
+    "diffusion_pytorch_model-00001-of-00003.safetensors: 311 tensors",
+    "diffusion_pytorch_model-00002-of-00003.safetensors: 306 tensors",
+    "diffusion_pytorch_model-00003-of-00003.safetensors: 142 tensors",
+    "{\"quantized\": 238, \"adaln_dequantized\": 32, \"total_bytes\": 6299009152, \"plain_not_bf16\": []}"
+   ],
+   "elapsed": 190.5
+  },
+  {
+   "id": 1,
+   "kind": "install",
+   "target": "pack:performance",
+   "components": [
+    "base",
+    "transformer-convrot",
+    "text-encoder-bf16"
+   ],
+   "status": "cancelled",
+   "component": "transformer-convrot",
+   "phase": null,
+   "file": ".zic-staging/transformer-convrot/z_image_turbo_int8_convrot.safetensors",
+   "done_bytes": 2628830089,
+   "total_bytes": 14429615941,
+   "file_done": 2445279232,
+   "file_total": 6201001296,
+   "speed_Bps": 80271662,
+   "eta_s": 147,
+   "error": null,
+   "log": [],
+   "elapsed": 39.8
+  }
+ ],
+ "version": 66,
+ "triton": {
+  "id": "triton",
+  "state": "available",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0.post30",
+  "pin": "triton-windows==3.9.0.post30",
+  "problem": null,
+  "error": null,
+  "checked": "2026-12-07T17:04:40"
+ },
+ "profile": true,
+ "free_bytes": 83275706368,
+ "engine": {
+  "ready": true,
+  "building": false,
+  "error": null,
+  "modes": {
+   "exact": false,
+   "performance": false
+  },
+  "triton_restart": true,
+  "convrot_error": null
+ }
+}

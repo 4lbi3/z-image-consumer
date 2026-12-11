@@ -1,0 +1,7 @@
+{"phase": "start"}
+{"phase": "compile", "estimate_s": 45.9, "planned_compile": ["blocks-dynamic"]}
+{"phase": "load"}
+{"phase": "encode"}
+{"phase": "decode"}
+{"phase": "check", "counts": 28}
+{"done": true, "seconds": 42.1, "image_s": 30.72, "compile_s": 16.81, "graphs": 1, "check_s": 1.9, "counts": 28, "check_compiled": 0, "sizes": ["512x512", "768x768", "1024x1024", "1536x1536", "2048x2048", "896x1184", "1184x896", "832x1248", "1248x832", "720x1280", "1280x720", "256x256", "256x2048", "2048x256"]}

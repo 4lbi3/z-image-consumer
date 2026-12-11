@@ -1,0 +1,10 @@
+== a5.5r6 lossless VRAM 5.5 RAM 6 --text-encoder-dir tmp-text/Z-Image-Turbo-lossless/text_encoder: cat-512-s42 portrait-512-s42 landscape-512-s42
+cat-512-s42: ok (image) 109/109
+portrait-512-s42: ok (image) 109/109
+landscape-512-s42: ok (image) 109/109
+3/3 expected outcomes in runs/m2text-a5.5r6-lossless against /workspace/z-image-consumer/runs/reference-group
+== c5.5r8 lossless VRAM 5.5 RAM 8 --text-encoder-dir tmp-text/Z-Image-Turbo-lossless/text_encoder: hanfu-1024-s42 cat-1024-s42
+hanfu-1024-s42: ok (image) 109/109
+cat-1024-s42: ok (image) 109/109
+2/2 expected outcomes in runs/m2text-c5.5r8-lossless against /workspace/z-image-consumer/runs/reference-group
+done

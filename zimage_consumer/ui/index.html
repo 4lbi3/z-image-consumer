@@ -12,7 +12,7 @@
   --exact: #3fbf86; --exact-soft: rgba(63, 191, 134, .14);
   --approx: #e3a43a; --approx-soft: rgba(227, 164, 58, .14);
   --bad: #ef5d5d; --bad-soft: rgba(239, 93, 93, .12);
-  --seg-load: #5a6273; --seg-encode: #8a7bea; --seg-tload: #4c9fd6; --seg-denoise: #6d8cff; --seg-decode: #3fbf86;
+  --seg-load: #5a6273; --seg-compile: #c9874a; --seg-encode: #8a7bea; --seg-tload: #4c9fd6; --seg-denoise: #6d8cff; --seg-decode: #3fbf86;
   --radius: 10px;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
@@ -27,27 +27,35 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } }
 
 /* ---- controls ---- */
-.side { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 24px; }
-.brand { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+/* The request panel: a header, the request (it scrolls when Advanced is open), and the
+   estimate with Generate pinned at the bottom. */
+.side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px 6px; }
 .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
 .brand .device { color: var(--faint); font-size: 12px; text-align: right; }
-.section { margin-top: 16px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 14px; }
+.section { margin-top: 13px; }
 .label { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted);
-         font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 7px; }
+         font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; }
 .label .hint { text-transform: none; letter-spacing: 0; color: var(--faint); }
-textarea { width: 100%; min-height: 108px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
-           border-radius: var(--radius); padding: 10px 11px; outline: none; }
-textarea:focus, input[type=number]:focus { border-color: var(--accent); }
+textarea { display: block; width: 100%; min-height: 94px; resize: vertical; background: var(--panel-2); border: 1px solid var(--line);
+           border-radius: var(--radius); padding: 9px 11px; outline: none; }
+textarea:focus, input[type=number]:focus, input[type=text]:focus { border-color: var(--accent); }
+input.invalid, input.invalid:focus { border-color: var(--bad); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+textarea:focus-visible, input:focus-visible { outline: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; cursor: pointer;
         font-size: 13px; color: var(--muted); }
 .chip:hover { border-color: var(--line-2); color: var(--text); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.sizes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.sizes .chip { padding: 4px 0; text-align: center; white-space: nowrap; font-size: 12.5px; }
 .row { display: flex; gap: 8px; align-items: center; }
-input[type=number] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
+input[type=number], input[type=text] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
                      width: 90px; outline: none; font-variant-numeric: tabular-nums; }
-input[type=number].wide { flex: 1; width: auto; }
+input.wide { flex: 1; width: auto; min-width: 0; }
 .times { color: var(--faint); }
 .icon-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; }
 .icon-btn:hover { border-color: var(--line-2); }
@@ -55,9 +63,35 @@ input[type=number].wide { flex: 1; width: auto; }
 
 .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel-2); border: 1px solid var(--line);
        border-radius: var(--radius); padding: 3px; }
-.seg button { background: none; border: 0; padding: 7px; border-radius: 7px; cursor: pointer; color: var(--muted); }
+.seg button { background: none; border: 0; padding: 6px; border-radius: 7px; cursor: pointer; color: var(--muted); }
 .seg button.on { background: var(--line-2); color: var(--text); }
-.mode-note { color: var(--faint); font-size: 12.5px; margin-top: 7px; }
+.mode-note { color: var(--faint); font-size: 12.5px; margin-top: 6px; }
+
+.budget-line { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.budget-btn { background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--muted); font-size: 12.5px; text-align: left; }
+.budget-btn b { color: var(--text); font-weight: 600; }
+.budget-btn:hover, .budget-btn:hover b { color: var(--accent); }
+.faster { background: var(--accent-soft); border: 1px solid transparent; border-radius: 99px; padding: 1px 9px; cursor: pointer;
+          color: var(--accent); font-size: 12px; margin-left: auto; }
+.faster:hover { border-color: var(--accent); }
+
+/* ---- advanced ---- */
+.advanced { margin-top: 13px; border: 1px solid var(--line); border-radius: var(--radius); background: #111419; }
+.adv-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; background: none; border: 0;
+              padding: 11px 13px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600;
+              text-transform: uppercase; letter-spacing: .6px; border-radius: var(--radius); }
+.adv-toggle:hover { color: var(--text); }
+.adv-toggle .chev { transition: transform .15s; font-size: 11px; }
+.adv-toggle[aria-expanded=true] .chev { transform: rotate(180deg); }
+.adv-body { padding: 2px 13px 14px; border-top: 1px solid var(--line); }
+.adv-body h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; color: var(--faint);
+               text-transform: uppercase; letter-spacing: .7px; margin: 14px 0 7px; font-weight: 600; }
+.adv-body h3 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.presets .chip { padding: 5px 0; text-align: center; font-size: 12.5px; }
+.presets .chip.custom:not(.on) { border-style: dashed; color: var(--faint); }
+.preset-note { color: var(--faint); font-size: 12px; margin-top: 6px; }
+.machine { color: var(--faint); font-size: 12px; }
 
 .slider { margin-top: 10px; }
 .slider .top { display: flex; justify-content: space-between; align-items: baseline; }
@@ -71,14 +105,15 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
   background: var(--text); margin-top: -5px; border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
 input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text);
   border: 3px solid var(--panel); }
-.presets { display: flex; gap: 6px; margin-top: 10px; }
 
 /* ---- plan ---- */
-.plan { margin-top: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 14px; }
+.plan { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 12px; }
 .plan.refused { border-color: rgba(239, 93, 93, .5); background: var(--bad-soft); }
+.plan.stale { opacity: .55; }  /* the settings changed: a new plan is on its way */
 .plan .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.plan .eta { font-size: 26px; font-weight: 650; letter-spacing: -.5px; }
-.plan .eta small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.plan .eta { font-size: 18px; font-weight: 650; letter-spacing: -.3px; }
+.plan .eta small, .estimate .eta small { font-size: 12.5px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.badges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
 .badge { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; white-space: nowrap; }
 .badge.exact { color: var(--exact); background: var(--exact-soft); }
 .badge.approx { color: var(--approx); background: var(--approx-soft); }
@@ -99,16 +134,39 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .profile span { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--line); color: var(--muted); }
 .profile span.lossy { background: var(--approx-soft); color: var(--approx); }
 .refusal { color: #ffb4b4; }
-.refusal button { margin-top: 9px; }
+.refusal button, .setup-note button { margin-top: 7px; }
 
-.go { margin-top: 16px; display: flex; gap: 8px; }
-.primary { flex: 1; background: var(--accent); border: 0; border-radius: var(--radius); padding: 11px; font-weight: 650;
-           cursor: pointer; color: #0b0f1d; font-size: 15px; }
+/* ---- estimate and Generate, pinned ---- */
+.go { flex: none; border-top: 1px solid var(--line); background: var(--panel); padding: 10px 18px 14px; }
+.estimate { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 36px; }
+.estimate .what { white-space: nowrap; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+.estimate .eta { font-size: 22px; font-weight: 650; letter-spacing: -.4px; line-height: 1.15; }
+.estimate .note { color: var(--muted); font-size: 12px; }
+.estimate.refused { display: block; font-size: 12.5px; }
+.estimate.waiting { color: var(--faint); font-size: 12.5px; }
+.primary { display: block; width: 100%; margin-top: 10px; background: var(--accent); border: 0; border-radius: 12px; padding: 13px;
+           font-weight: 700; cursor: pointer; color: #0b0f1d; font-size: 16px; letter-spacing: .2px; }
 .primary:hover { background: #819bff; }
 .primary:disabled { background: var(--line-2); color: var(--faint); cursor: not-allowed; }
 .secondary { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 11px 14px; cursor: pointer; }
 .secondary:hover { border-color: var(--muted); }
-.queue-note { color: var(--faint); font-size: 12px; margin-top: 7px; min-height: 17px; }
+.queue-note { color: var(--faint); font-size: 12px; margin-top: 6px; text-align: center; }
+.queue-note:empty { display: none; }
+
+@media (max-height: 720px) {
+  textarea { min-height: 72px; }
+  .section { margin-top: 10px; }
+  .brand { padding-top: 10px; }
+  .primary { padding: 11px; }
+}
+@media (max-width: 900px) {
+  .side { border-right: 0; }
+  .go { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -10px 24px rgba(0, 0, 0, .35); }
+  .main .stage { min-height: 70vh; }
+}
+@media (max-width: 380px) {
+  .sizes { grid-template-columns: repeat(4, 1fr); }
+}
 
 /* ---- stage ---- */
 .main { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; min-height: 0; }
@@ -149,6 +207,43 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel-2); border: 1px solid var(--line-2); border-left: 3px solid var(--bad);
          padding: 10px 14px; border-radius: 8px; max-width: 420px; display: none; }
 .warming { color: var(--faint); font-size: 12px; }
+
+/* ---- models ---- */
+.brand .right { display: flex; gap: 8px; align-items: center; }
+.models-btn { position: relative; }
+.models-btn .dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--approx); display: none; }
+.models-btn.attention .dot { display: block; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+.models { position: fixed; inset: 0; background: rgba(5, 7, 10, .6); display: flex; justify-content: flex-end; z-index: 5; }
+.models .sheet { width: min(720px, 100%); height: 100%; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line-2); padding: 18px 20px 28px; }
+.models .top { display: flex; justify-content: space-between; align-items: center; }
+.models h2 { font-size: 16px; margin: 0; }
+.models h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin: 20px 0 8px; font-weight: 600; }
+.models .free { color: var(--faint); font-size: 12.5px; margin-top: 4px; }
+.packs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+@media (max-width: 640px) { .packs { grid-template-columns: 1fr; } }
+.pack { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 13px; display: grid; gap: 7px; align-content: start; }
+.pack .name { display: flex; justify-content: space-between; align-items: center; font-weight: 650; }
+.pack .what { color: var(--muted); font-size: 12.5px; }
+.pack button { justify-self: start; }
+.comp { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.comp .title { font-weight: 600; }
+.comp .title .tag { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--line); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
+.comp .sub { color: var(--faint); font-size: 12px; grid-column: 1; }
+.comp .act { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.comp .bar2 { grid-column: 1 / -1; }
+.state { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; white-space: nowrap; }
+.state.available { color: var(--exact); background: var(--exact-soft); }
+.state.missing { color: var(--muted); background: var(--line); }
+.state.partial, .state.installed { color: var(--approx); background: var(--approx-soft); }
+.state.failed { color: var(--bad); background: var(--bad-soft); }
+.state.running { color: var(--accent); background: var(--accent-soft); }
+.bar2 .track { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.bar2 .track span { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s linear; }
+.bar2 .nums { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.task-log { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--faint); white-space: pre-wrap; margin-top: 6px; max-height: 110px; overflow-y: auto; }
+.setup-note { color: var(--muted); }
+.setup-note b { color: var(--text); }
 </style>
 </head>
 <body>
@@ -156,73 +251,96 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   <aside class="side">
     <div class="brand">
       <h1>z-image-consumer</h1>
-      <div class="device" id="device">…</div>
-    </div>
-
-    <div class="section">
-      <div class="label">Prompt <span class="hint">Ctrl+Enter to generate</span></div>
-      <textarea id="prompt" placeholder="Describe the image…" spellcheck="false"></textarea>
-    </div>
-
-    <div class="section">
-      <div class="label">Size</div>
-      <div class="chips" id="sizes"></div>
-      <div class="row" style="margin-top:8px">
-        <input type="number" id="width" min="256" max="2048" step="16" aria-label="Width">
-        <span class="times">×</span>
-        <input type="number" id="height" min="256" max="2048" step="16" aria-label="Height">
-        <span class="times" id="megapixels"></span>
+      <div class="right">
+        <div class="device" id="device"></div>
+        <button class="chip models-btn" id="modelsBtn" title="Download and check the models">Models<i class="dot"></i></button>
       </div>
     </div>
 
-    <div class="section">
-      <div class="label">Seed</div>
-      <div class="row">
-        <input type="text" id="seed" class="wide" inputmode="numeric" pattern="[0-9]{1,19}" spellcheck="false" aria-label="Seed">
-        <button class="icon-btn" id="dice" title="Random seed">🎲</button>
+    <div class="scroll" id="scroll">
+      <div class="section">
+        <label class="label" for="prompt">Prompt <span class="hint">Ctrl+Enter to generate</span></label>
+        <textarea id="prompt" rows="4" placeholder="Describe the image…" spellcheck="false"></textarea>
       </div>
-      <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
-    </div>
 
-    <div class="section">
-      <div class="label">Mode</div>
-      <div class="seg" id="mode">
-        <button data-mode="exact">Exact</button>
-        <button data-mode="performance">Performance</button>
+      <div class="section">
+        <div class="label" id="modeLabel">Mode</div>
+        <div class="seg" id="mode" role="group" aria-labelledby="modeLabel">
+          <button data-mode="exact">Exact</button>
+          <button data-mode="performance">Performance</button>
+        </div>
+        <div class="mode-note" id="modeNote"></div>
       </div>
-      <div class="mode-note" id="modeNote"></div>
-    </div>
 
-    <div class="section">
-      <div class="label">Budget <span class="hint" id="warming"></span></div>
-      <div class="slider">
-        <div class="top"><span class="name">VRAM</span><span class="value num" id="vramValue"></span></div>
-        <input type="range" id="vram" step="0.1">
-        <div class="sub num" id="vramSub"></div>
+      <div class="section">
+        <div class="label"><span id="sizeLabel">Size</span><span class="hint num" id="sizeNow"></span></div>
+        <div class="sizes" id="sizes" role="group" aria-labelledby="sizeLabel"></div>
       </div>
-      <div class="slider">
-        <div class="top"><span class="name">RAM</span><span class="value num" id="ramValue"></span></div>
-        <input type="range" id="ram" step="0.5">
-        <div class="sub num" id="ramSub"></div>
+
+      <div class="budget-line">
+        <button class="budget-btn" id="budgetLine" aria-controls="advanced"
+                title="The VRAM and RAM the whole process may use: change them in Advanced settings"></button>
+        <button class="faster" id="faster" hidden></button>
       </div>
-      <div class="presets">
-        <button class="chip" id="presetFree" title="What the GPU and the RAM have free now, less a margin">All free</button>
-        <button class="chip" id="presetLight" title="Leave room for other programs">Light</button>
-        <button class="chip" id="presetLeast" title="The least this size needs">Least</button>
+
+      <div class="advanced">
+        <button class="adv-toggle" id="advToggle" aria-expanded="false" aria-controls="advanced">
+          Advanced settings <span class="chev" aria-hidden="true">▼</span>
+        </button>
+        <div class="adv-body" id="advanced" hidden>
+          <h3><label for="seed">Seed</label></h3>
+          <div class="row">
+            <input type="text" id="seed" class="wide" inputmode="numeric" pattern="[0-9]{1,19}" spellcheck="false">
+            <button class="icon-btn" id="dice" title="Random seed" aria-label="Random seed">🎲</button>
+          </div>
+          <label class="check"><input type="checkbox" id="newSeed"> New random seed for each image</label>
+
+          <h3><span>Custom size</span><span class="hint">multiples of 16, 256–2048</span></h3>
+          <div class="row">
+            <input type="number" id="width" min="256" max="2048" step="16" aria-label="Width">
+            <span class="times">×</span>
+            <input type="number" id="height" min="256" max="2048" step="16" aria-label="Height">
+            <span class="times num" id="megapixels"></span>
+          </div>
+
+          <h3 id="budgetHead"><span id="presetLabel">Budget</span><span class="hint" id="warming"></span></h3>
+          <div class="presets" id="presets" role="group" aria-labelledby="presetLabel">
+            <button class="chip" disabled data-preset="fastest">Fastest</button>
+            <button class="chip" disabled data-preset="balanced">Balanced</button>
+            <button class="chip" disabled data-preset="lightest">Lightest</button>
+            <button class="chip custom" disabled data-preset="custom">Custom</button>
+          </div>
+          <div class="preset-note" id="presetNote"></div>
+          <div class="slider">
+            <div class="top"><label class="name" for="vram">VRAM</label><span class="value num" id="vramValue"></span></div>
+            <input type="range" id="vram" step="0.1" disabled>
+            <div class="sub num" id="vramSub"></div>
+          </div>
+          <div class="slider">
+            <div class="top"><label class="name" for="ram">RAM</label><span class="value num" id="ramValue"></span></div>
+            <input type="range" id="ram" step="0.5" disabled>
+            <div class="sub num" id="ramSub"></div>
+          </div>
+
+          <h3>Plan</h3>
+          <div class="plan" id="plan"><span class="warming">Planning…</span></div>
+
+          <h3>This computer</h3>
+          <div class="machine" id="machine"></div>
+        </div>
       </div>
     </div>
-
-    <div class="plan" id="plan"><span class="warming">Planning…</span></div>
 
     <div class="go">
+      <div class="estimate waiting" id="estimate" aria-live="polite">Planning…</div>
       <button class="primary" id="generate">Generate</button>
+      <div class="queue-note" id="queueNote"></div>
     </div>
-    <div class="queue-note" id="queueNote"></div>
   </aside>
 
   <main class="main">
     <div class="stage" id="stage">
-      <div class="empty" id="empty"><b>No image yet</b>Write a prompt, choose the budgets and press Generate. The estimate on the left is the planner's, before anything runs.</div>
+      <div class="empty" id="empty"><b>No image yet</b>Write a prompt and press Generate. The time above it is the planner's estimate, before anything runs.</div>
       <img id="image" alt="" hidden>
       <div class="progress" id="progress" hidden>
         <div class="top"><span class="phase" id="phase"></span><span class="time num" id="ptime"></span></div>
@@ -239,6 +357,20 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<div class="models" id="models" hidden>
+  <div class="sheet" role="dialog" aria-label="Models">
+    <div class="top"><h2>Models</h2><button class="small-btn" id="modelsClose">Close</button></div>
+    <div class="free num" id="modelsFree"></div>
+    <div class="packs" id="packs"></div>
+    <div id="task"></div>
+    <h3>Components</h3>
+    <div id="components"></div>
+    <h3>ConvRot runtime</h3>
+    <div id="triton"></div>
+    <h3>This computer</h3>
+    <div id="calibration"></div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -247,15 +379,60 @@ const fmt = (v, d = 1) => Number(v).toFixed(d);
 const secs = (s) => s >= 90 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
 
 const NOTES = {
-  exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
-  performance: "May use FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
+  exact: "The original pipeline's bits. A tight budget costs time, never bits.",
+  performance: "Faster where it can be; the image differs slightly.",
 };
-const PHASES = { plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding" };
+const MODE_TITLES = {
+  exact: "Bit-identical to the original pipeline on this GPU. A tight budget costs time, never bits.",
+  performance: "May use the ConvRot int8 transformer, the step cache (step 7 reuses step 6), FP8 weights or the tiled decode when they save enough time, or when nothing else fits. The image then differs slightly from the original.",
+};
+const PHASES = { warming: "Waiting for ConvRot's warm-up", plan: "Planning", load: "Preparing the runtime", encode: "Encoding the prompt", step: "Denoising", decode: "Decoding", retry: "ConvRot failed here: planning again without it" };
+// The budget presets. Fastest and Balanced follow the memory free when they are chosen
+// (and when the page loads); Lightest follows the size and the mode through the plan's
+// minimum. A budget set by hand is Custom, and is kept as it is.
+const PRESETS = {
+  fastest: { name: "Fastest", note: "All the VRAM and RAM free now, less a margin: the fastest plan. Read again when chosen." },
+  balanced: { name: "Balanced", note: "Leaves room for other programs: up to two thirds of the GPU (at least 4 GiB) and a third of the RAM (at least 6 GiB), never more than is free now." },
+  lightest: { name: "Lightest", note: "The least this size and mode need: the slowest plan, and the most memory left to other programs. It follows the size and the mode." },
+  custom: { name: "Custom", note: "Set by hand with the sliders." },
+};
+const DEFAULT_PRESET = "balanced";
 
-let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null;
-let selected = null, history = [], minimum = {};
-const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact", vram: null, ram: null },
-                               JSON.parse(localStorage.getItem("zic.settings") || "{}"));
+let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
+let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
+// Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
+// plan applied last answers exactly them and nothing is on its way (asking: plans and the
+// presets' free memory). Every input (the prompt, the size, the mode, a preset, chosen again
+// too, a budget, and a budget Lightest follows) goes through change(), a new revision
+// (inputsRev); a plan asked for an older revision is dropped before it touches anything, its
+// minimum included. A preset's read of the free memory applies only if no budget was replaced
+// since it was asked (budgetRev, advanced by change() alone).
+let inputsRev = 0, asking = 0, budgetRev = 0;
+// The browser's storage, read and written here alone, never in the way: a value that is not an
+// object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
+// full, or blocked) is left out while the page goes on as if it had been kept.
+const shared = () => localStorage, tab = () => sessionStorage;  // every tab's; this tab's
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+function readStore(store, key) { try { return store().getItem(key); } catch (error) { return null; } }
+function readObject(store, key) {
+  try { const value = JSON.parse(readStore(store, key)); return isObject(value) ? value : {}; } catch (error) { return {}; }
+}
+function writeStore(store, key, text) {
+  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }
+}
+// This tab's own copy (TAB, its session storage): its settings, saved with every change, and
+// the texts not valid, kept when the page is left (keepTab). A load of this tab (its own reload,
+// F5, the tab duplicated) comes back as it was, not with the settings another tab saved since;
+// a new tab takes the settings every tab saves.
+const TAB = "zic.tab";
+const fromTab = readObject(tab, TAB);
+const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared, "zic.settings");
+// A preset the page does not know, or none (the page before 0.2.0 saved the two budgets
+// without one): a budget saved is a limit the user chose, kept as it is (Custom), never raised
+// to a preset's; with none, the default.
+if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
+const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
+                                 preset: DEFAULT_PRESET, vram: null, ram: null }, stored);
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;
@@ -266,7 +443,15 @@ function seedText(value) {
 }
 settings.seed = seedText(settings.seed) ?? "42";
 
-function save() { localStorage.setItem("zic.settings", JSON.stringify(settings)); }
+// Every save writes this tab's copy with the texts of its fields not valid as typed, whatever
+// saves (an answer that arrives while the tab is hidden too): the copy never loses a text that
+// must come back, marked, and stop Generate.
+function save() {
+  const texts = {};
+  for (const id of FIELDS) if (fieldValue(id) === null) texts[id] = $(id).value;
+  writeStore(shared, "zic.settings", JSON.stringify(settings));
+  writeStore(tab, TAB, JSON.stringify({ settings, texts }));
+}
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
@@ -285,19 +470,82 @@ function request() {
            vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode };
 }
 
+// What Fastest and Balanced give with the memory free now (info.defaults).
+function presetBudget(name) {
+  const d = info.defaults;
+  if (name === "fastest") return { vram: d.vram_gib, ram: d.ram_gib };
+  const share = (total, part, least, step) => Math.max(least, Math.floor(total * part / step) * step);
+  return { vram: +fmt(Math.min(d.vram_gib, share(d.device_total_gib, 2 / 3, 4, 0.5))),
+           ram: +fmt(Math.min(d.ram_gib, share(d.ram_total_gib, 1 / 3, 6, 0.5))) };
+}
+
+// A preset chosen, the one on already too: an input. Custom keeps the budget on screen,
+// Lightest takes the plan's minimum (followLightest), Fastest and Balanced the memory free now:
+// read while Generate waits (ask), and taken only if it is the last preset chosen and still on
+// (a slider, Custom or another preset since: that budget stands; the same one again: its read).
+async function choosePreset(name) {
+  change({ preset: name });
+  if (name === "custom") { openAdvanced(true); $("vram").focus(); }
+  // The presets take no click before start() has set the budget (they are disabled until then).
+  if (name === "custom" || name === "lightest" || !info) return;
+  let defaults;
+  // No budget replaced since this click: a preset, a slider, the fix, Use these settings.
+  const read = budgetRev, mine = () => read === budgetRev;
+  try { defaults = await ask("/api/defaults"); }
+  catch (error) {
+    // Not read: the budget on screen stays, as Custom. Fastest and Balanced follow the free
+    // memory (start() reads it again at every load), so only a click gives their label.
+    if (mine()) { change({ preset: "custom" }); toast(`Cannot read the free memory: ${error.message}`); }
+    return;
+  }
+  if (!mine()) return;
+  info.defaults = defaults;
+  change(presetBudget(name));
+}
+
 function render() {
-  $("prompt").value !== settings.prompt && ($("prompt").value = settings.prompt);
-  $("width").value = settings.width; $("height").value = settings.height;
-  $("megapixels").textContent = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
-  $("seed").value = settings.seed; $("newSeed").checked = settings.newSeed;
-  for (const chip of $("sizes").children)
-    chip.classList.toggle("on", +chip.dataset.w === settings.width && +chip.dataset.h === settings.height);
-  for (const b of $("mode").children) b.classList.toggle("on", b.dataset.mode === settings.mode);
+  const mp = `${fmt(settings.width * settings.height / 1e6, 2)} MP`;
+  $("megapixels").textContent = mp;
+  $("sizeNow").textContent = `${settings.width}×${settings.height} · ${mp}`;
+  let matched = false;
+  for (const chip of $("sizes").children) {
+    const on = chip.dataset.w ? +chip.dataset.w === settings.width && +chip.dataset.h === settings.height : false;
+    matched ||= on;
+    chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on);
+  }
+  const custom = $("sizes").lastElementChild;
+  if (custom && !custom.dataset.w) { custom.classList.toggle("on", !matched); custom.setAttribute("aria-pressed", !matched); }
+  for (const b of $("mode").children) {
+    b.classList.toggle("on", b.dataset.mode === settings.mode);
+    b.setAttribute("aria-pressed", b.dataset.mode === settings.mode);
+    const pack = models && models.packs[b.dataset.mode];
+    const off = Boolean(pack && !pack.ready);
+    b.disabled = off && b.dataset.mode !== settings.mode;
+    b.title = off ? (pack.convrot_failed ? "ConvRot failed here: install another transformer, or restart the server (Models)"
+                     : pack.restart ? "Restart the server to enable (Models)"
+                     : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
+                     : `Download ${gb(pack.download_bytes)} to enable (Models)`) : MODE_TITLES[b.dataset.mode];
+  }
   let note = NOTES[settings.mode];
-  if (settings.mode === "performance" && info && !info.fp8_available)
-    note += " No FP8 weights found (tools/convert_fp8.py): only the tiled decode can be chosen.";
+  const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
+  if (missing) note = missing.convrot_failed
+    ? `ConvRot failed in this process (${missing.convrot_failed}), and no other transformer is installed: install one in Models (bf16, DF11 or FP8), or restart the server to try ConvRot again.`
+    : missing.restart
+    ? "Installed and checked: restart the server to use Triton (it was installed after the server started)."
+    : missing.needs_triton && !missing.plan.length
+    ? "Installed: install and check Triton to run the ConvRot transformer (Models)."
+    : `Not installed: download ${gb(missing.download_bytes)} to enable this mode (Models).`;
+  else if (settings.mode === "performance" && info && !info.setup && !info.convrot_available && !info.fp8_available)
+    note += " Neither ConvRot (with Triton) nor FP8 weights are ready: only the step cache and the tiled decode can be chosen.";
   $("modeNote").textContent = note;
-  $("vram").value = settings.vram; $("ram").value = settings.ram;
+  for (const b of $("presets").children) {
+    const on = b.dataset.preset === settings.preset;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    if (b.dataset.preset !== "custom") b.title = PRESETS[b.dataset.preset].note;
+  }
+  $("presetNote").textContent = PRESETS[settings.preset].note;
+  renderBudgetLine();
+  if (settings.vram === null) return;
   $("vramValue").textContent = `${fmt(settings.vram)} GiB`;
   $("ramValue").textContent = `${fmt(settings.ram)} GiB`;
   if (info) {
@@ -309,6 +557,19 @@ function render() {
   }
 }
 
+// The main panel's one line on the budget: the preset and its values. It opens Advanced.
+function renderBudgetLine() {
+  const line = $("budgetLine");
+  line.replaceChildren("Budget: ", el("b", "", PRESETS[settings.preset].name),
+                       settings.vram === null ? "" : el("span", "num", ` · VRAM ${fmt(settings.vram)} · RAM ${fmt(settings.ram)} GiB`));
+  const f = $("faster");
+  f.hidden = !faster;
+  if (faster) {
+    f.textContent = `Fastest: ≈ ${secs(faster.seconds)}`;
+    f.title = `With all the memory free now (VRAM ${fmt(faster.vram)} · RAM ${fmt(faster.ram)} GiB), the planner predicts ${Math.round(faster.saves)} s less. Click to use it.`;
+  }
+}
+
 function paintTrack(input, least) {
   const min = +input.min, max = +input.max, value = +input.value;
   const at = (v) => `${Math.max(0, Math.min(100, (v - min) / (max - min) * 100))}%`;
@@ -317,133 +578,313 @@ function paintTrack(input, least) {
     `linear-gradient(90deg, rgba(239,93,93,.45) 0 ${red}, var(--accent) ${red} ${at(value)}, var(--line-2) ${at(value)} 100%)`);
 }
 
-function change(patch, replan = true) {
-  Object.assign(settings, patch); save(); render();
-  if (replan) schedulePlan();
+// The one way in for every input: a new revision, planned again after a short pause (typing).
+// The seed and its checkbox change no plan (UNPLANNED).
+const UNPLANNED = ["seed", "newSeed"];
+function change(patch, delay = 120) {
+  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));
+  Object.assign(settings, patch); save();
+  // Every input, even one that sets what was already set (a preset chosen again): the plan on
+  // screen no longer answers the inputs.
+  if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
+  // A budget replaced: a preset's read of the free memory on its way no longer applies.
+  if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;
+  showControls(patch);
+  render();
+  if (replan) schedulePlan(delay);
 }
 
-function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(updatePlan, 120); }
+// The controls are written here alone, with the values change() was given (a preset, Lightest,
+// the fix, Use these settings, a chip, the dice) and once with the saved ones before anything
+// can be typed, with a field's text kept over a reload (`texts`, not valid). render() writes
+// none, so what is drawn again (a plan's answer, a Models poll, an event) never replaces what
+// is being typed; Generate reads the fields (commitFields). A field is marked by what it holds.
+const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value" };
+function showControls(patch, texts = {}) {
+  for (const [key, property] of Object.entries(CONTROLS)) {
+    if (!(key in patch) || settings[key] === null) continue;
+    const control = $(key), value = key in texts ? String(texts[key]) : property === "checked" ? settings[key] : String(settings[key]);
+    if (control[property] !== value) control[property] = value;
+    if (key in FIELD_ERRORS) markField(key, fieldValue(key) !== null);
+  }
+}
+
+// The plan on screen answers the inputs as they are, and nothing is still to come (the
+// pause before a plan, a plan or the free memory asked): only then may Generate send them.
+function planCurrent() {
+  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;
+}
+function canGenerate() { return planCurrent() && plan.ok; }
+
+function schedulePlan(delay = 120) {
+  clearTimeout(planTimer);
+  planTimer = setTimeout(() => { planTimer = null; updatePlan(); }, delay);
+  renderEstimate();
+}
+
+// A request Generate waits for: counted while on its way, the estimate drawn again after.
+async function ask(path, body) {
+  asking++; renderEstimate();
+  try { return await api(path, body); }
+  finally { asking--; renderEstimate(); }
+}
 
 async function updatePlan() {
   if (!info) return;
-  const seq = ++planSeq;
+  const seq = ++planSeq, rev = inputsRev;
   let answer;
-  try { answer = await api("/api/plan", request()); }
-  catch (error) { if (seq === planSeq) showPlanError(error.message); return; }
-  if (seq !== planSeq) return;
-  plan = answer; minimum = answer.minimum || {};
-  render(); renderPlan();
+  try { answer = await ask("/api/plan", request()); }
+  catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message); return; }
+  if (seq !== planSeq || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
+  minimum = answer.minimum || {}; planError = null;
+  plan = answer; plan.rev = rev;
+  followLightest();  // a minimum that moves Lightest's budget is a new input: planned again
+  render(); renderPlan(); renderEstimate(); compareFastest();
+}
+
+// Lightest: the least VRAM on the slider's step (0.1 GiB), a new plan, then the least RAM
+// with that VRAM (0.5 GiB steps): what the Least preset did before, so it always fits.
+function followLightest() {
+  if (settings.preset !== "lightest" || lightestRounds >= 4) return;
+  let patch = null;
+  if (minimum.vram) {
+    const vram = +fmt(Math.ceil(minimum.vram * 10) / 10);
+    if (vram !== settings.vram) patch = { vram };
+  }
+  if (!patch && minimum.ram) {
+    const ram = +fmt(Math.ceil(minimum.ram * 2) / 2);
+    if (ram !== settings.ram) patch = { ram };
+  }
+  if (!patch) return;
+  const rounds = lightestRounds + 1;
+  change(patch, 0);
+  lightestRounds = rounds;
+}
+
+// When the preset leaves memory unused, what the Fastest preset would save: a second plan,
+// shown in the main panel only when it saves 10% and at least 3 s.
+async function compareFastest() {
+  const rev = inputsRev;
+  faster = null;
+  if (!planCurrent() || !plan.ok || settings.preset === "fastest" || !info || info.setup) { renderBudgetLine(); return; }
+  const best = presetBudget("fastest");
+  if (best.vram <= settings.vram && best.ram <= settings.ram) { renderBudgetLine(); return; }
+  let answer;
+  try { answer = await api("/api/plan", { ...request(), vram_gib: best.vram, ram_gib: best.ram }); } catch (error) { return; }
+  if (rev !== inputsRev || !plan || !plan.ok) return;
+  const saves = plan.total - answer.total;
+  if (answer.ok && saves >= Math.max(3, plan.total * 0.1)) faster = { seconds: answer.total, saves, ...best };
+  renderBudgetLine();
 }
 
 function showPlanError(text) {
-  plan = null;
+  plan = null; planError = text;
   $("plan").className = "plan refused";
-  $("plan").innerHTML = "";
-  const div = document.createElement("div"); div.className = "refusal"; div.textContent = text;
-  $("plan").append(div);
-  $("generate").disabled = true;
+  $("plan").replaceChildren(el("div", "refusal", text));
+  renderEstimate();
 }
 
-function renderPlan() {
-  const box = $("plan");
-  box.innerHTML = "";
-  if (!plan.ok) {
-    box.className = "plan refused";
-    const div = document.createElement("div"); div.className = "refusal";
-    div.textContent = `Does not fit. ${plan.reason}.`;
-    box.append(div);
-    const [key, need] = Object.entries(plan.needs)[0] || [];
-    if (key) {
-      const which = key.startsWith("vram") ? "vram" : "ram";
-      const step = which === "vram" ? 0.1 : 0.5;
-      const value = Math.ceil(need / step) * step;
-      const input = $(which);
-      if (value <= +input.max) {
-        const b = document.createElement("button"); b.className = "small-btn";
-        b.textContent = `Use ${fmt(value)} GiB of ${which.toUpperCase()}`;
-        b.onclick = () => change({ [which]: +fmt(value) });
-        div.append(document.createElement("br"), b);
-      }
-    }
-    $("generate").disabled = true;
+// The estimate above Generate: the time and one short tag, or why it does not fit and the
+// budget that fixes it.
+function renderEstimate() {
+  const box = $("estimate");
+  box.replaceChildren();
+  $("generate").disabled = !canGenerate();  // the button's state, from the rule generate() keeps
+  if (planError !== null) {
+    box.className = "estimate refused";
+    box.append(el("div", "refusal", planError));
     return;
   }
-  $("generate").disabled = false;
+  const current = planCurrent();
+  $("plan").classList.toggle("stale", Boolean(plan) && !current);
+  if (!current) { box.className = "estimate waiting"; box.textContent = "Planning…"; return; }
+  if (!plan.ok) {
+    box.className = "estimate refused";
+    if (plan.needs && plan.needs.models) {
+      const div = el("div", "setup-note", `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.`);
+      const b = el("button", "small-btn", "Open Models"); b.onclick = openModels;
+      div.append(document.createElement("br"), b);
+      box.append(div);
+      return;
+    }
+    const div = el("div", "refusal", `Does not fit. ${plan.reason}.`);
+    const fix = fixFor(plan, settings);
+    if (fix) {
+      const b = el("button", "small-btn", fix.label);
+      b.onclick = () => change({ [fix.which]: fix.value, preset: "custom" });
+      div.append(document.createElement("br"), b);
+    }
+    box.append(div);
+    return;
+  }
+  box.className = "estimate";
+  const left = el("div");
+  const eta = el("div", "eta num", `≈ ${secs(plan.total)}`);
+  if (plan.range[1] - plan.range[0] > 1) eta.append(el("small", "", `${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s`));
+  left.append(el("div", "what", "Estimated time"), eta);
+  const right = el("div", "badges");
+  right.append(plan.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
+  if (plan.seconds.compile > 0.05) {
+    const tag = el("span", "badge plain", `incl. ${Math.round(plan.seconds.compile)} s one-time compile`);
+    tag.title = "The first ConvRot image of this server compiles its blocks, or loads them from the disk; later images reuse them.";
+    right.append(tag);
+  }
+  box.append(left, right);
+}
+
+// The budget a refusal asks for, on the sliders' steps, when the slider reaches it. A need
+// above the budget asked is a minimum (rounded up to the step); one below it is a ceiling,
+// what the GPU has or has free now (rounded down: rounded up it would be refused again).
+function fixFor(answer, asked) {
+  const [key, need] = Object.entries(answer.needs || {})[0] || [];
+  if (!key || typeof need !== "number") return null;
+  const which = key.startsWith("vram") ? "vram" : "ram";
+  const step = which === "vram" ? 0.1 : 0.5;
+  const ceiling = need < asked[which];
+  let value = +fmt((ceiling ? Math.floor(need / step + 1e-9) : Math.ceil(need / step)) * step);
+  if (ceiling && value > need) value = +fmt(value - step);  // fmt's rounding must not cross the ceiling
+  if (value > +$(which).max || value < +$(which).min) return null;
+  if (ceiling && minimum[which] && value < minimum[which]) return null;  // below what this size needs: nothing fits
+  return { which, value, label: `Use ${fmt(value)} GiB of ${which.toUpperCase()}` };
+}
+
+// The planner's whole answer, in Advanced.
+function renderPlan() {
+  const box = $("plan");
+  box.replaceChildren();
+  if (!plan.ok) {
+    box.className = "plan refused";
+    box.append(el("div", plan.needs && plan.needs.models ? "setup-note" : "refusal",
+                  plan.needs && plan.needs.models ? `${plan.reason[0].toUpperCase()}${plan.reason.slice(1)}.` : `Does not fit. ${plan.reason}.`));
+    return;
+  }
   box.className = "plan";
   const s = plan.seconds, m = plan.memory, p = plan.profile;
-  const range = plan.range[1] - plan.range[0] > 1 ? `<small>${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s</small>` : "";
-  const badge = plan.exact ? `<span class="badge exact">Bit-exact</span>` : `<span class="badge approx">Approximate</span>`;
-  const head = document.createElement("div"); head.className = "head";
-  head.innerHTML = `<div><div class="label" style="margin:0">Estimated time</div><div class="eta num">≈ ${secs(plan.total)}${range}</div></div>
-                    <div style="display:grid;gap:5px;justify-items:end">${badge}<span class="badge plain">${plan.bound}-bound</span></div>`;
+  const head = el("div", "head");
+  const eta = el("div", "eta num", `≈ ${secs(plan.total)}`);
+  if (plan.range[1] - plan.range[0] > 1) eta.append(el("small", "", `${Math.round(plan.range[0])}–${Math.round(plan.range[1])} s`));
+  const badges = el("div", "badges");
+  badges.append(plan.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"),
+                el("span", "badge plain", `${plan.bound}-bound`));
+  head.append(eta, badges);
   box.append(head);
 
-  const parts = [["load", s.load, "Runtime"], ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
+  const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first ConvRot image of this server)"],
+                 ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
                  ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
-  const bar = document.createElement("div"); bar.className = "bar";
-  const legend = document.createElement("div"); legend.className = "legend";
+  const bar = el("div", "bar");
+  const legend = el("div", "legend");
   for (const [key, value, name] of parts) {
-    const span = document.createElement("span");
+    const span = el("span");
     span.style.width = `${value / total * 100}%`; span.style.background = `var(--seg-${key})`;
     span.title = `${name}: ${fmt(value)} s`;
     bar.append(span);
-    const item = document.createElement("span");
-    item.innerHTML = `<i style="background:var(--seg-${key})"></i>${name} <span class="num">${fmt(value)} s</span>`;
+    const item = el("span"), swatch = el("i");
+    swatch.style.background = `var(--seg-${key})`;
+    item.append(swatch, `${name} `, el("span", "num", `${fmt(value)} s`));
     legend.append(item);
   }
   box.append(bar, legend);
 
   const d = info.defaults;
-  const mem = document.createElement("div"); mem.className = "mem";
+  const mem = el("div", "mem");
   mem.append(meter("VRAM peak", m.vram_peak_gib, settings.vram, d.device_total_gib, 0),
              meter("RAM peak", m.ram_peak_gib, settings.ram, Math.max(d.ram_total_gib, settings.ram), m.ram_cache_gib));
   box.append(mem);
 
   const l = plan.layout;
-  const details = document.createElement("div"); details.className = "details";
-  details.textContent = `${l.resident_blocks} of 32 transformer blocks stay on the GPU, ${l.slots} streaming slots · ` +
+  box.append(el("div", "details", `${l.resident_blocks} of 32 transformer blocks stay on the GPU, ${l.slots} streaming slots · ` +
     `RAM cache ${fmt(m.ram_cache_gib)} GiB (${l.cached_dit_blocks} blocks, ${l.cached_text_layers} text layers)` +
-    (m.decode_host_gib > 0.05 ? ` · decode uses ${fmt(m.decode_host_gib)} GiB of RAM` : "");
-  box.append(details);
+    (m.decode_host_gib > 0.05 ? ` · decode uses ${fmt(m.decode_host_gib)} GiB of RAM` : "")));
 
   if (settings.mode === "performance") {
-    const prof = document.createElement("div"); prof.className = "profile";
-    for (const [name, value, lossy] of [["Transformer", p.dit, p.dit === "fp8"], ["Text encoder", p.text, p.text === "fp8"],
-                                        ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]]) {
-      const span = document.createElement("span"); span.className = lossy ? "lossy" : "";
-      span.textContent = `${name}: ${value.toUpperCase ? (value === "fp8" || value === "bf16" ? value.toUpperCase() : value) : value}`;
-      prof.append(span);
-    }
+    const prof = el("div", "profile");
+    const WEIGHT_NAMES = { bf16: "BF16", fp8: "FP8", lossless: "BF16 compressed", convrot: "ConvRot int8 (compiled)" };
+    const steps = p.step_cache && p.step_cache.length ? `step ${p.step_cache.join("+")} reused` : "every step";
+    for (const [name, value, lossy] of [["Transformer", WEIGHT_NAMES[p.dit] || p.dit, p.dit === "fp8" || p.dit === "convrot"],
+                                        ["Text encoder", WEIGHT_NAMES[p.text] || p.text, p.text === "fp8"],
+                                        ["Steps", steps, Boolean(p.step_cache && p.step_cache.length)],
+                                        ["Decode", p.decode === "tiles" ? "tiles" : "full frame", p.decode === "tiles"]])
+      prof.append(el("span", lossy ? "lossy" : "", `${name}: ${value}`));
     box.append(prof);
+    box.append(el("div", "details", plan.gives_up && plan.gives_up.length
+      ? `Gives up: ${plan.gives_up.join(", ")}.` + (s.compile > 0.05 ? ` Includes ${Math.round(s.compile)} s to compile or load the blocks, once per server start.` : "")
+      : "Gives up nothing: the original's bits."));
   }
 }
 
 function meter(name, peak, budgetValue, scale, cache) {
-  const wrap = document.createElement("div");
-  wrap.innerHTML = `<div class="top"><span>${name}</span><span class="num"><b>${fmt(peak)}</b> of ${fmt(budgetValue)} GiB</span></div>`;
-  const bar = document.createElement("div"); bar.className = "meter";
+  const wrap = el("div");
+  const top = el("div", "top"), nums = el("span", "num");
+  nums.append(el("b", "", fmt(peak)), ` of ${fmt(budgetValue)} GiB`);
+  top.append(el("span", "", name), nums);
+  const bar = el("div", "meter");
   const pct = (v) => `${Math.min(100, v / scale * 100)}%`;
-  const b = document.createElement("div"); b.className = "budget"; b.style.width = pct(budgetValue);
-  const f = document.createElement("div"); f.className = "fill"; f.style.width = pct(peak);
+  const b = el("div", "budget"); b.style.width = pct(budgetValue);
+  const f = el("div", "fill"); f.style.width = pct(peak);
   bar.append(b, f);
   if (cache > 0.05) {
-    const c = document.createElement("div"); c.className = "cache";
+    const c = el("div", "cache");
     c.style.left = pct(peak - cache); c.style.width = pct(cache); c.title = `RAM cache of weights: ${fmt(cache)} GiB`;
     bar.append(c);
   }
-  wrap.append(bar);
+  wrap.append(top, bar);
   return wrap;
 }
 
+// ---- advanced ------------------------------------------------------------------
+function openAdvanced(open) {
+  $("advanced").hidden = !open;
+  $("advToggle").setAttribute("aria-expanded", open);
+  writeStore(shared, "zic.advanced", open ? "1" : "0");
+}
+
 // ---- jobs ----------------------------------------------------------------------
+// The fields typed in are read from the fields themselves: the width, the height and the seed
+// when their field is left (change), and every one when Generate is pressed, so the request
+// sent is what they hold. One that is not valid is said and marked, kept as it was typed, and
+// stops Generate: nothing is sent in its place. A new size is a new input: Generate then waits
+// for its plan.
+const FIELD_ERRORS = { width: "The width is a multiple of 16 from 256 to 2048.",
+                       height: "The height is a multiple of 16 from 256 to 2048.",
+                       seed: "The seed is a whole number from 0 to 9223372036854775807." };
+function fieldValue(id) {
+  const text = $(id).value;
+  if (id === "prompt") return text;
+  if (id === "seed") return seedText(text);
+  const n = String(text).trim() === "" ? NaN : Number(text);
+  return Number.isInteger(n) && n % 16 === 0 && n >= 256 && n <= 2048 ? n : null;
+}
+function markField(id, valid) { $(id).classList.toggle("invalid", !valid); $(id).setAttribute("aria-invalid", !valid); }
+function commitField(id) {
+  const value = fieldValue(id);
+  if (id in FIELD_ERRORS) markField(id, value !== null);
+  if (value === null) { toast(FIELD_ERRORS[id]); return false; }
+  if (value !== settings[id]) change({ [id]: value });
+  return true;
+}
+const FIELDS = ["prompt", "width", "height", "seed"];
+function commitFields() {
+  for (const id of FIELDS) if (!commitField(id)) { $(id).focus(); return false; }
+  return true;
+}
+
 async function generate() {
-  if ($("generate").disabled) return;
+  if (!commitFields()) return;  // a field not valid: said, and nothing sent
+  if (!canGenerate()) return;  // the button and Ctrl+Enter: only the inputs the plan on screen answers
   if (!settings.prompt.trim()) { toast("Write a prompt first."); $("prompt").focus(); return; }
-  if (settings.newSeed) change({ seed: randomSeed() }, false);
-  try { await api("/api/generate", request()); }
-  catch (error) { toast(error.message); }
-  if (settings.newSeed) change({ seed: randomSeed() }, false);
+  const body = request(), sent = api("/api/generate", body);  // taken now, from the fields as they are
+  // A new random seed for each image: the next one, drawn and shown once this one is taken, so
+  // the seed in the field is always the one Generate sends. Refused, the seed sent comes back
+  // (unless another was typed since): no image used it.
+  const next = settings.newSeed ? randomSeed() : null;
+  if (next) change({ seed: next });
+  try { await sent; }
+  catch (error) {
+    toast(error.message);
+    if (next && settings.seed === next && $("seed").value === next) change({ seed: body.seed });
+  }
 }
 
 function randomSeed() { return String(Math.floor(Math.random() * 2 ** 32)); }
@@ -453,7 +894,12 @@ function onState(state) {
   const previous = lastState;
   lastState = state;
   lastState.received = performance.now();
-  $("warming").textContent = state.ready ? "" : "warming up the planner…";
+  if (previous && previous.engine === false && state.engine) { reloadPage(); return; }
+  $("warming").textContent = !state.ready ? "warming up the planner…" : state.warming ? "warming up ConvRot…" : "";
+  // The warm-up over: a plan made during it priced the graph's start (or chose without
+  // ConvRot to avoid it). Plan again, so the estimate is what Generate will run. The first
+  // event too: the page's first plan may have been made while it warmed up.
+  if (previous ? previous.warming && !state.warming : !state.warming) schedulePlan();
   const current = state.current;
   $("progress").hidden = !current;
   const queued = state.queue.length;
@@ -465,9 +911,12 @@ function onState(state) {
   const seen = new Set((previous ? previous.recent : []).map((j) => `${j.id}:${j.status}`));
   for (const job of state.recent) {
     if (seen.has(`${job.id}:${job.status}`) || !previous) continue;
-    if (job.status === "done") { loadHistory(job.result.file); schedulePlan(); }
+    if (job.status === "done") loadHistory(job.result.file);
     else if (job.status === "failed") toast(`Image ${job.id} failed: ${job.error}`);
     else if (job.status === "refused") toast(`Image ${job.id} does not fit: ${job.error}`);
+    // What the server answers for the same inputs may have changed (the memory free, a
+    // ConvRot failure, the run's own refusal): planned again.
+    schedulePlan();
   }
 }
 
@@ -528,80 +977,338 @@ function showImage(file) {
   const r = m.request;
   // Every value comes from a PNG's text chunk (checked by the server's schema): text
   // nodes only, never markup.
-  const el = (tag, className, text) => {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  };
   const add = (...children) => { const s = el("span"); s.append(...children); meta.append(s); return s; };
   add(m.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
   add(el("b", "num", `${r.width}×${r.height}`));
   add("seed ", el("b", "num", r.seed));
-  add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
+  add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.dit === "convrot" && "ConvRot transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.step_cache && m.profile.step_cache.length && `step ${m.profile.step_cache.join("+")} reused`, m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
   add(el("b", "num", `${fmt(m.seconds.total)} s`), " ", el("span", "num", `(planned ${Math.round(m.predicted_seconds)} s)`));
   add(`VRAM ${fmt(r.vram_gib)} · RAM ${fmt(r.ram_gib)} GiB`);
   const shaText = el("span", "sha", `pixels ${m.pixels_sha256.slice(0, 16)}`);
   shaText.title = "SHA-256 of the RGB pixels: compare it with a run of the original. Click to copy.";
   const sha = add(shaText);
   sha.onclick = () => navigator.clipboard && navigator.clipboard.writeText(m.pixels_sha256).then(() => toast("Pixel SHA-256 copied."));
-  const actions = document.createElement("span"); actions.className = "actions";
-  const reuse = document.createElement("button"); reuse.className = "small-btn"; reuse.textContent = "Use these settings";
-  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib, ram: r.ram_gib, newSeed: false });
-  const open = document.createElement("a"); open.className = "small-btn"; open.textContent = "Open PNG";
+  const actions = el("span", "actions");
+  const reuse = el("button", "small-btn", "Use these settings");
+  reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
+  // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
+  reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
+                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
+  const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
   actions.append(reuse, open); meta.append(actions);
 }
+
+// ---- models --------------------------------------------------------------------
+// The page polls /api/models: every second while a task runs or the panel is open.
+let models = null, modelsTimer = null, modelsLost = null, modelsKey = null;
+const GB = 1e9;
+const gb = (bytes) => bytes >= 10 * GB ? `${fmt(bytes / GB, 1)} GB` : bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : `${Math.round(bytes / 1e6)} MB`;
+const STATE_TEXT = { available: "Available", missing: "Not downloaded", partial: "Partly downloaded", installed: "Installed, not checked", failed: "Failed", damaged: "Damaged" };
+const PHASE_TEXT = { download: "Downloading", resume: "Checking the bytes already downloaded", check: "Checking the files already installed", verify: "Checking", convert: "Converting", import: "Importing", record: "Recording digests",
+                     quarantine: "Moving the damaged files aside",
+                     install: "Installing", test: "Testing", measure: "Measuring", compile: "Compiling the performance mode for this GPU",
+                     waiting: "Waiting for the images being made" };
+
+async function pollModels() {
+  clearTimeout(modelsTimer);
+  // A failed poll keeps the last state on screen, and says it may be out of date.
+  try { models = await api("/api/models"); modelsLost = null; } catch (error) { modelsLost = error.message || "no answer"; }
+  if (models) {
+    renderModels();
+    // A task of Models over, or the engine refreshed (weights, profile, compile): the server's
+    // answer for the same inputs may have changed.
+    const key = JSON.stringify([models.current && models.current.id, models.queue.length, models.engine, models.profile,
+                                models.compile && models.compile.state]);
+    if (modelsKey !== null && key !== modelsKey) schedulePlan();
+    modelsKey = key;
+  }
+  else if (modelsLost) $("modelsFree").textContent = `Lost contact with the server: ${modelsLost}`;
+  const busy = models && (models.current || models.queue.length);
+  modelsTimer = setTimeout(pollModels, busy || !$("models").hidden ? 1000 : 5000);
+}
+
+function openModels() { $("models").hidden = false; pollModels(); }
+function closeModels() { $("models").hidden = true; }
+
+async function modelsAction(path, body = {}) {
+  try { await api(path, body); } catch (error) { toast(error.message); }
+  pollModels();
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(text, onclick, primary) {
+  const b = el("button", primary ? "small-btn primary-small" : "small-btn", text);
+  b.onclick = onclick;
+  return b;
+}
+
+function progressBar(task) {
+  const wrap = el("div", "bar2");
+  const track = el("div", "track"), fill = el("span");
+  const total = task.total_bytes || task.file_total;
+  const done = task.total_bytes ? task.done_bytes : task.file_done;
+  // The compile has no bytes: its time against its estimate (the plan of its image).
+  const compiling = task.phase === "compile" && task.compile_elapsed != null;
+  fill.style.width = total ? `${Math.min(100, done / total * 100)}%`
+    : compiling && task.estimate_s ? `${Math.min(95, task.compile_elapsed / task.estimate_s * 100)}%` : "100%";
+  if (!total && !(compiling && task.estimate_s)) fill.style.opacity = ".35";
+  track.append(fill);
+  const nums = el("div", "nums num");
+  const left = `${PHASE_TEXT[task.phase] || "Waiting"}${task.file ? " · " + task.file.split("/").pop() : ""}`;
+  const right = total ? `${gb(done)} of ${gb(total)}` + (task.speed_Bps ? ` · ${fmt(task.speed_Bps / 1e6, 0)} MB/s` : "") +
+    (task.eta_s ? ` · ${secs(task.eta_s)} left` : "")
+    : compiling ? `${secs(task.compile_elapsed)} of about ${task.estimate_s ? secs(task.estimate_s) : "a minute"}`
+    : (task.elapsed ? `${secs(task.elapsed)}` : "");
+  nums.append(el("span", "", left), el("span", "", right));
+  wrap.append(track, nums);
+  return wrap;
+}
+
+function renderModels() {
+  const m = models;
+  const engine = m.engine || {};
+  // The modes' buttons and the dot on the Models button follow what is installed.
+  const attention = !m.packs.exact.ready && !m.packs.performance.ready || !m.profile;
+  $("modelsBtn").classList.toggle("attention", attention);
+  render();
+  $("modelsFree").textContent = (modelsLost ? `Lost contact with the server (${modelsLost}): what follows may be out of date · ` : "") +
+    `${gb(m.free_bytes)} free on the disk of the models` +
+    (engine.building ? " · starting the engine…" : "") + (engine.error ? ` · ${engine.error}` : "");
+
+  const running = m.current;
+  const packs = $("packs"); packs.replaceChildren();
+  for (const [name, pack] of Object.entries(m.packs)) {
+    const card = el("div", "pack");
+    const head = el("div", "name"); head.append(el("span", "", `${pack.title} mode`),
+      el("span", `state ${pack.ready ? "available" : "missing"}`, pack.ready ? "Ready" : pack.convrot_failed ? "ConvRot failed"
+                                                                  : pack.restart ? "Restart needed" : "Not installed"));
+    card.append(head);
+    if (pack.plan.length) {
+      card.append(el("div", "what", `${pack.ready ? "Adds" : "Downloads"} ${gb(pack.download_bytes)}: ${pack.plan.map(titleOf).join(", ")}. ` +
+        `Needs ${gb(pack.peak_bytes)} more free disk while installing (what is already downloaded counts); ${gb(pack.disk_bytes)} on disk after.`));
+      const busy = running && running.kind === "install" && running.target === `pack:${name}`;
+      if (!busy) card.append(button(pack.ready ? "Download the rest" : `Download ${gb(pack.download_bytes)}`,
+                                    () => modelsAction("/api/models/install", { target: `pack:${name}` })));
+    } else card.append(el("div", "what", pack.convrot_failed ? "Downloaded, but ConvRot failed in this process and no other transformer is installed. Install another transformer (below), or restart the server to try ConvRot again."
+                                         : pack.restart ? "Downloaded, and Triton checked. Restart the server to use it: this one started before Triton was installed."
+                                         : pack.needs_triton ? "Downloaded. ConvRot runs once Triton is installed and checked (below)."
+                                         : name === "performance" && running && (running.phase === "compile" || running.kind === "compile") ? "Downloaded. Compiling it for this GPU (below): the first image will not have to."
+                                         : name === "performance" && m.compile && m.compile.needed ? "Downloaded, not compiled for this GPU yet: its first image would compile it, about 10 s more. Compile it now (below)."
+                                                         : "Everything this mode needs is here."));
+    if (pack.extras && pack.extras.length)
+      card.append(el("div", "what", `Optional: ${pack.extras.map(titleOf).join(", ")} (below), converted from the originals.`));
+    packs.append(card);
+  }
+
+  const task = $("task"); task.replaceChildren();
+  if (running) {
+    const box = el("div", "pack"); box.style.marginTop = "12px";
+    const head = el("div", "name");
+    const what = running.kind === "install" ? `Installing ${running.components.map(titleOf).join(", ")}` :
+      running.kind === "verify" ? `Checking ${titleOf(running.target)}` : running.kind === "triton" ? (running.phase === "compile" ? "Triton checked: compiling the performance mode" : "Installing Triton")
+      : running.kind === "compile" ? "Compiling the performance mode for this GPU" : "Measuring this computer";
+    head.append(el("span", "", what), button("Cancel", () => modelsAction("/api/models/cancel", { task: running.id })));
+    box.append(head, progressBar(running));
+    if (running.log.length && running.phase !== "download") box.append(el("div", "task-log", running.log.join("\n")));
+    task.append(box);
+  }
+  const failed = m.recent.find((t) => t.status === "failed");
+  if (failed && (!running || failed.id > running.id) && !(m.recent[0] && m.recent[0].status === "done" && m.recent[0].id > failed.id)) {
+    const box = el("div", "refusal", `Last task failed: ${failed.error}`); box.style.marginTop = "10px";
+    task.append(box);
+  }
+  const noted = !running && m.recent[0] && m.recent[0].status === "done" && m.recent[0].note;
+  if (noted) { const box = el("div", "refusal", noted); box.style.marginTop = "10px"; task.append(box); }
+
+  const list = $("components"); list.replaceChildren();
+  for (const c of m.components) {
+    const row = el("div", "comp");
+    const title = el("div", "title", c.title);
+    title.append(el("span", "tag", c.pack));
+    const active = running && running.component === c.id;
+    const sub = el("div", "sub", `${gb(c.disk_bytes)} on disk` + (c.download_bytes ? `, ${gb(c.download_bytes)} to download` : "") +
+      ` · ${c.source}` + (c.note ? ` · ${c.note}` : "") + (c.partial_bytes && !active ? ` · ${gb(c.partial_bytes)} already downloaded` : ""));
+    const act = el("div", "act");
+    const damaged = (c.damaged || []).length;
+    const stateName = active ? "running" : damaged ? "failed" : c.state;
+    act.append(el("span", `state ${stateName}`, active ? "Installing" : damaged ? STATE_TEXT.damaged : STATE_TEXT[c.state] || c.state));
+    if (c.state === "available") act.append(button("Verify", () => modelsAction("/api/models/verify", { component: c.id })));
+    else if (!active) act.append(button(damaged ? "Repair" : c.state === "partial" ? "Resume" : "Download", () => modelsAction("/api/models/install", { target: c.id })));
+    row.append(title, act, sub);
+    if (damaged && !active) row.append(el("div", "sub refusal", `Verify found ${damaged} damaged file${damaged > 1 ? "s" : ""}: not used until repaired. Repair downloads or makes again only what is missing.`));
+    if (active) row.append(progressBar(running));
+    list.append(row);
+  }
+
+  const t = m.triton, tr = $("triton"); tr.replaceChildren();
+  const trow = el("div", "comp");
+  const ttitle = el("div", "title", "Triton"); ttitle.append(el("span", "tag", "performance"));
+  const tsub = el("div", "sub", t.pin ? `${t.pin} for PyTorch ${t.torch}, installed into this program's environment and checked by compiling a small function on the GPU. ConvRot needs it.`
+    : t.problem ? t.problem : `comes with PyTorch ${t.torch} on this system; checked by compiling a small function on the GPU.`);
+  const tact = el("div", "act");
+  tact.append(el("span", `state ${t.state}`, t.state === "missing" ? "Not installed" : STATE_TEXT[t.state] || t.state));
+  if (t.state !== "available" && !t.problem && !(running && running.kind === "triton"))
+    tact.append(button(t.state === "missing" ? "Install" : "Check again", () => modelsAction("/api/models/triton")));
+  trow.append(ttitle, tact, tsub);
+  if (t.state === "failed") trow.append(el("div", "sub refusal", `${t.error}`));
+  else if (t.state === "available" && m.engine && m.engine.triton_restart)
+    trow.append(el("div", "sub refusal", "Checked. Restart the server to use it: this one started before Triton was installed."));
+  if (m.engine && m.engine.convrot_error)
+    trow.append(el("div", "sub refusal", `ConvRot failed to compile here, so the performance mode no longer uses it until the server restarts: ${m.engine.convrot_error}`));
+  tr.append(trow);
+  // ConvRot's compiled blocks: compiled here once (after Triton's check), so that the
+  // first image loads them instead of compiling.
+  const k = m.compile;
+  if (k && k.ready) {
+    const krow = el("div", "comp");
+    const ktitle = el("div", "title", "Compiled for this GPU"); ktitle.append(el("span", "tag", "performance"));
+    const kbusy = running && (running.kind === "compile" || running.phase === "compile");
+    const ksub = el("div", "sub", compileNote(k));
+    const kact = el("div", "act");
+    kact.append(el("span", `state ${kbusy ? "running" : k.state === "compiled" ? "available" : "missing"}`,
+                   kbusy ? "Compiling" : k.state === "compiled" ? "Compiled" : k.state === "stale" ? "Out of date" : "Not compiled"));
+    if (!kbusy && k.state !== "compiled") kact.append(button("Compile now", () => modelsAction("/api/models/compile")));
+    krow.append(ktitle, kact, ksub);
+    if (k.error && !kbusy) krow.append(el("div", "sub refusal", `The last compile failed: ${k.error}. ConvRot still works: its first image compiles them.`));
+    tr.append(krow);
+  }
+
+  const cal = $("calibration"); cal.replaceChildren();
+  const crow = el("div", "comp");
+  const ctitle = el("div", "title", "Machine profile");
+  const hasWeights = m.components.some((c) => c.role === "dit" && c.state === "available");
+  const csub = el("div", "sub", m.profile ? "Measured: the planner's times come from it." :
+    hasWeights ? "Not measured yet: about two minutes on the GPU, reading the installed transformer from the disk." :
+    "Measured after the first download: it reads a transformer from the disk.");
+  const cact = el("div", "act");
+  cact.append(el("span", `state ${m.profile ? "available" : "missing"}`, m.profile ? "Available" : "Not measured"));
+  if (!(running && running.kind === "calibrate") && hasWeights)
+    cact.append(button(m.profile ? "Measure again" : "Measure now", () => modelsAction("/api/models/calibrate")));
+  crow.append(ctitle, cact, csub);
+  cal.append(crow);
+}
+
+function titleOf(id) {
+  const c = models && models.components.find((x) => x.id === id);
+  return c ? c.title : id;
+}
+
+// The compiled blocks' line in Models. Out of date: the server's reason (another PyTorch or
+// Triton, a cleared cache, a check that did not finish, an earlier build's record); the
+// generic one only when the server gives none.
+function compileNote(k) {
+  if (k.state === "compiled")
+    return `ConvRot's blocks are compiled for this GPU, PyTorch and Triton${k.seconds ? ` (in ${secs(k.seconds)})` : ""}: every image size and prompt uses them, and the first image only loads them from the disk.`;
+  if (k.state === "stale") {
+    const why = typeof k.reason === "string" && k.reason ? `${k.reason[0].toUpperCase()}${k.reason.slice(1)}` : "PyTorch or Triton changed since the last compile";
+    return `${why}: compile again (about a minute on the GPU), or the first image compiles them, about 10 s more.`;
+  }
+  return "Not compiled yet: about a minute on the GPU, once. Without it, the first ConvRot image compiles them, about 10 s more.";
+}
+
+// The page left, at the last moment (pagehide: its own reload, F5, another address, the tab
+// closed), so nothing typed while a reload is on its way is lost: what is typed is taken, each
+// field on its own, and this tab's settings kept for this tab alone (TAB), with the texts not
+// valid as typed. The page comes back as this tab had it: not with the fields' last saved
+// values, nor with another tab's, saved as every tab loads again on the same event; a field not
+// valid shown again as typed, marked, stopping Generate.
+function keepTab() {
+  for (const id of FIELDS) if (fieldValue(id) !== null) commitField(id);
+  save();
+}
+addEventListener("pagehide", keepTab);
+// A tab hidden may be discarded or killed without a pagehide (Chrome's Memory Saver, a phone),
+// and loaded again when it is shown: what is typed is kept as it is hidden too.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepTab(); });
+// The page loads again (the engine started, or the events came back: the server may have
+// restarted); keepTab() keeps this tab's settings and fields as it is left.
+function reloadPage() { location.reload(); }
 
 // ---- start ---------------------------------------------------------------------
 async function start() {
   info = await api("/api/info");
   const d = info.defaults;
-  $("device").textContent = `${info.device}\nprofile: ${info.machine}`;
-  $("device").style.whiteSpace = "pre-line";
+  // The header names no computer: the profile's name (often the computer's) is only in
+  // a tooltip of "This computer", in Advanced, so screenshots do not carry it.
+  $("device").textContent = info.setup ? "models not installed yet" : "";
+  const machine = $("machine");
+  machine.textContent = info.setup ? "Not measured yet: the planner's times come from a measure of this computer (Models)."
+    : `${info.device} · the times come from this computer's measured profile.`;
+  machine.title = info.machine ? `profile: ${info.machine}` : "";
   const vram = $("vram"), ram = $("ram");
-  vram.min = 2.5; vram.max = d.device_total_gib.toFixed(1);
+  vram.min = 1.5; vram.max = d.device_total_gib.toFixed(1);
   ram.min = 0.5; ram.max = Math.max(4, Math.floor(d.ram_total_gib * 2) / 2);
-  if (settings.vram === null || settings.vram > +vram.max) settings.vram = d.vram_gib;
-  if (settings.ram === null || settings.ram > +ram.max) settings.ram = d.ram_gib;
+  if (settings.preset === "fastest" || settings.preset === "balanced") Object.assign(settings, presetBudget(settings.preset));
+  else if (settings.vram === null || settings.ram === null)
+    Object.assign(settings, presetBudget(DEFAULT_PRESET));  // Lightest moves on from here
+  else if (!info.setup)  // Custom (and Lightest) keep their values: lowered to what the sliders reach, never raised
+    Object.assign(settings, { vram: Math.min(settings.vram, +vram.max), ram: Math.min(settings.ram, +ram.max) });
+  // In setup mode the totals are placeholders (server.SETUP_DEFAULTS), not this computer's: a
+  // saved budget is neither lowered to them nor saved now. The page loads again once the
+  // engine starts (onState), with the measured totals, and clamps and saves then.
+  if (!info.setup) save();
+  showControls({ vram: settings.vram, ram: settings.ram });  // the sliders' ends are set: their values
+  // The budget set: the sliders and the presets take input from now on. Before, a slider moved
+  // had no ends and would have been replaced here (disabled in the markup until then).
+  for (const control of [$("vram"), $("ram"), ...$("presets").children]) control.disabled = false;
   for (const size of info.sizes) {
-    const chip = document.createElement("button"); chip.className = "chip"; chip.textContent = size.label;
+    const chip = el("button", "chip", size.label);
     chip.title = `${size.width}×${size.height}`; chip.dataset.w = size.width; chip.dataset.h = size.height;
     chip.onclick = () => change({ width: size.width, height: size.height });
     $("sizes").append(chip);
   }
+  const custom = el("button", "chip", "Custom");
+  custom.title = "Any multiple of 16 from 256 to 2048, in Advanced settings";
+  custom.onclick = () => { openAdvanced(true); $("width").focus(); $("width").select(); };
+  $("sizes").append(custom);
   render(); updatePlan(); loadHistory();
+  if (info.models) { await pollModels(); if (info.setup) openModels(); }
   const events = new EventSource("/api/events");
   events.onmessage = (e) => onState(JSON.parse(e.data));
+  // The events back after they were lost: the server may have restarted (another engine,
+  // other totals and modes). The page starts again from /api/info, with the settings saved.
+  let lost = false;
+  events.onerror = () => { lost = true; };
+  events.onopen = () => { if (lost) reloadPage(); };
 }
 
+// The settings, before anything can be typed, and the texts not valid this tab kept: their
+// fields are in Advanced settings, opened to show them.
+const keptTexts = isObject(fromTab.texts) ? fromTab.texts : {};
+showControls(settings, keptTexts);
+openAdvanced(readStore(shared, "zic.advanced") === "1" || Object.keys(keptTexts).some((id) => id !== "prompt"));
+$("advToggle").onclick = () => openAdvanced($("advanced").hidden);
+$("budgetLine").onclick = () => {
+  openAdvanced(true);
+  $("budgetHead").scrollIntoView({ block: "start", behavior: "smooth" });
+  const on = $("presets").querySelector(".on");
+  (on || $("presets").firstElementChild).focus({ preventScroll: true });
+};
+$("faster").onclick = () => choosePreset("fastest");
+for (const b of $("presets").children) b.onclick = () => choosePreset(b.dataset.preset);
 $("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));
-$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); } });
-for (const id of ["width", "height"]) $(id).addEventListener("change", (e) => {
-  const v = Math.max(256, Math.min(2048, Math.round(+e.target.value / 16) * 16 || 1024));
-  change({ [id]: v });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && $("models").hidden) { e.preventDefault(); generate(); }
 });
-$("seed").addEventListener("change", (e) => {
-  const seed = seedText(e.target.value);
-  if (seed === null) { toast("The seed is a whole number from 0 to 9223372036854775807."); e.target.value = settings.seed; return; }
-  change({ seed }, false);
-});
-$("dice").onclick = () => change({ seed: randomSeed() }, false);
-$("newSeed").onchange = (e) => change({ newSeed: e.target.checked }, false);
+for (const id of ["width", "height", "seed"]) $(id).addEventListener("change", () => commitField(id));
+$("dice").onclick = () => change({ seed: randomSeed() });
+// Checked: the next image's seed is drawn now, and shown (generate() draws the one after).
+$("newSeed").onchange = (e) => change(e.target.checked ? { newSeed: true, seed: randomSeed() } : { newSeed: false });
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
-$("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1) }));
-$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1) }));
-$("presetFree").onclick = async () => {
-  try { info.defaults = await api("/api/defaults"); } catch (error) { toast(`Cannot read the free memory: ${error.message}`); return; }
-  change({ vram: info.defaults.vram_gib, ram: info.defaults.ram_gib });
-};
-$("presetLight").onclick = () => change({ vram: Math.min(4.0, info.defaults.vram_gib), ram: Math.min(6.0, info.defaults.ram_gib) });
-$("presetLeast").onclick = async () => {
-  if (minimum.vram) change({ vram: Math.ceil(minimum.vram * 10) / 10 }, false);
-  await updatePlan();
-  if (minimum.ram) change({ ram: Math.ceil(minimum.ram * 2) / 2 });
-};
+$("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1), preset: "custom" }));
+$("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("generate").onclick = generate;
+$("modelsBtn").onclick = openModels;
+$("modelsClose").onclick = closeModels;
+$("models").addEventListener("click", (e) => { if (e.target === $("models")) closeModels(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModels(); });
 $("cancel").onclick = () => lastState && lastState.current && api("/api/cancel", { job: lastState.current.id });
 start().catch((error) => showPlanError(`Cannot reach the server: ${error.message}`));
 </script>

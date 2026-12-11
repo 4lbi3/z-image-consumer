@@ -1,0 +1,153 @@
+# tests/test_runtime_rereview.py on 85d144a (the candidate), before the fixes
+# .venv/Scripts/python.exe -m unittest -v tests.test_runtime_rereview
+test_convrot_only_says_why (tests.test_runtime_rereview.ConvRotProbeFails.test_convrot_only_says_why) ... ERROR
+test_the_profile_is_saved_with_convrot_defaults (tests.test_runtime_rereview.ConvRotProbeFails.test_the_profile_is_saved_with_convrot_defaults) ... ERROR
+test_the_server_leaves_setup_mode (tests.test_runtime_rereview.ConvRotProbeFails.test_the_server_leaves_setup_mode) ... ERROR
+test_no_transformer_at_all_is_said (tests.test_runtime_rereview.DiskOfDf11.test_no_transformer_at_all_is_said) ... ERROR
+test_the_disk_is_read_from_df11 (tests.test_runtime_rereview.DiskOfDf11.test_the_disk_is_read_from_df11) ... ERROR
+test_1008 (tests.test_runtime_rereview.LeastAtEverySize.test_1008) ... FAIL
+test_1024 (tests.test_runtime_rereview.LeastAtEverySize.test_1024) ... ok
+test_1312 (tests.test_runtime_rereview.LeastAtEverySize.test_1312) ... FAIL
+test_1648 (tests.test_runtime_rereview.LeastAtEverySize.test_1648) ... FAIL
+test_an_image_made_at_once_is_unchanged (tests.test_runtime_rereview.RetryMetrics.test_an_image_made_at_once_is_unchanged) ... ok
+test_the_failed_attempt_measures_itself (tests.test_runtime_rereview.RetryMetrics.test_the_failed_attempt_measures_itself)
+``_generate``'s own failure path: the first attempt's peaks and seconds go with ... ERROR
+test_the_result_covers_the_whole_request (tests.test_runtime_rereview.RetryMetrics.test_the_result_covers_the_whole_request) ... FAIL
+
+======================================================================
+ERROR: test_convrot_only_says_why (tests.test_runtime_rereview.ConvRotProbeFails.test_convrot_only_says_why)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 149, in test_convrot_only_says_why
+    self.measure("--convrot-only")
+  File "REPO\tests\test_runtime_rereview.py", line 106, in measure
+    self.calibrate.main()
+  File "REPO\tools\calibrate.py", line 479, in main
+    if not measure_into(machine, args.snapshot, convrot_dir):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tools\calibrate.py", line 441, in measure_into
+    result = measure_convrot(snapshot, [1056, 2080, 4128])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 100, in failing
+    raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
+RuntimeError: triton: compilation of ConvRot's block failed (injected)
+
+======================================================================
+ERROR: test_the_profile_is_saved_with_convrot_defaults (tests.test_runtime_rereview.ConvRotProbeFails.test_the_profile_is_saved_with_convrot_defaults)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 110, in test_the_profile_is_saved_with_convrot_defaults
+    printed = self.measure()
+              ^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 106, in measure
+    self.calibrate.main()
+  File "REPO\tools\calibrate.py", line 526, in main
+    measure_into(machine, args.snapshot, convrot_dir, measured)
+  File "REPO\tools\calibrate.py", line 441, in measure_into
+    result = measure_convrot(snapshot, [1056, 2080, 4128])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 100, in failing
+    raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
+RuntimeError: triton: compilation of ConvRot's block failed (injected)
+
+======================================================================
+ERROR: test_the_server_leaves_setup_mode (tests.test_runtime_rereview.ConvRotProbeFails.test_the_server_leaves_setup_mode)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 125, in test_the_server_leaves_setup_mode
+    self.measure()
+  File "REPO\tests\test_runtime_rereview.py", line 106, in measure
+    self.calibrate.main()
+  File "REPO\tools\calibrate.py", line 526, in main
+    measure_into(machine, args.snapshot, convrot_dir, measured)
+  File "REPO\tools\calibrate.py", line 441, in measure_into
+    result = measure_convrot(snapshot, [1056, 2080, 4128])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 100, in failing
+    raise RuntimeError("triton: compilation of ConvRot's block failed (injected)")
+RuntimeError: triton: compilation of ConvRot's block failed (injected)
+
+======================================================================
+ERROR: test_no_transformer_at_all_is_said (tests.test_runtime_rereview.DiskOfDf11.test_no_transformer_at_all_is_said)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 218, in test_no_transformer_at_all_is_said
+    self.calibrate.main()
+  File "REPO\tools\calibrate.py", line 518, in main
+    machine.disk_Bps = measure_disk(args.disk_dir or args.snapshot / "transformer")
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tools\calibrate.py", line 150, in measure_disk
+    buffer = PinnedBuffer(max(s[2] + s[3] for unit in units for s in unit.spans))
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: max() iterable argument is empty
+
+======================================================================
+ERROR: test_the_disk_is_read_from_df11 (tests.test_runtime_rereview.DiskOfDf11.test_the_disk_is_read_from_df11)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 206, in test_the_disk_is_read_from_df11
+    self.calibrate.main()
+  File "REPO\tools\calibrate.py", line 518, in main
+    machine.disk_Bps = measure_disk(args.disk_dir or args.snapshot / "transformer")
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 201, in measure_disk
+    return real(directory, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "REPO\tools\calibrate.py", line 150, in measure_disk
+    buffer = PinnedBuffer(max(s[2] + s[3] for unit in units for s in unit.spans))
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: max() iterable argument is empty
+
+======================================================================
+ERROR: test_the_failed_attempt_measures_itself (tests.test_runtime_rereview.RetryMetrics.test_the_failed_attempt_measures_itself)
+``_generate``'s own failure path: the first attempt's peaks and seconds go with
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 346, in test_the_failed_attempt_measures_itself
+    attempt = raised.exception.zic_attempt
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'RuntimeError' object has no attribute 'zic_attempt'
+
+======================================================================
+FAIL: test_1008 (tests.test_runtime_rereview.LeastAtEverySize.test_1008)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 278, in test_1008
+    minimum = self.check(1008)
+              ^^^^^^^^^^^^^^^^
+  File "REPO\tests\test_runtime_rereview.py", line 266, in check
+    self.assertTrue(answer["ok"], f"{size}�: VRAM {settings['vram_gib']} from {minimum['vram']}: "
+AssertionError: False is not true : 1008�: VRAM 2.3 from 2.3: VRAM: 1008x1008 needs at least 2.4 GiB (one streamed transformer block plus the activations)
+
+======================================================================
+FAIL: test_1312 (tests.test_runtime_rereview.LeastAtEverySize.test_1312)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 282, in test_1312
+    self.check(1312)
+  File "REPO\tests\test_runtime_rereview.py", line 266, in check
+    self.assertTrue(answer["ok"], f"{size}�: VRAM {settings['vram_gib']} from {minimum['vram']}: "
+AssertionError: False is not true : 1312�: VRAM 2.8 from 2.8: VRAM: 1312x1312 needs at least 2.9 GiB (one streamed transformer block plus the activations)
+
+======================================================================
+FAIL: test_1648 (tests.test_runtime_rereview.LeastAtEverySize.test_1648)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 285, in test_1648
+    self.check(1648)
+  File "REPO\tests\test_runtime_rereview.py", line 266, in check
+    self.assertTrue(answer["ok"], f"{size}�: VRAM {settings['vram_gib']} from {minimum['vram']}: "
+AssertionError: False is not true : 1648�: VRAM 3.5 from 3.5: VRAM: 1648x1648 needs at least 3.6 GiB (one streamed transformer block plus the activations)
+
+======================================================================
+FAIL: test_the_result_covers_the_whole_request (tests.test_runtime_rereview.RetryMetrics.test_the_result_covers_the_whole_request)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "REPO\tests\test_runtime_rereview.py", line 383, in test_the_result_covers_the_whole_request
+    self.assertEqual(result.seconds["total"], 31.0)
+AssertionError: 21.0 != 31.0
+
+----------------------------------------------------------------------
+Ran 12 tests in 10.159s
+
+FAILED (failures=4, errors=6)

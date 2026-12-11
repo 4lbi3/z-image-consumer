@@ -1,0 +1,4 @@
+# disk_read.py interleave logs/disk-read/scratch --size-mib 1024 --chunk-mib 1
+interleave-alone.bin: written alone, 66 fragments, median 17.35 MiB
+interleave-a.bin: written together, 54 fragments, median 14.53 MiB
+interleave-b.bin: written together, 46 fragments, median 16.0 MiB

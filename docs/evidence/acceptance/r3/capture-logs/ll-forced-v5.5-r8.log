@@ -1,0 +1,24 @@
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1056 tokens
+  RAM cache: 5.2 GiB (17 transformer blocks, 4 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 15 s = encode 2.0 + denoise 7.7 (step 0.74, disk) + decode 0.3
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:05<00:40,  5.78s/it] 25%|██▌       | 2/8 [00:06<00:16,  2.81s/it] 38%|███▊      | 3/8 [00:07<00:09,  1.87s/it] 50%|█████     | 4/8 [00:08<00:05,  1.43s/it] 62%|██████▎   | 5/8 [00:08<00:03,  1.18s/it] 75%|███████▌  | 6/8 [00:09<00:02,  1.03s/it] 88%|████████▊ | 7/8 [00:10<00:00,  1.07it/s]100%|██████████| 8/8 [00:10<00:00,  1.15it/s]100%|██████████| 8/8 [00:10<00:00,  1.37s/it]
+cat-512-s42: {'encode': 2.863, 'denoise': 10.076, 'decode': 0.543, 'total': 14.396} png 85b28de81ca5ca4c
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.2 GiB (17 transformer blocks, 4 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 27 s = encode 1.8 + denoise 23.4 (step 2.82, compute) + decode 0.8
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:04<00:30,  4.38s/it] 25%|██▌       | 2/8 [00:07<00:20,  3.42s/it] 38%|███▊      | 3/8 [00:09<00:15,  3.11s/it] 50%|█████     | 4/8 [00:12<00:11,  2.97s/it] 62%|██████▎   | 5/8 [00:15<00:08,  2.90s/it] 75%|███████▌  | 6/8 [00:18<00:05,  2.85s/it] 88%|████████▊ | 7/8 [00:20<00:02,  2.82s/it]100%|██████████| 8/8 [00:23<00:00,  2.81s/it]100%|██████████| 8/8 [00:23<00:00,  2.96s/it]
+hanfu-1024-s42: {'encode': 1.841, 'denoise': 22.927, 'decode': 0.831, 'total': 26.388} png 9b09990fbb1d3dc4
+1344x768  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4096 tokens
+  RAM cache: 5.2 GiB (17 transformer blocks, 4 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 26 s = encode 1.8 + denoise 22.7 (step 2.73, compute) + decode 0.8
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:04<00:29,  4.22s/it] 25%|██▌       | 2/8 [00:06<00:19,  3.32s/it] 38%|███▊      | 3/8 [00:09<00:15,  3.03s/it] 50%|█████     | 4/8 [00:12<00:11,  2.90s/it] 62%|██████▎   | 5/8 [00:14<00:08,  2.83s/it] 75%|███████▌  | 6/8 [00:17<00:05,  2.78s/it] 88%|████████▊ | 7/8 [00:20<00:02,  2.75s/it]100%|██████████| 8/8 [00:23<00:00,  2.73s/it]100%|██████████| 8/8 [00:23<00:00,  2.88s/it]
+neon_sign-wide-s42: {'encode': 1.835, 'denoise': 22.31, 'decode': 0.814, 'total': 25.741} png a26cec2ce630f7fe

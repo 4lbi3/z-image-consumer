@@ -22,14 +22,7 @@ if errorlevel 1 (
         goto :failed
     )
 )
-if not exist models\Z-Image-Turbo\CONVERSION.json (
-    echo The weights are not there: run install.bat first.
-    goto :failed
-)
-if not exist profile.json (
-    echo This computer has not been measured yet: run install.bat first.
-    goto :failed
-)
+rem Without models, or before this computer is measured, the page opens on its Models panel.
 
 echo Starting z-image-consumer. The page opens in the browser; close this window to stop.
 echo.

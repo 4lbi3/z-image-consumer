@@ -1,0 +1,5 @@
+diffusion_pytorch_model-00001-of-00003.safetensors: 4.64 GiB -> 3.12 GiB in 236 s
+diffusion_pytorch_model-00002-of-00003.safetensors: 4.64 GiB -> 3.11 GiB in 259 s
+diffusion_pytorch_model-00003-of-00003.safetensors: 2.18 GiB -> 1.47 GiB in 115 s
+{"compressed_tensors": 270, "tensors": 521, "compressed_bytes": 12284067840, "stored_bytes": 8239860452, "ratio_compressed": 0.6708, "total_bytes": 8265610084, "source_bytes": 12309873792, "seconds": 610.3}
+io: process read 12.33 GB, written 8.266 GB; disks PhysicalDrive0 read 15.33 GB written 10.091 GB, PhysicalDrive1 read 0.00 GB written 0.001 GB, PhysicalDrive2 read 0.00 GB written 0.000 GB

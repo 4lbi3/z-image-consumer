@@ -1,0 +1,53 @@
+== runs/p1-a512-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      12.9      13.4     12.89    2.28   0.74       10      4.67     5.48  lossless (other: 18.8)
+     1       9.3      10.3      9.34    2.06   0.77       10      4.67     5.48  lossless (other: 21.8)
+     1       9.3      10.3      9.31    2.06   0.76       10      4.67     5.48  lossless (other: 21.8)
+     1       9.3      10.3      9.31    2.06   0.76       10      4.67     5.48  lossless (other: 21.8)
+all 4 images: 40.9 s (10.21 s per image), predicted 44.4 s
+warm, after the first group: 3 images in 28.0 s (9.32 s per image)
+== runs/p1-a512g2-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      17.8      19.3      8.92    2.88   1.39       10      4.69     5.39  lossless (other: 20.1)
+     2      14.6      16.4      7.32    1.83   1.44       10      4.69     5.41  lossless (other: 23.1)
+     2      14.6      16.4      7.31    1.83   1.44       10      4.69     5.42  lossless (other: 23.1)
+all 6 images: 47.1 s (7.85 s per image), predicted 52.2 s
+warm, after the first group: 4 images in 29.3 s (7.32 s per image)
+== runs/p1-a512g2-bf16
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      18.6      20.1      9.32    2.28   1.34       10      4.55     5.54  bf16
+     2      15.0      17.0      7.48    2.05   1.35       10      4.55     5.55  bf16
+     2      15.0      17.0      7.49    2.05   1.35       10      4.55     5.58  bf16
+all 6 images: 48.6 s (8.10 s per image), predicted 54.1 s
+warm, after the first group: 4 images in 29.9 s (7.48 s per image)
+== runs/p1-a512g4-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     4      28.4      31.6      7.09    3.61   2.64       10      4.58     5.62  bf16 (other: 31.7)
+     4      25.4      29.9      6.34    1.57   2.69       10      4.59     5.66  bf16 (other: 35.9)
+all 8 images: 53.7 s (6.71 s per image), predicted 61.5 s
+warm, after the first group: 4 images in 25.4 s (6.34 s per image)
+== runs/p1-a512g4-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     4      28.2      31.7      7.04    3.71   2.71       10      4.73     5.40  lossless
+     4      25.5      30.0      6.38    1.51   2.77       10      4.74     5.45  lossless
+all 8 images: 53.7 s (6.71 s per image), predicted 61.7 s
+warm, after the first group: 4 images in 25.5 s (6.38 s per image)
+== runs/p1-c1024-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      29.6      30.9     29.57    4.53   2.67        9      4.55     7.61  bf16 (other: 31.0)
+     1      24.4      25.5     24.43    1.19   2.73        9      4.54     7.61  bf16 (other: 33.5)
+     1      24.5      25.6     24.52    1.19   2.74        9      4.54     7.61  bf16 (other: 33.6)
+all 3 images: 78.5 s (26.18 s per image), predicted 82.0 s
+warm, after the first group: 2 images in 49.0 s (24.48 s per image)
+== runs/p1-c1024g2-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      50.6      53.2     25.32    4.55   5.32        9      4.61     7.63  bf16 (other: 53.4)
+     2      46.7      48.5     23.33    1.19   5.49        9      4.61     7.72  bf16 (other: 56.4)
+all 4 images: 97.3 s (24.32 s per image), predicted 101.6 s
+warm, after the first group: 2 images in 46.7 s (23.33 s per image)
+== runs/p1-c1024g2-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      49.5      53.4     24.77    3.04   5.39        8      4.42     7.43  lossless
+     2      47.5      49.3     23.73    1.78   5.57        8      4.42     7.48  lossless
+all 4 images: 97.0 s (24.25 s per image), predicted 102.7 s
+warm, after the first group: 2 images in 47.5 s (23.73 s per image)

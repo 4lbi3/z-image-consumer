@@ -1,0 +1,22 @@
+Z-Image-Turbo/model-00001-of-00003.safetensors: 3.96 GB in 2.0 s = 1.98 GB/s, 36 fragments; by tenth [1.82, 2.28, 2.38, 2.36, 1.76, 1.71, 1.71, 2.1, 2.15, 2.28]
+Z-Image-Turbo/model-00002-of-00003.safetensors: 3.99 GB in 2.2 s = 1.81 GB/s, 55 fragments; by tenth [2.31, 2.28, 2.08, 2.21, 2.01, 1.53, 1.42, 1.4, 1.79, 1.8]
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 1.63 GB/s, fragments per block 21.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 2.16 GB/s, fragments per block 11.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 2.39 GB/s, fragments per block 5.0 (median)
+all: 12.29 GB in 6.34 s, 1.94 GB/s (threads 1, chunk 64 MiB)
+Z-Image-Turbo/model-00001-of-00003.safetensors: 3.96 GB in 1.7 s = 2.27 GB/s, 36 fragments; by tenth [2.18, 2.34, 2.22, 2.35, 2.2, 2.38, 2.36, 2.38, 2.2, 2.26]
+Z-Image-Turbo/model-00002-of-00003.safetensors: 3.99 GB in 1.9 s = 2.14 GB/s, 55 fragments; by tenth [2.29, 2.24, 2.3, 2.11, 1.87, 2.14, 2.37, 2.24, 1.98, 1.97]
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 1.59 GB/s, fragments per block 21.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 1.82 GB/s, fragments per block 11.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 2.36 GB/s, fragments per block 5.0 (median)
+all: 12.29 GB in 6.87 s, 1.79 GB/s (threads 1, chunk 64 MiB)
+# blocks after the rewrite, run 3, 16:56:18
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 2.21 GB/s, fragments per block 21.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 2.41 GB/s, fragments per block 11.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 2.43 GB/s, fragments per block 5.0 (median)
+all: 12.29 GB in 5.28 s, 2.33 GB/s (threads 1, chunk 64 MiB)
+# blocks after the rewrite, run 4, 16:56:26
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 1.60 GB/s, fragments per block 21.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 1.75 GB/s, fragments per block 11.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 1.69 GB/s, fragments per block 5.0 (median)
+all: 12.29 GB in 7.34 s, 1.67 GB/s (threads 1, chunk 64 MiB)

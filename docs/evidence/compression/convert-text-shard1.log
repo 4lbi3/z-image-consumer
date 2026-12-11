@@ -1,0 +1,2 @@
+model-00001-of-00003.safetensors: 3.69 GiB -> 2.72 GiB in 159 s
+{"compressed_tensors": 111, "tensors": 174, "compressed_bytes": 3179806720, "stored_bytes": 2142554220, "ratio_compressed": 0.6738, "total_bytes": 2920628332, "source_bytes": 3957900840, "seconds": 159.5}

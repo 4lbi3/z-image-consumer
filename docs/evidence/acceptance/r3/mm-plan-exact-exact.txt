@@ -1,0 +1,7 @@
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4128 tokens
+  RAM cache: 5.1 GiB (0 transformer blocks, 23 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 33 s = encode 2.0 + denoise 22.5 (step 2.69, compute) + decode 0.8
+exit 0

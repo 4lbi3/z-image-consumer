@@ -1,0 +1,56 @@
+== 512x512 VRAM 5.5 RAM 4
+512x512  VRAM 5.5 GiB  RAM 4.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1152 tokens
+  RAM cache: 1.2 GiB (5 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 3.7 GiB
+  time: 18 s = encode 2.0 + denoise 10.9 (step 1.20, disk) + decode 0.3
+== 1024x1024 VRAM 5.5 RAM 4
+1024x1024  VRAM 5.5 GiB  RAM 4.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 1.1 GiB (1 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 3.6 GiB
+  time: 31 s = encode 2.0 + denoise 23.0 (step 2.76, compute) + decode 0.8
+== 512x512 VRAM 4.0 RAM 6
+512x512  VRAM 4.0 GiB  RAM 6.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 7 resident blocks, 2 slots, 1152 tokens
+  RAM cache: 3.2 GiB (14 transformer blocks, 0 text layers)
+  peaks: VRAM 3.6 GiB, RAM 5.7 GiB
+  time: 17 s = encode 2.0 + denoise 8.6 (step 0.84, disk) + decode 0.3
+== 1024x1024 VRAM 4.0 RAM 6
+1024x1024  VRAM 4.0 GiB  RAM 6.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 5 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 3.1 GiB (3 transformer blocks, 7 text layers)
+  peaks: VRAM 3.6 GiB, RAM 5.6 GiB
+  time: 32 s = encode 2.0 + denoise 23.1 (step 2.76, compute) + decode 0.8
+== 512x512 VRAM 3.0 RAM 12
+512x512  VRAM 3.0 GiB  RAM 12.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 3 resident blocks, 3 slots, 1152 tokens
+  RAM cache: 9.1 GiB (22 transformer blocks, 19 text layers)
+  peaks: VRAM 2.6 GiB, RAM 11.6 GiB
+  time: 21 s = encode 2.0 + denoise 8.7 (step 0.82, disk) + decode 0.3
+== 1024x1024 VRAM 3.0 RAM 12
+1024x1024  VRAM 3.0 GiB  RAM 12.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 2 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 9.0 GiB (5 transformer blocks, 35 text layers)
+  peaks: VRAM 2.6 GiB, RAM 11.5 GiB
+  time: 37 s = encode 2.0 + denoise 23.4 (step 2.76, compute) + decode 0.8
+== 512x512 VRAM 5.5 RAM 8
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1152 tokens
+  RAM cache: 5.1 GiB (15 transformer blocks, 6 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 18 s = encode 2.0 + denoise 8.1 (step 0.80, disk) + decode 0.3
+== 1024x1024 VRAM 5.5 RAM 8
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.1 GiB (0 transformer blocks, 23 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 34 s = encode 2.0 + denoise 23.0 (step 2.76, compute) + decode 0.8

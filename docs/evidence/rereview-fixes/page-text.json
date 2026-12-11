@@ -1,0 +1,20 @@
+{
+ "before_131e4c0": {
+  "page": "the server of the inject check (ConvRot's compile failing, performance pack alone), before the error's cause was shown",
+  "mode_button_performance": "ConvRot failed here: install another transformer, or restart the server (Models)",
+  "models_pack_performance": [
+   "ConvRot failed",
+   "Downloaded, but ConvRot failed in this process and no other transformer is installed. Install another transformer (below), or restart the server to try ConvRot again."
+  ],
+  "models_triton_row": "ConvRot failed to compile here, so the performance mode no longer uses it until the server restarts: BackendCompilerFailed: backend='backend' raised:"
+ },
+ "after_131e4c0": {
+  "page": "the server of the inject check (ConvRot's compile failing, performance pack alone), with the error's cause shown (commit 131e4c0)",
+  "mode_button_performance": "ConvRot failed here: install another transformer, or restart the server (Models)",
+  "models_pack_performance": [
+   "ConvRot failed",
+   "Downloaded, but ConvRot failed in this process and no other transformer is installed. Install another transformer (below), or restart the server to try ConvRot again."
+  ],
+  "models_triton_row": "ConvRot failed to compile here, so the performance mode no longer uses it until the server restarts: BackendCompilerFailed: RuntimeError: inductor: ConvRot's block failed to compile (injected)"
+ }
+}

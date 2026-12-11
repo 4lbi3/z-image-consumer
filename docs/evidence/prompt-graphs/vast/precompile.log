@@ -1,0 +1,31 @@
+[capped] PyTorch allocator limited to 6.00 of 11.63 GiB
+{"phase": "start"}
+{"phase": "compile", "estimate_s": 28.4, "planned_compile": ["blocks-dynamic"]}
+{"phase": "load"}
+{"phase": "encode"}
+{"phase": "decode"}
+{"phase": "check", "counts": 28}
+{"done": true, "seconds": 23.9, "image_s": 16.97, "compile_s": 6.12, "graphs": 1, "check_s": 1.6, "counts": 28, "check_compiled": 0, "sizes": ["512x512", "768x768", "1024x1024", "1536x1536", "2048x2048", "896x1184", "1184x896", "832x1248", "1248x832", "720x1280", "1280x720", "256x256", "256x2048", "2048x256"]}
+	Command being timed: ".venv/bin/python /workspace/bin/capped.py graphs/run_precompile.py models/Z-Image-Turbo graphs/vast-profile.json"
+	User time (seconds): 26.93
+	System time (seconds): 10.41
+	Percent of CPU this job got: 132%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:28.21
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 5853964
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 1787760
+	Voluntary context switches: 13286
+	Involuntary context switches: 845
+	Swaps: 0
+	File system inputs: 31719752
+	File system outputs: 17568
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

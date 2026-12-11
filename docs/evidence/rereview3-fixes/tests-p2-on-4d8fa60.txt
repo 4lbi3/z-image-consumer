@@ -1,0 +1,14 @@
+test_a_base_config_changed_in_place_is_not_copied  ... FAIL
+test_a_source_shard_changed_in_place_is_not_converted  ... FAIL
+test_intact_sources_are_converted  ... ok
+test_a_convrot_recorded_as_damaged_is_not_planned  ... FAIL
+test_a_convrot_whose_config_differs_is_not_planned  ... ERROR
+test_an_incomplete_convrot_is_not_planned  ... FAIL
+test_a_byte_changed_in_the_staged_source_is_downloaded_again  ... FAIL
+test_a_staged_hub_index_changed_is_downloaded_again  ... FAIL
+test_an_intact_staged_source_is_kept  ... ok
+test_a_staged_file_found_wrong_is_priced_again_before_its_download  ... ERROR
+test_resume_with_the_source_staged_is_accepted_with_room_for_the_import_alone  ... ERROR
+test_the_staged_files_count_as_held  ... FAIL
+Ran 12 tests in 34.032s
+FAILED (failures=7, errors=3)

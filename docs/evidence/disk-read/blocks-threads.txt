@@ -1,0 +1,20 @@
+# disk_read.py blocks models/Z-Image-Turbo/transformer --threads 2 --chunk-mib 32
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 2.02 GB/s, fragments per block 72.5 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 1.45 GB/s, fragments per block 956.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 1.38 GB/s, fragments per block 886.5 (median)
+all: 12.29 GB in 7.57 s, 1.62 GB/s (threads 2, chunk 32 MiB)
+# disk_read.py blocks models/Z-Image-Turbo-lossless/transformer --threads 2 --chunk-mib 32
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 2.37 GB/s, fragments per block 3.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 2.39 GB/s, fragments per block 3.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 2.39 GB/s, fragments per block 2.0 (median)
+all: 8.24 GB in 3.46 s, 2.38 GB/s (threads 2, chunk 32 MiB)
+# disk_read.py blocks models/Z-Image-Turbo/transformer --threads 4 --chunk-mib 16
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 2.02 GB/s, fragments per block 72.5 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 1.44 GB/s, fragments per block 956.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 1.37 GB/s, fragments per block 886.5 (median)
+all: 12.29 GB in 7.62 s, 1.61 GB/s (threads 4, chunk 16 MiB)
+# disk_read.py blocks models/Z-Image-Turbo-lossless/transformer --threads 4 --chunk-mib 16
+diffusion_pytorch_model-00001-of-00003.safetensors: 14 blocks, 2.31 GB/s, fragments per block 3.0 (median)
+diffusion_pytorch_model-00002-of-00003.safetensors: 14 blocks, 2.32 GB/s, fragments per block 3.0 (median)
+diffusion_pytorch_model-00003-of-00003.safetensors: 6 blocks, 2.32 GB/s, fragments per block 2.0 (median)
+all: 8.24 GB in 3.56 s, 2.31 GB/s (threads 4, chunk 16 MiB)

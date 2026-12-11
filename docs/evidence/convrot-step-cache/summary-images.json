@@ -1,0 +1,686 @@
+{
+ "anchor_rot256": {
+  "warm_median_s": 15.92,
+  "peak_MiB": 5157,
+  "mean_psnr_db": 26.69,
+  "mean_ssim": 0.9297,
+  "source": "docs/evidence/convrot/summary-images.json"
+ },
+ "rot256-sc7": {
+  "step_cache": {
+   "steps": [
+    7
+   ],
+   "noise_refiners": false
+  },
+  "compiled": {
+   "mode": "w8a8",
+   "sage": false,
+   "real_rope": true,
+   "compiles": 6,
+   "compile_seconds": 55.41,
+   "calls": 2486,
+   "eager_calls": 22,
+   "tokens": {
+    "1024": 16,
+    "1152": 210,
+    "4032": 32,
+    "4096": 548,
+    "4128": 420,
+    "4224": 1260
+   },
+   "patterns": 1,
+   "simulate": false,
+   "smoothed_blocks": 0,
+   "outlier_blocks": 0,
+   "outlier_k": 0,
+   "act_group": 0,
+   "rotate": 256,
+   "kitchen": false
+  },
+  "images": [
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 42.71,
+    "compiles": 2,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 33.1,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1470 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "76",
+     "power.draw": "77.49 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "cat-1024-s42",
+    "seconds": 22.61,
+    "compiles": 1,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5173,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1927 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "77",
+     "power.draw": "79.79 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "neon_sign-wide-s42",
+    "seconds": 22.87,
+    "compiles": 1,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5173,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1455 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "78",
+     "power.draw": "81.75 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-512-s42",
+    "seconds": 26.77,
+    "compiles": 2,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5077,
+    "disk_GB": 23.5,
+    "resident_blocks": 18,
+    "gpu": {
+     "clocks.sm": "1687 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "76",
+     "power.draw": "67.36 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "cat-1024-s7",
+    "seconds": 14.26,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5173,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1935 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "76",
+     "power.draw": "78.45 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s7",
+    "seconds": 14.38,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1920 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "78",
+     "power.draw": "81.50 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s1234",
+    "seconds": 14.46,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1440 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "82",
+     "power.draw": "81.60 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "neon_sign-wide-s7",
+    "seconds": 13.98,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5173,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1927 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "79",
+     "power.draw": "77.15 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 14.56,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1402 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "84",
+     "power.draw": "81.55 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 14.59,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1485 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "85",
+     "power.draw": "81.34 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 14.61,
+    "compiles": 0,
+    "compiled_calls": 226,
+    "stacks_skipped": 1,
+    "device_peak_MiB": 5215,
+    "disk_GB": 27.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1905 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "85",
+     "power.draw": "79.24 W",
+     "pstate": "P0"
+    }
+   }
+  ],
+  "warm_hanfu_1024_s": [
+   14.56,
+   14.59,
+   14.61
+  ],
+  "warm_median_s": 14.59,
+  "compiles_after_warmup": 0,
+  "peak_MiB": 5215,
+  "vs_exact": {
+   "items": {
+    "cat-1024-s42": {
+     "psnr_db": 32.78,
+     "ssim": 0.97207,
+     "mean_abs": 3.852,
+     "share_over_16": 0.02606
+    },
+    "hanfu-1024-s42": {
+     "psnr_db": 24.87,
+     "ssim": 0.91022,
+     "mean_abs": 7.18,
+     "share_over_16": 0.13325
+    },
+    "hanfu-512-s42": {
+     "psnr_db": 25.14,
+     "ssim": 0.91451,
+     "mean_abs": 6.779,
+     "share_over_16": 0.11344
+    },
+    "neon_sign-wide-s42": {
+     "psnr_db": 23.58,
+     "ssim": 0.83442,
+     "mean_abs": 8.191,
+     "share_over_16": 0.15679
+    },
+    "cat-1024-s7": {
+     "psnr_db": 26.75,
+     "ssim": 0.92848,
+     "mean_abs": 6.391,
+     "share_over_16": 0.09437
+    },
+    "hanfu-1024-s7": {
+     "psnr_db": 24.21,
+     "ssim": 0.91212,
+     "mean_abs": 7.413,
+     "share_over_16": 0.11313
+    },
+    "hanfu-1024-s1234": {
+     "psnr_db": 19.85,
+     "ssim": 0.88314,
+     "mean_abs": 10.432,
+     "share_over_16": 0.16862
+    },
+    "neon_sign-wide-s7": {
+     "psnr_db": 26.79,
+     "ssim": 0.87974,
+     "mean_abs": 6.156,
+     "share_over_16": 0.10919
+    }
+   },
+   "mean_psnr_db": 25.5,
+   "mean_ssim": 0.9043
+  },
+  "vs_convrot_alone": {
+   "items": {
+    "cat-1024-s42": {
+     "psnr_db": 33.92,
+     "ssim": 0.97822,
+     "mean_abs": 3.684,
+     "share_over_16": 0.01283
+    },
+    "hanfu-1024-s42": {
+     "psnr_db": 28.87,
+     "ssim": 0.95713,
+     "mean_abs": 4.583,
+     "share_over_16": 0.04878
+    },
+    "hanfu-512-s42": {
+     "psnr_db": 27.59,
+     "ssim": 0.94395,
+     "mean_abs": 5.603,
+     "share_over_16": 0.08484
+    },
+    "neon_sign-wide-s42": {
+     "psnr_db": 27.09,
+     "ssim": 0.89293,
+     "mean_abs": 5.885,
+     "share_over_16": 0.08995
+    },
+    "cat-1024-s7": {
+     "psnr_db": 29.33,
+     "ssim": 0.95105,
+     "mean_abs": 5.258,
+     "share_over_16": 0.06239
+    },
+    "hanfu-1024-s7": {
+     "psnr_db": 26.1,
+     "ssim": 0.93392,
+     "mean_abs": 5.927,
+     "share_over_16": 0.08886
+    },
+    "hanfu-1024-s1234": {
+     "psnr_db": 24.93,
+     "ssim": 0.93047,
+     "mean_abs": 6.242,
+     "share_over_16": 0.09252
+    },
+    "neon_sign-wide-s7": {
+     "psnr_db": 28.34,
+     "ssim": 0.90153,
+     "mean_abs": 5.401,
+     "share_over_16": 0.07647
+    }
+   },
+   "mean_psnr_db": 28.27,
+   "mean_ssim": 0.9362
+  }
+ },
+ "rot256-sc57": {
+  "step_cache": {
+   "steps": [
+    5,
+    7
+   ],
+   "noise_refiners": false
+  },
+  "compiled": {
+   "mode": "w8a8",
+   "sage": false,
+   "real_rope": true,
+   "compiles": 6,
+   "compile_seconds": 55.67,
+   "calls": 2156,
+   "eager_calls": 22,
+   "tokens": {
+    "1024": 16,
+    "1152": 180,
+    "4032": 32,
+    "4096": 488,
+    "4128": 360,
+    "4224": 1080
+   },
+   "patterns": 1,
+   "simulate": false,
+   "smoothed_blocks": 0,
+   "outlier_blocks": 0,
+   "outlier_k": 0,
+   "act_group": 0,
+   "rotate": 256,
+   "kitchen": false
+  },
+  "images": [
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 42.23,
+    "compiles": 2,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 30.1,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1695 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "73",
+     "power.draw": "71.47 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "cat-1024-s42",
+    "seconds": 21.14,
+    "compiles": 1,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5173,
+    "disk_GB": 24.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1462 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "79",
+     "power.draw": "81.23 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "neon_sign-wide-s42",
+    "seconds": 21.37,
+    "compiles": 1,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5173,
+    "disk_GB": 24.4,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1477 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "79",
+     "power.draw": "80.84 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-512-s42",
+    "seconds": 26.52,
+    "compiles": 2,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5077,
+    "disk_GB": 20.9,
+    "resident_blocks": 18,
+    "gpu": {
+     "clocks.sm": "1687 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "76",
+     "power.draw": "65.94 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "cat-1024-s7",
+    "seconds": 12.92,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5173,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1777 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "80",
+     "power.draw": "81.04 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s7",
+    "seconds": 13.67,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1927 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "78",
+     "power.draw": "74.83 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s1234",
+    "seconds": 13.82,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1927 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "80",
+     "power.draw": "76.65 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "neon_sign-wide-s7",
+    "seconds": 13.73,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5173,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1642 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "81",
+     "power.draw": "74.56 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 13.96,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1432 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "85",
+     "power.draw": "80.78 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 14.58,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1455 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "87",
+     "power.draw": "78.56 W",
+     "pstate": "P0"
+    }
+   },
+   {
+    "item": "hanfu-1024-s42",
+    "seconds": 14.07,
+    "compiles": 0,
+    "compiled_calls": 196,
+    "stacks_skipped": 2,
+    "device_peak_MiB": 5175,
+    "disk_GB": 24.0,
+    "resident_blocks": 15,
+    "gpu": {
+     "clocks.sm": "1372 MHz",
+     "clocks.mem": "7001 MHz",
+     "temperature.gpu": "87",
+     "power.draw": "79.00 W",
+     "pstate": "P0"
+    }
+   }
+  ],
+  "warm_hanfu_1024_s": [
+   13.96,
+   14.58,
+   14.07
+  ],
+  "warm_median_s": 14.07,
+  "compiles_after_warmup": 0,
+  "peak_MiB": 5175,
+  "vs_exact": {
+   "items": {
+    "cat-1024-s42": {
+     "psnr_db": 29.93,
+     "ssim": 0.95176,
+     "mean_abs": 5.87,
+     "share_over_16": 0.05758
+    },
+    "hanfu-1024-s42": {
+     "psnr_db": 23.86,
+     "ssim": 0.87694,
+     "mean_abs": 9.81,
+     "share_over_16": 0.16274
+    },
+    "hanfu-512-s42": {
+     "psnr_db": 24.17,
+     "ssim": 0.87732,
+     "mean_abs": 9.694,
+     "share_over_16": 0.15402
+    },
+    "neon_sign-wide-s42": {
+     "psnr_db": 23.88,
+     "ssim": 0.77938,
+     "mean_abs": 9.531,
+     "share_over_16": 0.17505
+    },
+    "cat-1024-s7": {
+     "psnr_db": 28.78,
+     "ssim": 0.94915,
+     "mean_abs": 6.901,
+     "share_over_16": 0.06453
+    },
+    "hanfu-1024-s7": {
+     "psnr_db": 23.16,
+     "ssim": 0.88184,
+     "mean_abs": 10.208,
+     "share_over_16": 0.15053
+    },
+    "hanfu-1024-s1234": {
+     "psnr_db": 19.94,
+     "ssim": 0.86355,
+     "mean_abs": 12.283,
+     "share_over_16": 0.17856
+    },
+    "neon_sign-wide-s7": {
+     "psnr_db": 24.48,
+     "ssim": 0.77404,
+     "mean_abs": 9.156,
+     "share_over_16": 0.16806
+    }
+   },
+   "mean_psnr_db": 24.77,
+   "mean_ssim": 0.8692
+  },
+  "vs_convrot_alone": {
+   "items": {
+    "cat-1024-s42": {
+     "psnr_db": 29.36,
+     "ssim": 0.94696,
+     "mean_abs": 6.355,
+     "share_over_16": 0.06816
+    },
+    "hanfu-1024-s42": {
+     "psnr_db": 28.07,
+     "ssim": 0.93326,
+     "mean_abs": 7.077,
+     "share_over_16": 0.05805
+    },
+    "hanfu-512-s42": {
+     "psnr_db": 24.75,
+     "ssim": 0.89307,
+     "mean_abs": 9.288,
+     "share_over_16": 0.14598
+    },
+    "neon_sign-wide-s42": {
+     "psnr_db": 26.4,
+     "ssim": 0.82206,
+     "mean_abs": 7.982,
+     "share_over_16": 0.12402
+    },
+    "cat-1024-s7": {
+     "psnr_db": 30.78,
+     "ssim": 0.96583,
+     "mean_abs": 5.88,
+     "share_over_16": 0.03082
+    },
+    "hanfu-1024-s7": {
+     "psnr_db": 27.08,
+     "ssim": 0.93008,
+     "mean_abs": 7.603,
+     "share_over_16": 0.07886
+    },
+    "hanfu-1024-s1234": {
+     "psnr_db": 27.3,
+     "ssim": 0.92704,
+     "mean_abs": 7.488,
+     "share_over_16": 0.07995
+    },
+    "neon_sign-wide-s7": {
+     "psnr_db": 25.21,
+     "ssim": 0.78333,
+     "mean_abs": 8.705,
+     "share_over_16": 0.14862
+    }
+   },
+   "mean_psnr_db": 27.37,
+   "mean_ssim": 0.9002
+  }
+ }
+}

@@ -1,0 +1,116 @@
+{
+ "size": "1024x1024",
+ "tokens": 4224,
+ "vram_gib": 5.5,
+ "ram_gib": 32.0,
+ "paths": {
+  "bf16_eager": {
+   "kind": "bf16",
+   "block_ms": 94.9,
+   "step_s": 3.117,
+   "first_step_s": 3.995,
+   "denoise_s": 25.81,
+   "total_s": 27.13,
+   "bound": "compute",
+   "resident_blocks": 7,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "fp8_eager": {
+   "kind": "fp8",
+   "block_ms": 101.1,
+   "step_s": 3.315,
+   "first_step_s": 4.121,
+   "denoise_s": 27.33,
+   "total_s": 28.65,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "int8_eager": {
+   "kind": "int8",
+   "block_ms": 87.2,
+   "step_s": 2.87,
+   "first_step_s": 3.675,
+   "denoise_s": 23.77,
+   "total_s": 25.09,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "int8_lean_eager": {
+   "kind": "int8",
+   "block_ms": 72.7,
+   "step_s": 2.406,
+   "first_step_s": 3.21,
+   "denoise_s": 20.06,
+   "total_s": 21.38,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "int8_fused_estimate": {
+   "kind": "int8",
+   "block_ms": 49.8,
+   "step_s": 1.674,
+   "first_step_s": 2.476,
+   "denoise_s": 14.19,
+   "total_s": 15.51,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "bf16_compiled": {
+   "kind": "bf16",
+   "block_ms": 82.3,
+   "step_s": 2.714,
+   "first_step_s": 3.617,
+   "denoise_s": 22.61,
+   "total_s": 23.93,
+   "bound": "compute",
+   "resident_blocks": 7,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "bf16_sage_compiled": {
+   "kind": "bf16",
+   "block_ms": 77.1,
+   "step_s": 2.547,
+   "first_step_s": 3.461,
+   "denoise_s": 21.29,
+   "total_s": 22.61,
+   "bound": "compute",
+   "resident_blocks": 7,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "w8a8_compiled": {
+   "kind": "int8",
+   "block_ms": 43.1,
+   "step_s": 1.459,
+   "first_step_s": 2.275,
+   "denoise_s": 12.49,
+   "total_s": 13.81,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "w8a8_sage_compiled": {
+   "kind": "int8",
+   "block_ms": 39.4,
+   "step_s": 1.341,
+   "first_step_s": 2.163,
+   "denoise_s": 11.55,
+   "total_s": 12.87,
+   "bound": "compute",
+   "resident_blocks": 14,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  }
+ }
+}

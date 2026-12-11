@@ -1,0 +1,6 @@
+{
+  "note": "One Linear at 4224 tokens, rotated int8 weights (per 256 channels), per-row scales; triton.testing.do_bench median ms. ours = torch.compile(rotate_input + per-token quantization + torch._int_mm + scales), alone (in the block the rotation is shared and the quantization fused with the producer). comfy-kitchen 0.2.42 int8_linear(convrot=True), dispatched to comfy_kitchen.backends.cuda.int8_linear. Error: relative L2 against the bf16 product, input with one channel x300. Same Hadamard matrix as compiled.hadamard_regular(256) (torch.equal).",
+  "q/k/v/out (N 3840, K 3840)": {"ms_ours": 2.762, "ms_kitchen": 2.212, "ms_int_mm_alone": 1.635, "err_ours": 0.01286, "err_kitchen": 0.01316, "ours_vs_kitchen": 0.00605},
+  "w1/w3 (N 10240, K 3840)": {"ms_ours": 6.676, "ms_kitchen": 5.772, "ms_int_mm_alone": 5.312, "err_ours": 0.01331, "err_kitchen": 0.01361, "ours_vs_kitchen": 0.00625},
+  "w2 (N 3840, K 10240)": {"ms_ours": 6.687, "ms_kitchen": 5.735, "ms_int_mm_alone": 4.178, "err_ours": 0.01829, "err_kitchen": 0.01851, "ours_vs_kitchen": 0.00765}
+}

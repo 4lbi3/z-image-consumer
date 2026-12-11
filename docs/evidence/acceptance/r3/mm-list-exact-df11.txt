@@ -1,0 +1,9 @@
+base                   available    0.2 GB  Tongyi-MAI/Z-Image-Turbo
+transformer-bf16       available   12.3 GB  Tongyi-MAI/Z-Image-Turbo (float32, cast to bf16 here)
+transformer-df11       available    8.3 GB  local conversion from base, transformer-bf16 (tools/convert_lossless.py)
+text-encoder-bf16      available    8.0 GB  Tongyi-MAI/Z-Image-Turbo
+transformer-convrot    missing      6.3 GB  Comfy-Org/Z-Image-Turbo (imported with tools/import_comfy_int8.py)
+text-encoder-fp8       missing      4.4 GB  local conversion from base, text-encoder-bf16 (tools/convert_fp8.py)
+transformer-fp8        missing      6.2 GB  local conversion from base, transformer-bf16 (tools/convert_fp8.py)
+exact mode: ready; to install: nothing (0.0 GB to download)
+performance mode: ready; to install: transformer-convrot, transformer-fp8, text-encoder-fp8 (6.2 GB to download)

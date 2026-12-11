@@ -1,0 +1,39 @@
+test_a_changed_layer_count_is_refused_without_a_record  ... FAIL
+test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  ... 
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='n_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='n_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='num_hidden_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-lossless/text_encoder', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_beside_the_bf16_shards  (copy='Z-Image-Turbo-lossless/text_encoder', config='num_hidden_layers 2 -> 1') ... FAIL
+test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  ... 
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-lossless/transformer', config='n_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/transformer', config='n_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='original') ... ERROR
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-fp8/text_encoder', config='num_hidden_layers 2 -> 1') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-lossless/text_encoder', config='empty') ... FAIL
+  test_a_copy_config_that_differs_from_the_base_is_refused_without_the_bf16_shards  (copy='Z-Image-Turbo-lossless/text_encoder', config='num_hidden_layers 2 -> 1') ... FAIL
+test_a_copy_without_its_base_config_is_refused  ... FAIL
+test_the_engine_does_not_offer_it  ... FAIL
+test_the_runtime_refuses_it_before_cuda  ... 
+  test_the_runtime_refuses_it_before_cuda  [Z-Image-Turbo-lossless/transformer] ... FAIL
+  test_the_runtime_refuses_it_before_cuda  [Z-Image-Turbo-fp8/text_encoder] ... FAIL
+test_a_changed_config_is_written_again_from_the_base  ... 
+  test_a_changed_config_is_written_again_from_the_base  [transformer-df11] ... FAIL
+  test_a_changed_config_is_written_again_from_the_base  [text-encoder-fp8] ... FAIL
+test_a_config_found_by_verify_and_moved_aside_is_written_again  ... FAIL
+test_a_damaged_shard_still_needs_the_conversion  ... FAIL
+test_a_missing_config_is_written_again  ... FAIL
+test_the_exact_pack_repairs_the_copy_rather_than_download_the_original  ... FAIL
+Ran 11 tests in 9.059s
+FAILED (failures=27, errors=6)

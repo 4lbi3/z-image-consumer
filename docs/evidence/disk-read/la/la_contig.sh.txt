@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# LA-bf16 (512², 5.5 / 6 GiB, 4 images) on the original snapshot, on the copy with contiguous
+# transformer shards, and on the original again; one GPU job at a time, from the main checkout.
+set -uo pipefail
+PY=.venv/Scripts/python.exe
+L=logs/disk-read
+I4="chinese_poster-512-s42 cat-512-s42 portrait-512-s42 landscape-512-s42"
+run() {  # NAME SNAPSHOT
+    rm -rf runs/dr-$1
+    echo "== $1 $(date -u +%H:%M:%S) $(nvidia-smi --query-gpu=temperature.gpu,pstate --format=csv,noheader)" >> $L/la.log
+    $PY tools/capture.py $2 benchmarks/corpus.json runs/dr-$1 --runtime consumer --machine logs/df11-laptop/profile.json \
+        --vae-tiling exact --no-step-hashes --vram-budget-gib 5.5 --ram-gib 6 --items $I4 > $L/$1.log 2>&1 \
+        || echo "FAILED $1" >> $L/la.log
+}
+run LA-bf16-original-1 models/Z-Image-Turbo
+run LA-bf16-contig models/Z-Image-Turbo-contig
+run LA-bf16-original-2 models/Z-Image-Turbo
+echo "ALLDONE $(date -u +%H:%M:%S)" >> $L/la.log

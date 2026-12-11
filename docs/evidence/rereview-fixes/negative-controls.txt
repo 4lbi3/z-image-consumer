@@ -1,0 +1,14 @@
+# Ad hoc negative controls (not in tools/negative_controls.py): each fix put back in a copy of the tree, its tests must fail.
+# The three updated controls of tools/negative_controls.py (M2, C6, C12), run the same way.
+caught: M2 the planner's layout without the group's state -> tests.test_group: FAILED (failures=37)
+caught: C6 a copy that lacks tensors offered -> discover -s tests -p test_lossless_quarantine.py: FAILED (failures=1)
+caught: C12 the groups after the first forget its weights -> tests.test_lossless_plan: FAILED (failures=1)
+caught: R5 a failed ConvRot probe stops the measure -> tests.test_runtime_rereview: FAILED (errors=3)
+caught: R6 the disk read on the snapshot's bf16 directory -> tests.test_runtime_rereview: FAILED (errors=1)
+caught: RL the least VRAM rounded to two decimals -> tests.test_runtime_rereview: FAILED (failures=3)
+caught: RR the retry reports its second attempt only -> tests.test_runtime_rereview: FAILED (failures=1)
+caught: RR the failed attempt's peaks not read -> tests.test_runtime_rereview: FAILED (errors=1)
+8/8 caught
+
+# Every fragment of tools/negative_controls.py against the source:
+117 mutations, 0 not matching exactly once

@@ -1,0 +1,11 @@
+512x512  VRAM 4.0 GiB  RAM 6.0 GiB  mode exact
+  profile: transformer lossless, text encoder bf16, decode exact
+  transformer: 6 resident blocks, 3 slots, 1056 tokens
+  RAM cache: 3.2 GiB (14 transformer blocks, 0 text layers)
+  peaks: VRAM 3.6 GiB, RAM 5.7 GiB
+  time: 17 s = encode 2.0 + denoise 8.9 (step 0.88, disk) + decode 0.3
+  building the runtime
+  encoding the prompt
+  step 0/8     4.1 s  step 1/8     8.4 s  step 2/8     9.2 s  step 3/8    10.1 s  step 4/8    11.0 s  step 5/8    11.8 s  step 6/8    12.7 s  step 7/8    13.6 s  step 8/8    14.5 s
+  decoding
+r3/mm-out/df11-cat-512-s42-v4.0-r6/20261207-154217-42.png  15.0 s (predicted 17 s)  exact  pixels 31a4c8349324b0b4

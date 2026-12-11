@@ -1,0 +1,21 @@
+caught: P2 partial FP8 offered -> tests.test_p2: FAILED (failures=1, skipped=2)
+caught: R3 an image without a plan is skipped -> tests.test_gate: FAILED (failures=2)
+caught: R3 exact matrix: old marker removed after the first command -> tests.test_gate: FAILED (failures=1)
+caught: RR4c a config without the inventory's keys accepted -> tests.test_models_rereview tests.test_copy_configs: FAILED (errors=2)
+caught: R3-1a an FP8 copy's config not compared with the base -> tests.test_copy_configs: FAILED (failures=9)
+caught: R3-1b a DF11 copy's config not compared with the base -> tests.test_copy_configs: FAILED (failures=16)
+caught: R3-1c a copy's config judged by its keys alone -> tests.test_copy_configs: FAILED (failures=18)
+caught: R3-1d Verify skips a copy's config -> tests.test_copy_configs: FAILED (failures=13)
+caught: R3-1e the runtime builds a copy from its config unchecked -> tests.test_copy_configs: FAILED (failures=2)
+caught: R3-1f a copy's config repaired by the whole conversion -> tests.test_copy_configs: FAILED (failures=18)
+caught: R3-1g ConvRot's config judged by its keys alone -> tests.test_copy_configs: FAILED (failures=1)
+caught: R3-2a a staged source reused on its length -> tests.test_convrot_staging: FAILED (failures=3)
+caught: R3-2b the staged downloads charged again -> tests.test_convrot_staging: FAILED (failures=1, errors=2)
+caught: R3-2c a staged file found wrong downloaded without the disk checked -> tests.test_convrot_staging: FAILED (failures=1)
+caught: R3-2d --convrot-dir planned as given -> tests.test_convrot_staging: FAILED (failures=2, errors=1)
+caught: R3-2e a conversion's sources read unchecked -> tests.test_convrot_staging: FAILED (failures=2)
+caught: R3-2f a pack downloads the original to repair a copy's config -> tests.test_copy_configs: FAILED (failures=1)
+restored, whole suite: OK (skipped=5)
+17/17 regressions caught
+
+[exited with code 0]

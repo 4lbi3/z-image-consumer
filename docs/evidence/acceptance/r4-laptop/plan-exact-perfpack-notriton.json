@@ -1,0 +1,10 @@
+{
+ "ok": false,
+ "reason": "the exact mode needs its models: download 24.6 GB in Models",
+ "needs": {
+  "models": "exact",
+  "download_GB": 24.6,
+  "disk_GB": 12.3
+ },
+ "minimum": {}
+}

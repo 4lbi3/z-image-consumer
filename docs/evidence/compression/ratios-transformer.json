@@ -1,0 +1,2718 @@
+{
+ "summary": {
+  "component": "transformer",
+  "units": 34,
+  "raw_bytes": 12286112768,
+  "compressed_bytes": 8335556796,
+  "ratio": 0.6785,
+  "mean_exponent_entropy_bits": 2.622,
+  "mean_code_bits": 2.666,
+  "max_unit_compressed": 248167584,
+  "max_unit_raw": 361820672,
+  "seconds": 87.1
+ },
+ "units": [
+  {
+   "unit": "context_refiner.0",
+   "raw": 353925632,
+   "compressed": 238860760,
+   "ratio": 0.6749,
+   "tensors": {
+    "context_refiner.0.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6752,
+     "entropy": 2.56,
+     "code_bits": 2.613
+    },
+    "context_refiner.0.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.573,
+     "code_bits": 2.617
+    },
+    "context_refiner.0.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6748,
+     "entropy": 2.555,
+     "code_bits": 2.607
+    },
+    "context_refiner.0.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6752,
+     "entropy": 2.559,
+     "code_bits": 2.613
+    },
+    "context_refiner.0.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.553,
+     "code_bits": 2.607
+    },
+    "context_refiner.0.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.675,
+     "entropy": 2.554,
+     "code_bits": 2.613
+    },
+    "context_refiner.0.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6745,
+     "entropy": 2.555,
+     "code_bits": 2.605
+    }
+   }
+  },
+  {
+   "unit": "context_refiner.1",
+   "raw": 353925632,
+   "compressed": 238924888,
+   "ratio": 0.6751,
+   "tensors": {
+    "context_refiner.1.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6749,
+     "entropy": 2.554,
+     "code_bits": 2.608
+    },
+    "context_refiner.1.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.578,
+     "code_bits": 2.622
+    },
+    "context_refiner.1.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.552,
+     "code_bits": 2.606
+    },
+    "context_refiner.1.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6753,
+     "entropy": 2.563,
+     "code_bits": 2.615
+    },
+    "context_refiner.1.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.553,
+     "code_bits": 2.608
+    },
+    "context_refiner.1.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.566,
+     "code_bits": 2.621
+    },
+    "context_refiner.1.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6748,
+     "entropy": 2.56,
+     "code_bits": 2.609
+    }
+   }
+  },
+  {
+   "unit": "layers.0",
+   "raw": 361820672,
+   "compressed": 245576692,
+   "ratio": 0.6787,
+   "tensors": {
+    "layers.0.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6857,
+     "entropy": 2.721,
+     "code_bits": 2.769
+    },
+    "layers.0.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.581,
+     "code_bits": 2.624
+    },
+    "layers.0.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.596,
+     "code_bits": 2.632
+    },
+    "layers.0.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.675,
+     "entropy": 2.564,
+     "code_bits": 2.611
+    },
+    "layers.0.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6823,
+     "entropy": 2.689,
+     "code_bits": 2.727
+    },
+    "layers.0.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6747,
+     "entropy": 2.556,
+     "code_bits": 2.608
+    },
+    "layers.0.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6864,
+     "entropy": 2.749,
+     "code_bits": 2.795
+    },
+    "layers.0.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.58,
+     "code_bits": 2.632
+    }
+   }
+  },
+  {
+   "unit": "layers.1",
+   "raw": 361820672,
+   "compressed": 245333700,
+   "ratio": 0.6781,
+   "tensors": {
+    "layers.1.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.686,
+     "entropy": 2.734,
+     "code_bits": 2.774
+    },
+    "layers.1.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.605,
+     "code_bits": 2.644
+    },
+    "layers.1.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6789,
+     "entropy": 2.632,
+     "code_bits": 2.673
+    },
+    "layers.1.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.574,
+     "code_bits": 2.619
+    },
+    "layers.1.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.682,
+     "entropy": 2.681,
+     "code_bits": 2.722
+    },
+    "layers.1.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6746,
+     "entropy": 2.553,
+     "code_bits": 2.606
+    },
+    "layers.1.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6814,
+     "entropy": 2.682,
+     "code_bits": 2.715
+    },
+    "layers.1.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.584,
+     "code_bits": 2.639
+    }
+   }
+  },
+  {
+   "unit": "layers.2",
+   "raw": 361820672,
+   "compressed": 245178180,
+   "ratio": 0.6776,
+   "tensors": {
+    "layers.2.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.686,
+     "entropy": 2.73,
+     "code_bits": 2.773
+    },
+    "layers.2.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.573,
+     "code_bits": 2.618
+    },
+    "layers.2.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.657,
+     "code_bits": 2.696
+    },
+    "layers.2.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.572,
+     "code_bits": 2.618
+    },
+    "layers.2.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.646,
+     "code_bits": 2.686
+    },
+    "layers.2.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6752,
+     "entropy": 2.568,
+     "code_bits": 2.616
+    },
+    "layers.2.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6789,
+     "entropy": 2.643,
+     "code_bits": 2.676
+    },
+    "layers.2.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.598,
+     "code_bits": 2.651
+    }
+   }
+  },
+  {
+   "unit": "layers.3",
+   "raw": 361820672,
+   "compressed": 245251460,
+   "ratio": 0.6778,
+   "tensors": {
+    "layers.3.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6854,
+     "entropy": 2.725,
+     "code_bits": 2.764
+    },
+    "layers.3.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.591,
+     "code_bits": 2.632
+    },
+    "layers.3.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.682,
+     "entropy": 2.68,
+     "code_bits": 2.722
+    },
+    "layers.3.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.574,
+     "code_bits": 2.62
+    },
+    "layers.3.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6792,
+     "entropy": 2.641,
+     "code_bits": 2.678
+    },
+    "layers.3.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.579,
+     "code_bits": 2.623
+    },
+    "layers.3.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.624,
+     "code_bits": 2.662
+    },
+    "layers.3.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.616,
+     "code_bits": 2.663
+    }
+   }
+  },
+  {
+   "unit": "layers.4",
+   "raw": 361820672,
+   "compressed": 245032336,
+   "ratio": 0.6772,
+   "tensors": {
+    "layers.4.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6873,
+     "entropy": 2.756,
+     "code_bits": 2.795
+    },
+    "layers.4.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.576,
+     "code_bits": 2.619
+    },
+    "layers.4.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6789,
+     "entropy": 2.637,
+     "code_bits": 2.672
+    },
+    "layers.4.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.576,
+     "code_bits": 2.621
+    },
+    "layers.4.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.625,
+     "code_bits": 2.66
+    },
+    "layers.4.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.576,
+     "code_bits": 2.62
+    },
+    "layers.4.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.577,
+     "code_bits": 2.622
+    },
+    "layers.4.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6796,
+     "entropy": 2.635,
+     "code_bits": 2.686
+    }
+   }
+  },
+  {
+   "unit": "layers.5",
+   "raw": 361820672,
+   "compressed": 245085960,
+   "ratio": 0.6774,
+   "tensors": {
+    "layers.5.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6854,
+     "entropy": 2.733,
+     "code_bits": 2.764
+    },
+    "layers.5.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.605,
+     "code_bits": 2.643
+    },
+    "layers.5.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.636,
+     "code_bits": 2.67
+    },
+    "layers.5.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.594,
+     "code_bits": 2.639
+    },
+    "layers.5.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.629,
+     "code_bits": 2.665
+    },
+    "layers.5.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.586,
+     "code_bits": 2.628
+    },
+    "layers.5.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.594,
+     "code_bits": 2.637
+    },
+    "layers.5.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.678,
+     "entropy": 2.612,
+     "code_bits": 2.661
+    }
+   }
+  },
+  {
+   "unit": "layers.6",
+   "raw": 361820672,
+   "compressed": 245165672,
+   "ratio": 0.6776,
+   "tensors": {
+    "layers.6.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6862,
+     "entropy": 2.735,
+     "code_bits": 2.778
+    },
+    "layers.6.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.581,
+     "code_bits": 2.624
+    },
+    "layers.6.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6814,
+     "entropy": 2.682,
+     "code_bits": 2.712
+    },
+    "layers.6.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.579,
+     "code_bits": 2.624
+    },
+    "layers.6.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.6,
+     "code_bits": 2.64
+    },
+    "layers.6.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.572,
+     "code_bits": 2.619
+    },
+    "layers.6.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.627,
+     "code_bits": 2.673
+    },
+    "layers.6.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.602,
+     "code_bits": 2.655
+    }
+   }
+  },
+  {
+   "unit": "layers.7",
+   "raw": 361820672,
+   "compressed": 245072848,
+   "ratio": 0.6773,
+   "tensors": {
+    "layers.7.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6866,
+     "entropy": 2.737,
+     "code_bits": 2.784
+    },
+    "layers.7.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.572,
+     "code_bits": 2.618
+    },
+    "layers.7.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6799,
+     "entropy": 2.637,
+     "code_bits": 2.689
+    },
+    "layers.7.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.569,
+     "code_bits": 2.616
+    },
+    "layers.7.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.677,
+     "entropy": 2.6,
+     "code_bits": 2.642
+    },
+    "layers.7.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.572,
+     "code_bits": 2.62
+    },
+    "layers.7.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6791,
+     "entropy": 2.628,
+     "code_bits": 2.678
+    },
+    "layers.7.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.591,
+     "code_bits": 2.643
+    }
+   }
+  },
+  {
+   "unit": "layers.8",
+   "raw": 361820672,
+   "compressed": 245049836,
+   "ratio": 0.6773,
+   "tensors": {
+    "layers.8.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6862,
+     "entropy": 2.734,
+     "code_bits": 2.778
+    },
+    "layers.8.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6753,
+     "entropy": 2.571,
+     "code_bits": 2.616
+    },
+    "layers.8.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6795,
+     "entropy": 2.638,
+     "code_bits": 2.682
+    },
+    "layers.8.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.576,
+     "code_bits": 2.622
+    },
+    "layers.8.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.587,
+     "code_bits": 2.632
+    },
+    "layers.8.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.58,
+     "code_bits": 2.624
+    },
+    "layers.8.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.614,
+     "code_bits": 2.662
+    },
+    "layers.8.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.608,
+     "code_bits": 2.656
+    }
+   }
+  },
+  {
+   "unit": "layers.9",
+   "raw": 361820672,
+   "compressed": 245004788,
+   "ratio": 0.6771,
+   "tensors": {
+    "layers.9.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.573,
+     "code_bits": 2.619
+    },
+    "layers.9.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6787,
+     "entropy": 2.629,
+     "code_bits": 2.669
+    },
+    "layers.9.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.572,
+     "code_bits": 2.62
+    },
+    "layers.9.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.597,
+     "code_bits": 2.64
+    },
+    "layers.9.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.582,
+     "code_bits": 2.63
+    },
+    "layers.9.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.626,
+     "code_bits": 2.674
+    },
+    "layers.9.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.686,
+     "entropy": 2.73,
+     "code_bits": 2.774
+    },
+    "layers.9.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.583,
+     "code_bits": 2.63
+    }
+   }
+  },
+  {
+   "unit": "layers.10",
+   "raw": 361820672,
+   "compressed": 245004216,
+   "ratio": 0.6771,
+   "tensors": {
+    "layers.10.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6854,
+     "entropy": 2.72,
+     "code_bits": 2.763
+    },
+    "layers.10.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.573,
+     "code_bits": 2.62
+    },
+    "layers.10.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.613,
+     "code_bits": 2.661
+    },
+    "layers.10.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.57,
+     "code_bits": 2.617
+    },
+    "layers.10.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.602,
+     "code_bits": 2.646
+    },
+    "layers.10.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.583,
+     "code_bits": 2.631
+    },
+    "layers.10.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.624,
+     "code_bits": 2.673
+    },
+    "layers.10.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.587,
+     "code_bits": 2.633
+    }
+   }
+  },
+  {
+   "unit": "layers.11",
+   "raw": 361820672,
+   "compressed": 244981064,
+   "ratio": 0.6771,
+   "tensors": {
+    "layers.11.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6845,
+     "entropy": 2.714,
+     "code_bits": 2.75
+    },
+    "layers.11.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.572,
+     "code_bits": 2.617
+    },
+    "layers.11.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6777,
+     "entropy": 2.604,
+     "code_bits": 2.654
+    },
+    "layers.11.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.578,
+     "code_bits": 2.624
+    },
+    "layers.11.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.58,
+     "code_bits": 2.628
+    },
+    "layers.11.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.591,
+     "code_bits": 2.637
+    },
+    "layers.11.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.621,
+     "code_bits": 2.667
+    },
+    "layers.11.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.592,
+     "code_bits": 2.637
+    }
+   }
+  },
+  {
+   "unit": "layers.12",
+   "raw": 361820672,
+   "compressed": 244918800,
+   "ratio": 0.6769,
+   "tensors": {
+    "layers.12.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6839,
+     "entropy": 2.706,
+     "code_bits": 2.741
+    },
+    "layers.12.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.572,
+     "code_bits": 2.619
+    },
+    "layers.12.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6752,
+     "entropy": 2.568,
+     "code_bits": 2.613
+    },
+    "layers.12.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.572,
+     "code_bits": 2.62
+    },
+    "layers.12.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.591,
+     "code_bits": 2.637
+    },
+    "layers.12.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.594,
+     "code_bits": 2.639
+    },
+    "layers.12.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.62,
+     "code_bits": 2.664
+    },
+    "layers.12.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.595,
+     "code_bits": 2.64
+    }
+   }
+  },
+  {
+   "unit": "layers.13",
+   "raw": 361820672,
+   "compressed": 244990392,
+   "ratio": 0.6771,
+   "tensors": {
+    "layers.13.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6837,
+     "entropy": 2.706,
+     "code_bits": 2.737
+    },
+    "layers.13.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6755,
+     "entropy": 2.571,
+     "code_bits": 2.618
+    },
+    "layers.13.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.605,
+     "code_bits": 2.652
+    },
+    "layers.13.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6754,
+     "entropy": 2.568,
+     "code_bits": 2.617
+    },
+    "layers.13.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.584,
+     "code_bits": 2.631
+    },
+    "layers.13.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.6,
+     "code_bits": 2.643
+    },
+    "layers.13.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.619,
+     "code_bits": 2.662
+    },
+    "layers.13.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.597,
+     "code_bits": 2.641
+    }
+   }
+  },
+  {
+   "unit": "layers.14",
+   "raw": 361820672,
+   "compressed": 244940260,
+   "ratio": 0.677,
+   "tensors": {
+    "layers.14.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6839,
+     "entropy": 2.717,
+     "code_bits": 2.741
+    },
+    "layers.14.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.573,
+     "code_bits": 2.62
+    },
+    "layers.14.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.582,
+     "code_bits": 2.633
+    },
+    "layers.14.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.571,
+     "code_bits": 2.62
+    },
+    "layers.14.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.579,
+     "code_bits": 2.628
+    },
+    "layers.14.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.601,
+     "code_bits": 2.643
+    },
+    "layers.14.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.616,
+     "code_bits": 2.659
+    },
+    "layers.14.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.595,
+     "code_bits": 2.64
+    }
+   }
+  },
+  {
+   "unit": "layers.15",
+   "raw": 361820672,
+   "compressed": 244858092,
+   "ratio": 0.6767,
+   "tensors": {
+    "layers.15.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6836,
+     "entropy": 2.712,
+     "code_bits": 2.735
+    },
+    "layers.15.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.58,
+     "code_bits": 2.625
+    },
+    "layers.15.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.579,
+     "code_bits": 2.629
+    },
+    "layers.15.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.579,
+     "code_bits": 2.625
+    },
+    "layers.15.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.578,
+     "code_bits": 2.627
+    },
+    "layers.15.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.596,
+     "code_bits": 2.639
+    },
+    "layers.15.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.603,
+     "code_bits": 2.65
+    },
+    "layers.15.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.589,
+     "code_bits": 2.635
+    }
+   }
+  },
+  {
+   "unit": "layers.16",
+   "raw": 361820672,
+   "compressed": 245177580,
+   "ratio": 0.6776,
+   "tensors": {
+    "layers.16.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6837,
+     "entropy": 2.714,
+     "code_bits": 2.737
+    },
+    "layers.16.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.587,
+     "code_bits": 2.63
+    },
+    "layers.16.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.631,
+     "code_bits": 2.671
+    },
+    "layers.16.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6773,
+     "entropy": 2.603,
+     "code_bits": 2.646
+    },
+    "layers.16.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.677,
+     "entropy": 2.596,
+     "code_bits": 2.643
+    },
+    "layers.16.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.607,
+     "code_bits": 2.648
+    },
+    "layers.16.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6783,
+     "entropy": 2.623,
+     "code_bits": 2.665
+    },
+    "layers.16.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.602,
+     "code_bits": 2.644
+    }
+   }
+  },
+  {
+   "unit": "layers.17",
+   "raw": 361820672,
+   "compressed": 244950516,
+   "ratio": 0.677,
+   "tensors": {
+    "layers.17.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6825,
+     "entropy": 2.692,
+     "code_bits": 2.718
+    },
+    "layers.17.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.589,
+     "code_bits": 2.633
+    },
+    "layers.17.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.582,
+     "code_bits": 2.638
+    },
+    "layers.17.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.582,
+     "code_bits": 2.627
+    },
+    "layers.17.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.676,
+     "entropy": 2.579,
+     "code_bits": 2.627
+    },
+    "layers.17.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.597,
+     "code_bits": 2.641
+    },
+    "layers.17.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.678,
+     "entropy": 2.616,
+     "code_bits": 2.66
+    },
+    "layers.17.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.592,
+     "code_bits": 2.637
+    }
+   }
+  },
+  {
+   "unit": "layers.18",
+   "raw": 361820672,
+   "compressed": 244987928,
+   "ratio": 0.6771,
+   "tensors": {
+    "layers.18.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6828,
+     "entropy": 2.695,
+     "code_bits": 2.723
+    },
+    "layers.18.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.595,
+     "code_bits": 2.638
+    },
+    "layers.18.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.593,
+     "code_bits": 2.646
+    },
+    "layers.18.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6764,
+     "entropy": 2.59,
+     "code_bits": 2.633
+    },
+    "layers.18.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6759,
+     "entropy": 2.577,
+     "code_bits": 2.625
+    },
+    "layers.18.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.595,
+     "code_bits": 2.639
+    },
+    "layers.18.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.624,
+     "code_bits": 2.668
+    },
+    "layers.18.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.585,
+     "code_bits": 2.631
+    }
+   }
+  },
+  {
+   "unit": "layers.19",
+   "raw": 361820672,
+   "compressed": 245094360,
+   "ratio": 0.6774,
+   "tensors": {
+    "layers.19.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6828,
+     "entropy": 2.691,
+     "code_bits": 2.723
+    },
+    "layers.19.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.598,
+     "code_bits": 2.64
+    },
+    "layers.19.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.678,
+     "entropy": 2.613,
+     "code_bits": 2.658
+    },
+    "layers.19.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.596,
+     "code_bits": 2.64
+    },
+    "layers.19.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.676,
+     "entropy": 2.579,
+     "code_bits": 2.626
+    },
+    "layers.19.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.599,
+     "code_bits": 2.643
+    },
+    "layers.19.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.679,
+     "entropy": 2.632,
+     "code_bits": 2.678
+    },
+    "layers.19.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6762,
+     "entropy": 2.585,
+     "code_bits": 2.631
+    }
+   }
+  },
+  {
+   "unit": "layers.20",
+   "raw": 361820672,
+   "compressed": 245034792,
+   "ratio": 0.6772,
+   "tensors": {
+    "layers.20.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.684,
+     "entropy": 2.707,
+     "code_bits": 2.742
+    },
+    "layers.20.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6769,
+     "entropy": 2.599,
+     "code_bits": 2.641
+    },
+    "layers.20.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.585,
+     "code_bits": 2.635
+    },
+    "layers.20.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6765,
+     "entropy": 2.593,
+     "code_bits": 2.635
+    },
+    "layers.20.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6761,
+     "entropy": 2.581,
+     "code_bits": 2.628
+    },
+    "layers.20.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.598,
+     "code_bits": 2.641
+    },
+    "layers.20.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.679,
+     "entropy": 2.631,
+     "code_bits": 2.677
+    },
+    "layers.20.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.676,
+     "entropy": 2.582,
+     "code_bits": 2.629
+    }
+   }
+  },
+  {
+   "unit": "layers.21",
+   "raw": 361820672,
+   "compressed": 245062288,
+   "ratio": 0.6773,
+   "tensors": {
+    "layers.21.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6869,
+     "entropy": 2.753,
+     "code_bits": 2.788
+    },
+    "layers.21.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.609,
+     "code_bits": 2.649
+    },
+    "layers.21.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6768,
+     "entropy": 2.594,
+     "code_bits": 2.639
+    },
+    "layers.21.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.588,
+     "code_bits": 2.632
+    },
+    "layers.21.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.572,
+     "code_bits": 2.622
+    },
+    "layers.21.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6774,
+     "entropy": 2.61,
+     "code_bits": 2.652
+    },
+    "layers.21.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.619,
+     "code_bits": 2.662
+    },
+    "layers.21.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6763,
+     "entropy": 2.588,
+     "code_bits": 2.633
+    }
+   }
+  },
+  {
+   "unit": "layers.22",
+   "raw": 361820672,
+   "compressed": 245116884,
+   "ratio": 0.6775,
+   "tensors": {
+    "layers.22.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6887,
+     "entropy": 2.778,
+     "code_bits": 2.818
+    },
+    "layers.22.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.613,
+     "code_bits": 2.652
+    },
+    "layers.22.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.581,
+     "code_bits": 2.624
+    },
+    "layers.22.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.677,
+     "entropy": 2.601,
+     "code_bits": 2.642
+    },
+    "layers.22.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6757,
+     "entropy": 2.574,
+     "code_bits": 2.621
+    },
+    "layers.22.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.627,
+     "code_bits": 2.666
+    },
+    "layers.22.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.677,
+     "entropy": 2.604,
+     "code_bits": 2.645
+    },
+    "layers.22.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.677,
+     "entropy": 2.603,
+     "code_bits": 2.645
+    }
+   }
+  },
+  {
+   "unit": "layers.23",
+   "raw": 361820672,
+   "compressed": 245396372,
+   "ratio": 0.6782,
+   "tensors": {
+    "layers.23.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.612,
+     "code_bits": 2.65
+    },
+    "layers.23.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6767,
+     "entropy": 2.596,
+     "code_bits": 2.636
+    },
+    "layers.23.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6772,
+     "entropy": 2.605,
+     "code_bits": 2.645
+    },
+    "layers.23.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.591,
+     "code_bits": 2.635
+    },
+    "layers.23.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6796,
+     "entropy": 2.649,
+     "code_bits": 2.686
+    },
+    "layers.23.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6911,
+     "entropy": 2.817,
+     "code_bits": 2.855
+    },
+    "layers.23.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.614,
+     "code_bits": 2.653
+    },
+    "layers.23.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.621,
+     "code_bits": 2.66
+    }
+   }
+  },
+  {
+   "unit": "layers.24",
+   "raw": 361820672,
+   "compressed": 245643184,
+   "ratio": 0.6789,
+   "tensors": {
+    "layers.24.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6942,
+     "entropy": 2.864,
+     "code_bits": 2.906
+    },
+    "layers.24.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.619,
+     "code_bits": 2.657
+    },
+    "layers.24.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6775,
+     "entropy": 2.613,
+     "code_bits": 2.651
+    },
+    "layers.24.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6776,
+     "entropy": 2.611,
+     "code_bits": 2.651
+    },
+    "layers.24.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.593,
+     "code_bits": 2.636
+    },
+    "layers.24.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.665,
+     "code_bits": 2.7
+    },
+    "layers.24.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6785,
+     "entropy": 2.63,
+     "code_bits": 2.669
+    },
+    "layers.24.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.628,
+     "code_bits": 2.665
+    }
+   }
+  },
+  {
+   "unit": "layers.25",
+   "raw": 361820672,
+   "compressed": 246147160,
+   "ratio": 0.6803,
+   "tensors": {
+    "layers.25.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6983,
+     "entropy": 2.932,
+     "code_bits": 2.971
+    },
+    "layers.25.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6779,
+     "entropy": 2.619,
+     "code_bits": 2.657
+    },
+    "layers.25.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.659,
+     "code_bits": 2.698
+    },
+    "layers.25.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.678,
+     "entropy": 2.62,
+     "code_bits": 2.659
+    },
+    "layers.25.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6778,
+     "entropy": 2.618,
+     "code_bits": 2.655
+    },
+    "layers.25.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.666,
+     "code_bits": 2.701
+    },
+    "layers.25.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6822,
+     "entropy": 2.686,
+     "code_bits": 2.729
+    },
+    "layers.25.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6787,
+     "entropy": 2.636,
+     "code_bits": 2.672
+    }
+   }
+  },
+  {
+   "unit": "layers.26",
+   "raw": 361820672,
+   "compressed": 246673264,
+   "ratio": 0.6818,
+   "tensors": {
+    "layers.26.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.7037,
+     "entropy": 3.001,
+     "code_bits": 3.057
+    },
+    "layers.26.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6786,
+     "entropy": 2.632,
+     "code_bits": 2.668
+    },
+    "layers.26.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6829,
+     "entropy": 2.7,
+     "code_bits": 2.736
+    },
+    "layers.26.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.678,
+     "entropy": 2.621,
+     "code_bits": 2.659
+    },
+    "layers.26.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.624,
+     "code_bits": 2.661
+    },
+    "layers.26.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6804,
+     "entropy": 2.663,
+     "code_bits": 2.699
+    },
+    "layers.26.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6877,
+     "entropy": 2.763,
+     "code_bits": 2.816
+    },
+    "layers.26.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.627,
+     "code_bits": 2.664
+    }
+   }
+  },
+  {
+   "unit": "layers.27",
+   "raw": 361820672,
+   "compressed": 247498688,
+   "ratio": 0.684,
+   "tensors": {
+    "layers.27.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.7109,
+     "entropy": 3.117,
+     "code_bits": 3.172
+    },
+    "layers.27.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6794,
+     "entropy": 2.641,
+     "code_bits": 2.681
+    },
+    "layers.27.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6882,
+     "entropy": 2.771,
+     "code_bits": 2.821
+    },
+    "layers.27.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.679,
+     "entropy": 2.638,
+     "code_bits": 2.674
+    },
+    "layers.27.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.625,
+     "code_bits": 2.66
+    },
+    "layers.27.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6805,
+     "entropy": 2.662,
+     "code_bits": 2.701
+    },
+    "layers.27.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6947,
+     "entropy": 2.877,
+     "code_bits": 2.928
+    },
+    "layers.27.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6782,
+     "entropy": 2.628,
+     "code_bits": 2.664
+    }
+   }
+  },
+  {
+   "unit": "layers.28",
+   "raw": 361820672,
+   "compressed": 248167584,
+   "ratio": 0.6859,
+   "tensors": {
+    "layers.28.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.7196,
+     "entropy": 3.272,
+     "code_bits": 3.311
+    },
+    "layers.28.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.647,
+     "code_bits": 2.685
+    },
+    "layers.28.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6929,
+     "entropy": 2.84,
+     "code_bits": 2.896
+    },
+    "layers.28.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6794,
+     "entropy": 2.645,
+     "code_bits": 2.681
+    },
+    "layers.28.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6784,
+     "entropy": 2.629,
+     "code_bits": 2.664
+    },
+    "layers.28.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6808,
+     "entropy": 2.662,
+     "code_bits": 2.705
+    },
+    "layers.28.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.7001,
+     "entropy": 2.955,
+     "code_bits": 3.015
+    },
+    "layers.28.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6781,
+     "entropy": 2.627,
+     "code_bits": 2.663
+    }
+   }
+  },
+  {
+   "unit": "layers.29",
+   "raw": 361820672,
+   "compressed": 247609188,
+   "ratio": 0.6843,
+   "tensors": {
+    "layers.29.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.7154,
+     "entropy": 3.188,
+     "code_bits": 3.245
+    },
+    "layers.29.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6863,
+     "entropy": 2.744,
+     "code_bits": 2.79
+    },
+    "layers.29.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6936,
+     "entropy": 2.865,
+     "code_bits": 2.908
+    },
+    "layers.29.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6836,
+     "entropy": 2.719,
+     "code_bits": 2.747
+    },
+    "layers.29.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6797,
+     "entropy": 2.652,
+     "code_bits": 2.685
+    },
+    "layers.29.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.681,
+     "entropy": 2.667,
+     "code_bits": 2.709
+    },
+    "layers.29.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6878,
+     "entropy": 2.786,
+     "code_bits": 2.817
+    },
+    "layers.29.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.637,
+     "code_bits": 2.673
+    }
+   }
+  },
+  {
+   "unit": "noise_refiner.0",
+   "raw": 361820672,
+   "compressed": 245810996,
+   "ratio": 0.6794,
+   "tensors": {
+    "noise_refiner.0.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.685,
+     "entropy": 2.732,
+     "code_bits": 2.757
+    },
+    "noise_refiner.0.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6758,
+     "entropy": 2.578,
+     "code_bits": 2.623
+    },
+    "noise_refiner.0.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6815,
+     "entropy": 2.681,
+     "code_bits": 2.714
+    },
+    "noise_refiner.0.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6771,
+     "entropy": 2.603,
+     "code_bits": 2.643
+    },
+    "noise_refiner.0.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6766,
+     "entropy": 2.593,
+     "code_bits": 2.636
+    },
+    "noise_refiner.0.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6741,
+     "entropy": 2.554,
+     "code_bits": 2.598
+    },
+    "noise_refiner.0.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6746,
+     "entropy": 2.563,
+     "code_bits": 2.607
+    },
+    "noise_refiner.0.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.691,
+     "entropy": 2.827,
+     "code_bits": 2.869
+    }
+   }
+  },
+  {
+   "unit": "noise_refiner.1",
+   "raw": 361820672,
+   "compressed": 247956068,
+   "ratio": 0.6853,
+   "tensors": {
+    "noise_refiner.1.adaLN_modulation.0.weight": {
+     "shape": [
+      15360,
+      256
+     ],
+     "ratio": 0.6883,
+     "entropy": 2.787,
+     "code_bits": 2.811
+    },
+    "noise_refiner.1.attention.to_k.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6917,
+     "entropy": 2.834,
+     "code_bits": 2.877
+    },
+    "noise_refiner.1.attention.to_out.0.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6858,
+     "entropy": 2.747,
+     "code_bits": 2.783
+    },
+    "noise_refiner.1.attention.to_q.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6852,
+     "entropy": 2.729,
+     "code_bits": 2.773
+    },
+    "noise_refiner.1.attention.to_v.weight": {
+     "shape": [
+      3840,
+      3840
+     ],
+     "ratio": 0.6849,
+     "entropy": 2.737,
+     "code_bits": 2.768
+    },
+    "noise_refiner.1.feed_forward.w1.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6756,
+     "entropy": 2.58,
+     "code_bits": 2.622
+    },
+    "noise_refiner.1.feed_forward.w2.weight": {
+     "shape": [
+      3840,
+      10240
+     ],
+     "ratio": 0.6788,
+     "entropy": 2.634,
+     "code_bits": 2.674
+    },
+    "noise_refiner.1.feed_forward.w3.weight": {
+     "shape": [
+      10240,
+      3840
+     ],
+     "ratio": 0.6986,
+     "entropy": 2.961,
+     "code_bits": 2.99
+    }
+   }
+  }
+ ]
+}

@@ -16,7 +16,7 @@ The compute code is that of diffusers and transformers, unmodified: `ZImagePipel
 - **Sequential phases.** There is one phase at a time in VRAM: text encoder, then DiT, then VAE decoder. At the end of each phase the memory is released.
 - **DiT.**
   - The non-block weights always stay in VRAM (embedder, adaLN, final layer; about 0.1 GB).
-  - As many blocks stay resident as fit in the budget, that is 9 at 1024² and 10 at 512². The budget accounts for 3 streaming slots and a reserve for the activations proportional to the tokens.
+  - As many blocks stay resident as fit in the budget, that is 9 at 1024² and 10 at 512². The budget accounts for 3 streaming slots and a reserve for the activations proportional to the tokens. With a RAM budget the planner may take 2 or 1 slot instead, for one or two more resident blocks, where that is faster ([budget.md](budget.md#streaming-slots)).
   - The resident blocks are spread along the network, so the reads of the others overlap with their compute.
   - The other blocks pass through the slots at every step.
 
@@ -82,9 +82,9 @@ On the laptop the speed of the SSD will determine how much this limit matters.
 
 ## What is left for Phase 3
 
-- **Weight cache in RAM.** The `--ram-cache-gib` option already exists, but it is not measured yet. A cache of about 6–8 GB would take most of the blocks off the disk at every step, at zero cost to equivalence.
-- **Prompt cache.** The embeddings can be reused when the prompt is identical.
-- **Other optimizations:** number of slots, order of the residents, CUDA graphs.
+- **Weight cache in RAM** (done: measured in [tuning.md](tuning.md#weight-cache-sweep-8-prompts-all-different), and sized by the planner from the RAM budget, [budget.md](budget.md)). A cache of about 6–8 GB takes most of the blocks off the disk at every step, at zero cost to equivalence.
+- **Prompt cache** (done: [tuning.md](tuning.md#prompt-cache)). The embeddings are reused when the prompt is identical.
+- **Other optimizations:** number of slots (done: the planner chooses 1 to 3, [budget.md](budget.md#streaming-slots)), order of the residents, CUDA graphs.
 - **Measurement campaign** with RSS as the threshold.
 - **Test on the laptop.** On the laptop the GPU has 30 SMs instead of 28, so equivalence was checked again against the original run on the laptop itself: identical ([references.md](references.md#the-original-on-the-laptop)).
 
@@ -100,5 +100,6 @@ The runtime options are:
 - `--vram-budget-gib` (default 5.5);
 - `--io direct|buffered`;
 - `--ram-cache-gib`;
-- `--slots`;
+- `--slots` (the text encoder's, and the transformer's unless `--dit-slots` or the planner says otherwise);
+- `--dit-slots`;
 - `--resident`.

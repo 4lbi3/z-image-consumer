@@ -12,7 +12,7 @@ Point 2 of the plan: from the two sliders, VRAM and RAM, to a concrete runtime c
 
 And returns:
 
-- the configuration: blocks resident in VRAM, streaming slots, size of the RAM cache and which units it holds;
+- the configuration: blocks resident in VRAM, streaming slots of the transformer (1 to 3, see [Streaming slots](#streaming-slots)), size of the RAM cache and which units it holds;
 - the predicted VRAM and RAM peaks, including the part of the exact decode that goes to RAM;
 - the predicted time, split into encode, loading of the resident blocks, denoise (first step and steady-state step) and decode;
 - if the request does not fit in the budget, the reason and the minimum needed.
@@ -39,9 +39,13 @@ With `--table` it prints the VRAM × RAM grid of times for one resolution: this 
 
 The denoise is a chain: a thread reads the units from disk (or takes them from the cache) into two pinned buffers, a copy stream moves them into the GPU slots, the compute stream runs the blocks in order. The planner **simulates it event by event** (`budget.simulate`), with the same waits as the runtime:
 
+- the reader takes a slot only once the Python thread has released the slot's previous unit (its forward hook, right after launching it);
 - a copy into a slot waits until compute has finished with the previous unit of that slot;
 - a disk read waits until its pinned buffer has been copied;
-- the compute of a block waits for its copy.
+- the compute of a block waits for its copy;
+- the Python thread runs ahead of the GPU, except where it waits for it: from the second step on, the context refiners compare their inputs bit for bit before reusing their output (a synchronization), and launching a block takes it about 2.6 ms.
+
+The last two rules came with the slot study below: without them the simulation let the reader run ahead whatever the number of slots, and predicted one slot 5–6% faster than it is.
 
 A simple formula, "the maximum of compute and disk", is not enough: with 3 slots the reader cannot get more than a few units ahead, and when the cache serves many blocks in a row the disk sits idle and then becomes the bottleneck. The old adaptive estimator used exactly that formula and underestimated the wait.
 
@@ -56,6 +60,64 @@ The inputs of the simulation:
 | VAE decode in VRAM, `c + a·Mpixel + b·Mpixel²` | calibration |
 | Fixed costs: per step (embedder, final layer, scheduler), first step (the GPU clocks back up), outside the phases | calibration, with a real 512² image |
 | Process RAM without cache | calibration |
+| Launch of one block by the Python thread (`launch_s`) | 2.6 ms, measured once on the VAST (acquire to release of a slot); not calibrated |
+| GPU decode of the compressed weights (`decode_Bps`), and how much a decode beside a block delays it (`decode_contention`) | calibration (`tools/calibrate.py`, or `--lossless-only` to add it to a profile); 0.7, measured once on the VAST |
+
+## Streaming slots
+
+Work of December 6, 2026, on the `exp/slots` branch. The transformer used to stream through 3 slots, and fewer only when 3 did not fit. A slot is one DiT block (345 MiB), so a slot fewer is a resident block more: one block fewer to stream at every step, but the reader can get one unit less ahead of compute. The planner now tries 3, 2 and 1 slot under the same VRAM budget, and takes fewer only when they are predicted faster by more than 2% + 0.2 s (`SLOT_MARGIN`). It never gives the activations less: the cap, the reserve and the margins are those of `transformer_layout`. The runtime applies the choice before each image (`ConsumerRuntime.configure_slots`; `Engine` and `capture.py --ram-gib` do it). The text encoder keeps its 3 slots: its phase has the whole VRAM.
+
+**The study** ([`tools/slot_study.py`](../tools/slot_study.py), [study.txt](evidence/slots/study.txt)). Every budget from 2.5 to 5.8 GiB of VRAM, RAM from 4 to 16 GiB, 512² to 2048², prompt new or cached, with the laptop and the VAST profiles. The planner's choice against 3 slots:
+
+| | 512² | 1024² | 1536² | 2048² |
+|---|---|---|---|---|
+| Laptop | up to −7.1% (2 slots in 65 budgets, 1 in 20 of 168) | up to −3.4% | 0 | 0 |
+| VAST | up to −5.0% | 0 | 0 | 0 |
+
+At 1536² and 2048² a slot fewer is never faster: the step is compute-bound, and a slot fewer is a copy that no longer overlaps compute. Where the planner "chooses" fewer slots there, 3 did not fit. Fewer slots pay where the disk is the limit: 512² with little RAM for the cache, and 1024² on the laptop with little RAM.
+
+**One staging buffer instead of two** gives its 345 MiB of RAM to the cache, but the disk then waits for every copy. It is never more than 1.1% faster than the best configuration with two, in either profile, so the runtime keeps two and the planner does not choose them (`plan(staging=...)` is there for the study).
+
+**Measured on the VAST** under the laptop's limits (5.5 GiB of VRAM or less, `O_DIRECT`), every slot count forced with `capture.py --dit-slots`, three 512² images or two 1024² images per process; the first image of a process fills the cache, so the table compares the others ([m2-production-timing.txt](evidence/slots/m2-production-timing.txt)). Change of the total against 3 slots, measured (predicted by the model):
+
+| VRAM / RAM, size | 2 slots | 1 slot | Planner |
+|---|---|---|---|
+| 5.5 / 4 GiB, 512² | −3.3% (−3.1%) | −4.7% (−4.6%) | 2 |
+| 5.5 / 6 GiB, 512² | −3.6% (−3.4%) | −2.7% (−2.4%) | 2 |
+| 4.5 / 8 GiB, 512² | −4.1% (−3.8%) | +9.6% (+6.8%) | 2 |
+| 5.5 / 12 GiB, 512² | +3.0% (+2.9%) | +24.9% (+23.6%) | 3 |
+| 5.5 / 8 GiB, 1024² | +0.4% (+0.5%) | +9.2% (+9.6%) | 3 |
+
+- **The gain is real and small:** 3–5% of the total at 512² with little RAM on the VAST; the model predicts up to 7% on the laptop, whose disk is slower. In every case the planner takes the fastest count or, at 5.5/4, one 1.4% slower than it (inside the margin).
+- **Bits:** all 70 images (forced counts, 512² and 1024²) and the 4 of a process where the planner chose 3, 3, 2 and 3 slots image by image are identical to the original: every tensor recorded and the PNG ([compare.txt](evidence/slots/compare.txt)).
+- **What the first measurement got wrong.** The first matrix ([m1-capture-timing.txt](evidence/slots/m1-capture-timing.txt)) ran with `capture.py`'s tensor hashes. Each hash copies a tensor to the CPU, so the Python thread waits for the GPU: 34 times in the first step (the block outputs) and 4 times in every step. While it waits the reader stops once its free slots are full, so in those runs fewer slots lost more than they lose in `Engine.generate`, which hashes nothing during the denoise. A trace of the synchronizations ([trace-syncs.txt](evidence/slots/trace-syncs.txt)) found them, and the one the runtime itself has (the context refiners' check). `capture.py --no-step-hashes` now times the denoise as the engine runs it; the image, the initial latents, the text encoder and the decode are still recorded.
+- **The model on the earlier images.** Replayed on the 81 exact-mode VAST images of `tools/model_check.py` with a fixed decode, the new rules leave the step as it was: median error +1.3%, 90th percentile 2.7% (2.8% before).
+- **The first step.** `step0_extra_s` was calibrated with `capture.py`'s hashes, which make the first step wait for the GPU 34 times. Measured without them, the first 512² step on the VAST is about 0.8 s shorter, and the model overestimates the total of those runs by 2–6% for the first image of a process and 4–13% for the next ones ([m2 log](evidence/slots/m2-production-timing.txt)). It applies to every slot count and does not change the choice; calibrating it again is left open.
+- **Known gap.** The single-slot 2048² on the laptop, 21–25% slower than predicted in performance mode's matrix ([performance.md](performance.md#on-the-laptop)), was measured with `capture.py` and its hashes (`tools/perf_matrix.sh`) at the VRAM minimum; the model now counts the synchronizations of the runtime, not those of the harness. It was not measured again (the laptop is not used for GPU runs during this work).
+
+Reproduce: `python tools/slot_study.py --machine laptop=PROFILE --machine vast=PROFILE`; on the VAST, `capture.py ... --ram-gib R --machine PROFILE --dit-slots N --no-step-hashes`, then `python tools/slot_report.py --snapshot models/Z-Image-Turbo --machine PROFILE runs/...`.
+
+## Compressed weights
+
+When the compressed copy of the transformer is on disk (`tools/convert_lossless.py`, [compression.md](compression.md)), the planner plans each image with both weights and takes the faster: both give the original's bits, so the choice has no price but time, in the exact mode as in the performance mode (`plan(lossless=...)`; `Engine` and `capture.py --lossless-dir` pass it). What changes for a compressed unit:
+
+- **Bytes**: it is read and copied as its file bytes, two thirds of the bf16 ones; the RAM cache holds that many more blocks.
+- **Decode**: after its copy, on the copy stream, the GPU decodes it into the bf16 bytes (`Machine.lossless_seconds`: its bf16 bytes at `decode_Bps`). The next copy waits for it, and a block computing beside it is delayed by `decode_contention` of the time they overlap. A resident block is decoded once, when it is loaded. In a group the decode is paid once per load, for all the images.
+- **Slots**: a streaming slot holds the block and, at its end, the compressed parts it is decoded from (`Item.slot_bytes`, the same rule as `streaming.Unit`): about 52 MiB more per slot, charged for every slot asked for, as the runtime charges it. One slot fewer of VRAM can be a resident block fewer.
+- **Switching** to the other weights rebuilds the runtime and empties its caches: `loaded` prices it as for the FP8 weights, so the planner switches only when the gain pays for it. In `plan_group` the groups after the first find the first one's weights.
+
+The result: where the disk or the PCIe link is the limit (512², little RAM) the compressed weights win, up to a third of the time; where compute is (1024², a group of 512² images on the VAST), the decode costs a little and the bf16 weights win. The VAST check is in [compression.md](compression.md#the-planners-choice).
+
+**On the laptop** ([compression.md](compression.md#on-the-laptop)) the decode measured 87 GB/s (`calibrate.py --lossless-only`), close to the 90 GB/s assumed. Warm seconds per image at 5.5 GiB of VRAM, measured (predicted):
+
+| Size, RAM, group | bf16 | Compressed |
+|---|---:|---:|
+| 512², 6 GiB, 1 | 31.8 (22.7) | 17.4 (15.8) |
+| 512², 6 GiB, 4 | 9.68 (8.38) | 7.86 (8.13) |
+| 1024², 8 GiB, 1 | 33.1–35.5 (30.3) | 31.8 (28.9) |
+| 1024², 8 GiB, 2 | 28.0–30.1 (27.2) | 28.4–31.5 (27.3) |
+
+The planner's choice was right in all four configurations, but the bf16 time at 512² is 40% too low. There the runtime read the bf16 blocks at about 1.55 GB/s against the profile's 2.39, and the compressed blocks at 2.2 GB/s. The cause is in the files, not in the model: the bf16 files are stored in thousands of 0.3 MiB pieces on that disk. With a sequential copy of the transformer the same image took 23.2 s against 22.7 predicted; the original took 28.5–28.7 s that hour. After the files were rewritten in place: 22.45 s ([disk-read.md](disk-read.md#the-laptop-after-the-fix)). The 1024² runs drifted by 7% over the session.
 
 ## Verification on the VAST
 

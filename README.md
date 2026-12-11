@@ -1,23 +1,59 @@
 # z-image-consumer
 
-Run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (6B parameters, bf16) on consumer NVIDIA GPUs with **6 GB of VRAM**, streaming the weights from the SSD, and get **the same bits as the original pipeline**.
+**Z-Image-Turbo, a 6-billion-parameter image model, on a 6 GB laptop GPU.** The same image as the original pipeline, bit for bit, or a 1024² image in about 15 seconds.
 
-> Version 0.1.0, December 2026. The exact mode, the performance mode and the VRAM/RAM budget planner work and are verified, on the target laptop against the original run on the same card. A command line and a local web UI drive them.
+<table>
+<tr><td width="25%"><img src="docs/images/gallery-20261208-052148-42.jpg" width="100%" alt="A hummingbird beside a red trumpet flower"></td><td width="25%"><img src="docs/images/gallery-20261208-052210-42.jpg" width="100%" alt="A Mediterranean hillside street at golden hour"></td><td width="25%"><img src="docs/images/gallery-20261208-052231-42.jpg" width="100%" alt="A small robot barista making latte art"></td><td width="25%"><img src="docs/images/gallery-20261208-052253-42.jpg" width="100%" alt="A misty pine forest with a cabin by a lake"></td></tr>
+</table>
+<sub>Made on a laptop with an RTX 3060 Laptop GPU (6 GB), in the performance mode (ConvRot, step 7 reused, FP8 text encoder), 1024², with a budget of 4 GiB of VRAM and 6 GiB of RAM: 14.8–15.1 s each, from the request to the PNG. More in the <a href="#gallery">gallery</a>.</sub>
+
+[Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)'s transformer alone is 12.3 GB in bf16: it does not fit a 6 GB card, and leaves no room on a 12 GB one. z-image-consumer streams it from the SSD, block by block, while the GPU computes, and lets you choose what you want from it:
+
+| | **Exact mode** | **Performance mode** |
+|---|---|---|
+| The image | The original pipeline's, **bit for bit**, on the same GPU (checked on RTX 3060s) | A close variant (25.5 dB from the exact image, mean of 8 test images), labelled *Approximate* |
+| 1024² on the 6 GB laptop | 32–37 s, **nearly 6× faster** than the original with diffusers' offload to disk (37 s against 213 s) | **about 15 s** (up to 19 s in long runs) |
+| Models to download | 32.8 GB | 14.4 GB |
+
+**You decide how much memory it may take.** Pick a preset, or move two sliders for VRAM and RAM. Before anything runs, the planner shows how it will fit and how long it should take; a request that cannot fit is refused before it starts, with the least it needs. In the exact mode a tight budget costs time, never bits.
+
+**No terminal on Windows.** Download the zip, double-click `install.bat`, then `start.bat`: the page opens in the browser, and its Models panel downloads only the mode you want (the performance mode also installs Triton there, then asks for a restart) ([installation](#installation)).
+
+**Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels, to compare with a run of the original. The figures below come with their measurements and logs in [docs/evidence](docs/evidence/).
+
+> Version 0.2.0, December 2026: ConvRot's int8 transformer and the step cache make the performance mode about twice as fast as 0.1.0's, a model manager downloads per mode, and lossless DF11 weights and groups of images (command line) join the exact mode. What changed: [release notes](docs/release-notes-0.2.0.md); what it does not do yet: [known limits](docs/release-notes-0.2.0.md#known-limits).
+
+## Highlights, in detail
+
+Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of RAM, on Windows 11.
+
+- **Bit-exact on a 6 GB card.** The exact mode gives the original diffusers pipeline's image bit for bit on the same GPU: 109 intermediate tensors, the pixels and the PNG file are identical ([how](#how-exact-is-verified)). It is also **5–7 times faster** than the original run with diffusers' own offload: 37 s instead of 213 s for a 1024² image.
+- **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps:
+  - a 1024² image takes about 15 s on the laptop with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact, and 12–13 s on a desktop RTX 3060. In a long run on the laptop it slowed to about 19 s, a slowdown not yet isolated that fits a hot GPU's lower clocks;
+  - the image stays a close variant of the exact one, 25.5 dB on average, closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles));
+  - one compiled graph serves every size and every prompt up to 512 tokens. It is compiled once, while the performance mode installs (about 47 s on the laptop); after that no image compiles. The server warms it up as it starts (about 4 s), so the first image takes 18.0 s against 15.1 s for the next ones ([warm-up](docs/evidence/warm-up/README.md)).
+- **You set the budget; the planner keeps to it.** Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks ([budget](docs/budget.md)):
+  - **time:** how close it comes depends on the run ([performance](docs/performance.md#how-close-the-planned-time-comes)). With prompts of 15 to 500 tokens, warm images took a median 4% less than planned on the VAST (58 images) and 18% more on the laptop (41 images, in runs that slowed down as they went);
+  - **RAM:** every image of the sequences measured after the release's held-memory changes (the laptop and the VAST at 5.5 / 8 and 4 / 6 GiB, the server's four 1024² images at 4 / 6) peaked within its budget, as the process's working set on Windows ([what the figures measure](docs/performance.md#host-ram-what-the-figures-measure), [ram-peak](docs/evidence/ram-peak/README.md)).
+- **No silent loss of quality.** The exact mode never trades bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
+- **Models that download themselves.** The page's Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
+- **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
+- **Tested against its own past bugs.** About 790 tests run on the CPU, and 362 negative controls (355 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
 
 ## What it does
 
-The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf16, 8 steps, guidance 0). Its bf16 transformer alone is 12.3 GB, so it does not fit a 6 GB card, or even a 12 GB one. z-image-consumer runs the same pipeline with its own runtime underneath:
+The reference is the unmodified diffusers `ZImagePipeline` (diffusers 0.43.0, bf16, 8 steps, guidance 0). Its bf16 transformer alone is 12.3 GB, so it does not fit a 6 GB card, and leaves no room on a 12 GB one. z-image-consumer runs the same pipeline with its own runtime underneath:
 
 - **Weights streamed from the checkpoint files.** A loader thread reads each transformer block from disk into pinned RAM, then copies it to the GPU on a separate CUDA stream while the previous block computes.
 - **Exact caches.** An optional pinned RAM cache keeps chosen blocks to skip the disk. A prompt cache keeps text encoder outputs.
 - **A planned exact VAE decode.** The decoder runs op by op with the same kernels. Before each op the decoder places its tensors: cuDNN's workspace stays in VRAM when it fits, and goes to mapped host RAM when even alone it does not (slower, still exact). This gives bit-identical full-frame decodes at any resolution, even with a fraction of the VRAM the decoder normally needs.
 - **A budget planner.** You give a VRAM budget and a RAM budget. The planner chooses the configuration and predicts memory peaks and time before anything runs, from a profile of your machine measured by `tools/calibrate.py`.
-- **A command line and a local web UI.** Two sliders for the budgets, with the planner's estimate updated as they move. The runtime stays loaded between images, with its caches.
+- **A command line and a local web UI.** A compact request panel: budget presets, with the sliders under Advanced settings, and the planner's estimate updated as the request changes. The runtime stays loaded between images, with its caches.
 
 Two modes:
 
 - **Exact**: bit-identical to the original on the same GPU, under any budget that fits. Tight budgets cost time, never bits.
-- **Performance**: before each image the planner may choose FP8 weights for the transformer and the text encoder, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact.
+- **Performance**: before each image the planner may choose ConvRot's int8 transformer (compiled with `torch.compile`; it needs Triton, which the page installs), the step cache (step 7 reuses step 6's result), FP8 weights, and the tiled VAE decode of diffusers. A choice that changes the image is taken only when it saves enough time, or when the request would not fit otherwise. When nothing is worth it, the image is exact. Its models are a 14.4 GB download with no original weights: someone who never uses the exact mode never downloads its 33 GB.
 
 ## Gallery
 
@@ -26,6 +62,9 @@ its prompt, abridged; size and mode; the VRAM / RAM budget; the time from the re
 PNG in the running server (the first image of a process also builds the runtime, a few
 seconds). The PNGs record all of it. The planner's estimate was within 5% of each time but the
 fox's, the first image of its process (39 s planned, 44 s taken). The copies here are reduced JPEGs.
+The performance mode of 0.2.0 (ConvRot, step 7 reused, FP8 text encoder) made the four images at the
+[top](#z-image-consumer), 14.8–15.1 s each at 1024² and 4 / 6 GiB; the FP8 images below come
+from 0.1.0's performance mode, which 0.2.0 still uses when ConvRot is not installed.
 
 <table>
 <tr><td width="25%" valign="top"><img src="docs/images/gallery-20261206-064532-42.jpg" width="100%" alt=""><br><sub><i>a red fox in fresh snow at dawn</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>43.8 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065458-42.jpg" width="100%" alt=""><br><sub><i>Ritratto digitale di un samurai con armatura tecnologica…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.3 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-065358-42.jpg" width="100%" alt=""><br><sub><i>Illustrazione 3D morbida e colorata di un piccolo robot…</i><br>1024² · exact<br>budget 5.5 / 7.5 GiB · <b>33.4 s</b></sub></td><td width="25%" valign="top"><img src="docs/images/gallery-20261206-070411-42.jpg" width="100%" alt=""><br><sub><i>Render 3D fotorealistico di un fucile al plasma futuristico con…</i><br>1536² · exact<br>budget 5.5 / 7.5 GiB · <b>70.4 s</b></sub></td></tr>
@@ -46,18 +85,19 @@ performance images are a close variant ([exact against performance](#exact-again
 
   Bits match the original only on the same GPU model (see [How "exact" is verified](#how-exact-is-verified)); other GPUs should work, but nobody has checked them. `python -m zimage_consumer check` (installation step 3) tells before the download.
 - **Driver:** recent enough for CUDA 13.2. Tested with 595.79 on Windows and 595.91 on Linux. The CUDA libraries come with PyTorch, so no CUDA toolkit is needed.
-- **RAM:** 8–12 GB free, depending on the size and the budget.
-- **Disk:** about 26 GB on an SSD, for the Python environment (5.5 GB) and the weights (20 GB). During the download they take at most about 22 GB: the float32 shards are converted one at a time. The optional FP8 weights take 10 GB more.
+- **RAM:** 6–12 GB free, depending on the mode, the size and the budget. The performance mode makes a 1024² image within a 6 GiB budget.
+- **Disk:** on an SSD, the Python environment (5.5 GB) and the models of the modes you use: 14.5 GB for the performance mode, 20.5 GB for the exact one, about 27 GB for both (they share the text encoder and the base files). A download needs some room more while it runs: the 6.2 GB Comfy-Org file until its import, or one 10 GB float32 shard of the exact transformer at a time. The page checks the disk before it starts. The optional FP8 weights take 10.6 GB more.
 - **Software:** [uv](https://docs.astral.sh/uv/) (`install.bat` installs it), and [git](https://git-scm.com/) to clone the repository (not needed with the zip). uv installs Python 3.12 and every package at the versions pinned in `uv.lock`: torch 2.15, diffusers 0.43.0, transformers 5.26.
 
 ## Installation
 
 **On Windows, without a terminal:** download the source code (on GitHub, **Code → Download
 ZIP**, or the zip of a release), extract it to a folder on an SSD, and double-click
-**`install.bat`**. It does the steps below in order. It installs uv if it is missing, after
-asking. It stops if this computer cannot run the model. It asks whether to convert the
-optional FP8 weights. If it stops, double-click it again: what is complete is kept. Then
-start the program with **`start.bat`** (see [Starting](#starting)).
+**`install.bat`**. It installs the program and its page only: uv (after asking, if it is
+missing), the Python environment, and the check of the GPU. Then start the program with
+**`start.bat`** (see [Starting](#starting)): the page opens on its **Models** panel, where you
+download the models of the mode you want, with a progress bar, and measure this computer
+([docs/models.md](docs/models.md)). The steps below do the same from a terminal.
 
 Otherwise, the commands are the same on Windows (PowerShell) and Linux. Run them in a terminal.
 
@@ -73,13 +113,17 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-**2. Get the code and its environment.** `uv sync` installs about 5.5 GB of packages, most of them PyTorch and its CUDA libraries.
+**2. Get the code and its environment.** `uv sync --inexact` installs about 5.5 GB of packages, most of them PyTorch and its CUDA libraries.
 
 ```sh
 git clone https://github.com/4lbi3/z-image-consumer.git
 cd z-image-consumer
-uv sync
+uv sync --inexact
 ```
+
+`--inexact` keeps packages the lock does not list: Triton, which the Models panel installs for the ConvRot transformer, is one of them (a plain `uv sync` removes it).
+
+The page's Models panel ([docs/models.md](docs/models.md)) does steps 4 to 6 per mode: it downloads a pack, measures this computer ("Measure now"), converts the optional FP8 weights (listed per component, below the packs), and installs and checks Triton for the ConvRot transformer, then compiles ConvRot for this GPU (about a minute, once, so that no image pays it); restart the server after the Triton install. From the command line, `uv run python -m zimage_consumer models install pack:exact` (or `pack:performance`) replaces step 4 only: step 5 is still needed, and Triton is installed from the page. Once Triton is checked, `pack:performance` also compiles ConvRot for this GPU, as `uv run python -m zimage_consumer models compile` does. For the performance mode alone, `pack:performance` downloads 14.4 GB (Comfy-Org's ConvRot transformer and the bf16 text encoder). The FP8 weights of step 6 are an optional extra that no pack installs.
 
 **3. Check this computer** before downloading about 33 GB. This needs no weights: it says whether this PyTorch build has kernels for your GPU's architecture, whether the GPU computes bf16 natively, whether it is one of the validated GPUs, and whether the disk has room (an interrupted download counts what it already holds). Exit status 1 when it cannot run.
 
@@ -104,7 +148,13 @@ uv run python tools/fetch_weights.py models/Z-Image-Turbo
 uv run python tools/calibrate.py models/Z-Image-Turbo profile.json
 ```
 
-**6. Optional: FP8 weights for the performance mode.** These take 10 GB more. Without them the performance mode can only choose the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
+This reads the bf16 transformer in `models/Z-Image-Turbo/transformer` and makes one real image in the exact mode. With only the performance pack installed that directory holds no shards: read the ConvRot transformer instead and skip the real image, as the page does:
+
+```sh
+uv run python tools/calibrate.py models/Z-Image-Turbo profile.json --disk-dir models/Z-Image-Turbo-convrot/transformer --quick
+```
+
+**6. Optional: FP8 weights for the performance mode.** These take 10 GB more. They are its fallback when Triton is missing (no ConvRot): without ConvRot or FP8, the performance mode can only choose the step cache and the tiled decode. A component is offered only once its conversion is complete; an interrupted one is ignored, and exact mode never needs it.
 
 ```sh
 uv run python tools/convert_fp8.py models/Z-Image-Turbo models/Z-Image-Turbo-fp8 --component transformer
@@ -128,23 +178,23 @@ uv run python -m zimage_consumer serve --open
 
 The page opens at http://127.0.0.1:7860 (`--port` for another), and only this computer can
 reach it. In the page:
-- write a prompt and choose the size;
-- set the VRAM and RAM budgets: the time estimate follows the sliders;
-- press **Generate**.
+- write a prompt, choose the mode and the size;
+- check the estimated time above **Generate**: the planner's, before anything runs;
+- press **Generate** (or Ctrl+Enter).
 
-The first image also loads the runtime, so it takes a few seconds more. Stop the server with Ctrl+C in the terminal.
+The first image also loads the runtime, so it takes a few seconds more. In the performance mode with ConvRot, ConvRot's compiled blocks were compiled when the mode was installed, once for every size and prompt; the server loads them from the disk and runs them once in the background as it starts (the page says "warming up ConvRot…" for about 3 s, and an image asked for meanwhile waits for it). This holds from the first start after installing. After upgrading from an earlier 0.2.0 build, run `models compile` (or let the first image do it) to record what the warm-up needs; until then the first image loads the blocks itself, about 7 s more on the laptop. If that compile was skipped or failed, or after a PyTorch or Triton upgrade, the first image compiles them instead, about 8–10 s more (the Models panel offers to compile them again). The page's estimate includes it. Stop the server with Ctrl+C in the terminal.
 
 ![The web UI on the laptop](docs/images/ui-page.png)
 
-- **Left, the request.** The prompt; the size (presets or any multiple of 16 from 256 to
-  2048); the seed, with a dice for a random one; the mode.
-- **Budget.** Two sliders, for the VRAM and the RAM the whole process may use. Under each,
-  what the device has, what is free now, and the least this size needs. *All free*, *Light*
-  and *Least* set both at once.
-- **Estimated time.** The planner's answer, before anything runs, updated as the sliders
-  move: the time and its parts, the VRAM and RAM peaks against the budgets, what it keeps
-  where. A badge says *Bit-exact* or *Approximate*; another whether the time goes to
-  computing or to reading weights from the disk.
+- **Left, the request.** Short enough to see whole on the laptop's screen: the prompt, the
+  mode (*Exact* or *Performance*), the size (presets, or *Custom*), and one line for the budget.
+- **Budget.** A preset of VRAM and RAM for the whole process: *Balanced* by default (on the
+  laptop 4.0 GiB of VRAM and 6.0 of RAM, room left for other programs), *Fastest* (all that is
+  free now) or *Lightest* (the least this size needs). When *Fastest* would save time, a
+  button beside the line says how much.
+- **Estimated time and Generate**, pinned at the bottom of the panel. The time comes with
+  *Bit-exact* or *Approximate*, and says when it includes a one-time compile. A request that
+  cannot fit is refused before running, with a button that sets the budget it needs.
 - **Right, the image.** The newest image, or the one picked in the history below. While an
   image is made, the bar shows the step and the time against the estimate; *Cancel* stops
   it. More requests wait in a queue.
@@ -153,20 +203,20 @@ The first image also loads the runtime, so it takes a few seconds more. Stop the
   of the original). *Use these settings* puts them back in the form; *Open PNG* opens the
   file, with all of it in its metadata.
 
-The planner's panel for the same 1024² prompt under four budgets:
+**Advanced settings**, closed by default, holds the rest: the seed, with a dice and a new
+seed for each image; any size in multiples of 16 from 256 to 2048; the presets and the two
+sliders, with what the device has, what is free and the least this size needs (moving one
+makes the budget *Custom*); and the planner's whole answer: the time and its parts, the
+VRAM and RAM peaks against the budgets, what it keeps where, whether the time goes to
+computing or to reading weights from the disk, and in the performance mode the profile it
+chose and what it gives up.
 
-![The planner under four budgets](docs/images/ui-planner.png)
+<img src="docs/images/ui-advanced.png" alt="The request panel with Advanced settings open" width="410">
 
-1. Exact with VRAM / RAM 5.5 / 7.5 GiB: about 39 s, bit-exact.
-2. Performance, the same budget: the planner takes the FP8 weights, which save time here,
-   and says so (*Approximate*, *Transformer: FP8*, *Text encoder: FP8*).
-3. Exact with the VRAM at the slider's lowest value, 2.5 GiB (this size needs at least 2.3):
-   still bit-exact, about 68 s, most of it reading weights from the disk.
-4. RAM below the least it needs: refused before running, with the minimum and a button
-   that sets it.
-
-The screenshots hide one detail: the header also names the computer whose profile the
-planner uses.
+The page shows the GPU's model but no computer name: the machine profile's name, often the
+computer's, is only in a tooltip of Advanced settings. Both screenshots come from
+`tools/ui_screenshots.py`, which runs the page on the planner alone with the laptop's
+calibrated profile ([docs/ui.md](docs/ui.md#looking-at-the-page-without-a-gpu)).
 
 ### Command line
 
@@ -231,7 +281,7 @@ difference of the two PNGs' pixels:
 Times are generation times on the laptop, the load excluded. The same bits, five to seven
 times faster.
 
-Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`; the acceptance of this version, on both GPUs from clean clones, in [docs/evidence/acceptance/](docs/evidence/acceptance/README.md).
+Different GPUs give different bits even with the original code: the CUDA random generator already produces different initial latents. Bit-identity therefore means the same GPU. The evidence is in `docs/evidence/`. Version 0.1.0 was accepted on both GPUs from clean clones ([docs/evidence/acceptance/](docs/evidence/acceptance/README.md)). Version 0.2.0 was accepted on the laptop from a clean clone, with `install.bat`, `start.bat` and the models downloaded from the page ([r4-laptop](docs/evidence/acceptance/r4-laptop/README.md)), and its exact mode was checked again on the VAST from a fresh clone that used the main clone's venv and models ([r3](docs/evidence/acceptance/r3/README.md)).
 
 ## Measured times
 
@@ -258,6 +308,17 @@ Performance mode on the same laptop, against exact mode with the same budget (ge
 | 1024² | 5.8 / 6 GiB | 31–36 s | the same | exact | identical |
 
 The natural variation, the exact computation with another attention backend, is 32 dB. Details in [docs/performance.md](docs/performance.md).
+
+With ConvRot and the step cache (version 0.2.0), the same laptop, the performance pack only, seconds from the request to the image, warm ([docs/performance.md](docs/performance.md#profiles)):
+
+| Image | VRAM / RAM budget | Performance | Chosen | Quality vs exact |
+|---|---|---:|---|---|
+| 512² | 5.5 / 8 GiB | 6.4 s | ConvRot | 26.7 dB on average (8 images) |
+| 1024² | 5.5 / 8 GiB | 12.8 s | ConvRot, step 7 reused | 25.5 dB on average (8 images) |
+| 1024² | 4.0 / 6 GiB | 12.7–12.9 s | ConvRot, step 7 reused | the same |
+| 1344×768 | 5.5 / 4 GiB | 13.2–13.4 s | ConvRot, step 7 reused | the same |
+
+ConvRot's blocks run through one compiled graph for every size and prompt. The Models panel compiles it when the performance mode is installed: 46.8 s on the laptop, once. A server started after that loads it from `models/.zic-compile`: before the warm-up at start existed, its first 1024² image at 4 / 6 GiB took 22.1 s, of which 2.9 s loaded the graph (a historical run); the server now loads the graph as it starts, and its first image takes 18.0 s against 15.1 s for the next ones ([warm-up](docs/evidence/warm-up/README.md)). No later image compiles, whatever its size or prompt length ([performance](docs/performance.md#measured-after-the-prompt-fix)). Before this fix, each new size and each new prompt length (in steps of 32 tokens) compiled for 8–10 s.
 
 ### Exact against performance
 
@@ -305,6 +366,8 @@ uv run python -m unittest discover -s tests
 uv run python tools/negative_controls.py
 # The README's pictures, from the laptop's runs and PNGs of the web UI
 uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery A.png B.png
+# The web UI's screenshots, from the page on the planner alone (no GPU)
+uv run python tools/ui_screenshots.py --outputs outputs
 ```
 
 ## Documentation
@@ -319,8 +382,20 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
-| [docs/performance.md](docs/performance.md) | Performance mode: FP8 and tiled decode, chosen by the planner |
+| [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (DF11, exact) |
+| [docs/performance.md](docs/performance.md) | Performance mode: ConvRot's int8 transformer run through `torch.compile`, the step cache, FP8 weights and the tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
+| [docs/models.md](docs/models.md) | Models downloaded from the page per mode: registry, resumable checked downloads, the planner gated on what is installed, Triton for ConvRot |
+| [docs/multi-image.md](docs/multi-image.md) | Several images at once: one read of the weights per group |
+| [docs/disk-read.md](docs/disk-read.md) | Why weight files in small pieces on the disk read slowly, and the fix |
+| [docs/int8.md](docs/int8.md) | INT8 compute (W8A8) on one block of the laptop: eager PyTorch, sd.cpp, and torch.compile (compiled, it halves the block) |
+| [docs/compiled.md](docs/compiled.md) | Compiled transformer blocks streamed through the runtime: compiled W8A8 halves the 1024² image on the laptop but drifts further from exact than FP8 (study; the compiled blocks are wired in 0.2.0 for ConvRot) |
+| [docs/w8a8-quality.md](docs/w8a8-quality.md) | W8A8 quality: per-Linear sensitivity and SmoothQuant; with w2, k, v in bf16 the compiled image is as close to exact as FP8 at 19.2 s against 29.3 s (study, not wired: superseded by ConvRot) |
+| [docs/w2-outliers.md](docs/w2-outliers.md) | `w2` back to int8: the static outlier decomposition is a no-go (the error is in the per-token activation scales); per-128-channel activation scales on every Linear simulate at 0.038 against the finalist's 0.054, kernel not written (study, not wired) |
+| [docs/group-scales.md](docs/group-scales.md) | W8A8 with per-token, per-128-channel activation scales (Triton kernel, the all-int8 file): 53.4 ms per block misses the 48 ms target, but the full images beat the finalist on every measure: 18.30 s against 19.18 s warm 1024², 25.4 dB / 0.914 against 23.4 / 0.879 over 8 items (FP8 23.7 / 0.870) (study, not wired: superseded by ConvRot) |
+| [docs/convrot.md](docs/convrot.md) | ConvRot: W8A8 with a regular Hadamard rotation per 256 channels, all seven Linears int8 with cuBLAS `_int_mm`: warm 1024² in 15.9 s (finalist 19.2, group scales 18.3, baseline 29.3), 26.7 dB / 0.930 over 8 items against FP8's 23.7 / 0.870; wired in 0.2.0; Comfy-Org's own ConvRot file uses the same scheme and, imported with `tools/import_comfy_int8.py`, matches ours on the proxy |
+| [docs/convrot-step-cache.md](docs/convrot-step-cache.md) | ConvRot with the step cache: they compose (skipped steps bypass the compiled blocks); skip 7 gives warm 1024² in 14.6 s (ConvRot alone 15.9) at 25.5 dB / 0.904 (alone 26.7 / 0.930); skip 5+7 is not worth it (14.1 s, 24.8 / 0.869); wired in 0.2.0 as skip 7, with the step cache's tensors priced in the reserve |
+| [docs/step-cache.md](docs/step-cache.md) | Step cache: skip the 30 main transformer layers on chosen steps and reuse their residual. Skipping step 7 stays within the natural variation of exact (33.7 dB) and skipping steps 5 and 7 beats FP8 (28.5 against 23.4 dB); both beat the 7- and 6-step schedules on 24/24 items, for about 2.9 s and 5.7 s less per 1024² image on the laptop (planner's estimate). Wired in 0.2.0 as skip 7, one image at a time |
 
 ## Roadmap
 
@@ -328,6 +403,7 @@ uv run python tools/readme_figures.py --pair EXACT.png PERFORMANCE.png --gallery
 2. VRAM/RAM budget planner with a time estimate: **done**.
 3. Performance mode: **done**.
 4. User interface, local reference on the laptop, release 0.1.0: **done**.
+5. Release 0.2.0: streaming slots chosen by the planner, groups of images, DF11 lossless weights, ConvRot's int8 transformer, the step cache and the model manager: **done** ([release notes](docs/release-notes-0.2.0.md)).
 
 ## License
 

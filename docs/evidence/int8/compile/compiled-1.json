@@ -1,0 +1,274 @@
+{
+ "versions": {
+  "torch": "2.15.0+cu132",
+  "triton-windows": "3.9.0.post30",
+  "torchao": "0.18.0",
+  "diffusers": "0.43.0",
+  "sageattention": null
+ },
+ "cuda": "13.2",
+ "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+ "layer": "layers.15",
+ "gpu_before": {
+  "clocks.sm": "210 MHz",
+  "clocks.mem": "405 MHz",
+  "clocks.max.sm": "2100 MHz",
+  "temperature.gpu": "56",
+  "power.draw": "10.17 W",
+  "pstate": "P8"
+ },
+ "sizes": [
+  {
+   "size": 512,
+   "tokens": 1152,
+   "numerics": {
+    "0": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0007983184910476328,
+       "cosine": 0.9999998211860657
+      },
+      "update": {
+       "rel_l2": 0.01004883852035401,
+       "cosine": 0.9999496340751648
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004120817367064245,
+       "cosine": 0.9999935626983643
+      },
+      "update": {
+       "rel_l2": 0.051870811910115486,
+       "cosine": 0.999217689037323
+      }
+     }
+    },
+    "3": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009895480223950884,
+       "cosine": 0.9999995231628418
+      },
+      "update": {
+       "rel_l2": 0.01195621854312113,
+       "cosine": 0.9999287128448486
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004133084082843003,
+       "cosine": 0.999994158744812
+      },
+      "update": {
+       "rel_l2": 0.04993800748745912,
+       "cosine": 0.9992449283599854
+      }
+     }
+    },
+    "7": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009056287340641779,
+       "cosine": 0.9999995827674866
+      },
+      "update": {
+       "rel_l2": 0.011425015901785766,
+       "cosine": 0.9999348521232605
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.004108324103957489,
+       "cosine": 0.9999949932098389
+      },
+      "update": {
+       "rel_l2": 0.05182881952824368,
+       "cosine": 0.9993125200271606
+      }
+     }
+    }
+   },
+   "compile_s": {
+    "bf16_eager": 0.4,
+    "bf16_compiled": 28.0,
+    "manual_w8a8_compiled": 62.3
+   },
+   "errors": {
+    "torchao_w8a8_compiled": "RuntimeError: self.size(0) needs to be greater than 16, but got 1"
+   },
+   "block": {
+    "bf16_eager": {
+     "median_ms": 23.972,
+     "min_ms": 23.736,
+     "max_ms": 29.441,
+     "runs": 30
+    },
+    "bf16_compiled": {
+     "median_ms": 20.229,
+     "min_ms": 20.149,
+     "max_ms": 22.511,
+     "runs": 30
+    },
+    "manual_w8a8_compiled": {
+     "median_ms": 9.055,
+     "min_ms": 7.808,
+     "max_ms": 9.866,
+     "runs": 30
+    }
+   },
+   "gpu_after_block": {
+    "clocks.sm": "1552 MHz",
+    "clocks.mem": "7001 MHz",
+    "clocks.max.sm": "2100 MHz",
+    "temperature.gpu": "68",
+    "power.draw": "84.34 W",
+    "pstate": "P0"
+   },
+   "ratios": {
+    "bf16_eager": {
+     "to_bf16_compiled": 1.185,
+     "to_bf16_eager": 1.0
+    },
+    "bf16_compiled": {
+     "to_bf16_compiled": 1.0,
+     "to_bf16_eager": 0.844
+    },
+    "manual_w8a8_compiled": {
+     "to_bf16_compiled": 0.448,
+     "to_bf16_eager": 0.378
+    }
+   }
+  },
+  {
+   "size": 1024,
+   "tokens": 4224,
+   "numerics": {
+    "0": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0009151069879308611,
+       "cosine": 0.9999996423721313
+      },
+      "update": {
+       "rel_l2": 0.013751157356845407,
+       "cosine": 0.9999055862426758
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036122458122233754,
+       "cosine": 0.9999938011169434
+      },
+      "update": {
+       "rel_l2": 0.05428060459663147,
+       "cosine": 0.9987151622772217
+      }
+     }
+    },
+    "3": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.001151093630130736,
+       "cosine": 0.9999993443489075
+      },
+      "update": {
+       "rel_l2": 0.014356256395386353,
+       "cosine": 0.9998969435691833
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0036783594606054617,
+       "cosine": 0.9999937415122986
+      },
+      "update": {
+       "rel_l2": 0.04587591326072182,
+       "cosine": 0.999049186706543
+      }
+     }
+    },
+    "7": {
+     "bf16_compiled": {
+      "output": {
+       "rel_l2": 0.0012371750585235218,
+       "cosine": 0.9999992251396179
+      },
+      "update": {
+       "rel_l2": 0.01577355447740676,
+       "cosine": 0.9998756647109985
+      }
+     },
+     "manual_w8a8_compiled": {
+      "output": {
+       "rel_l2": 0.0037604486514691707,
+       "cosine": 0.9999936819076538
+      },
+      "update": {
+       "rel_l2": 0.04794442084390921,
+       "cosine": 0.9990246295928955
+      }
+     }
+    }
+   },
+   "compile_s": {
+    "bf16_eager": 0.1,
+    "bf16_compiled": 31.2,
+    "manual_w8a8_compiled": 70.7
+   },
+   "errors": {
+    "torchao_w8a8_compiled": "RuntimeError: self.size(0) needs to be greater than 16, but got 1"
+   },
+   "block": {
+    "bf16_eager": {
+     "median_ms": 94.574,
+     "min_ms": 94.02,
+     "max_ms": 101.861,
+     "runs": 30
+    },
+    "bf16_compiled": {
+     "median_ms": 82.279,
+     "min_ms": 81.094,
+     "max_ms": 83.547,
+     "runs": 30
+    },
+    "manual_w8a8_compiled": {
+     "median_ms": 42.925,
+     "min_ms": 37.858,
+     "max_ms": 46.988,
+     "runs": 30
+    }
+   },
+   "gpu_after_block": {
+    "clocks.sm": "1192 MHz",
+    "clocks.mem": "7001 MHz",
+    "clocks.max.sm": "2100 MHz",
+    "temperature.gpu": "72",
+    "power.draw": "84.20 W",
+    "pstate": "P0"
+   },
+   "ratios": {
+    "bf16_eager": {
+     "to_bf16_compiled": 1.149,
+     "to_bf16_eager": 1.0
+    },
+    "bf16_compiled": {
+     "to_bf16_compiled": 1.0,
+     "to_bf16_eager": 0.87
+    },
+    "manual_w8a8_compiled": {
+     "to_bf16_compiled": 0.522,
+     "to_bf16_eager": 0.454
+    }
+   }
+  }
+ ],
+ "gpu_after": {
+  "clocks.sm": "1552 MHz",
+  "clocks.mem": "7001 MHz",
+  "clocks.max.sm": "2100 MHz",
+  "temperature.gpu": "72",
+  "power.draw": "82.06 W",
+  "pstate": "P0"
+ }
+}

@@ -1,0 +1,31 @@
+step 0: 43 syncs
+     34 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:210:block_post <- module.py:1854:inner <- module.py:1893:_call_impl <- module.py:1787:_w
+      3 transformer_z_image.py:348:__call__ <- transformer_z_image.py:787:_prepare_sequence <- transformer_z_image.py:991:forward <- peft_utils.py:352:wrapper <
+      1 __init__.py:1502:set_sync_debug_mode <- trace_syncs.py:101:pre_hook <- module.py:1830:inner <- module.py:1893:_call_impl <- module.py:1787:_wrapped_call
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:191:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:192:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:193:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+step 1: 8 syncs
+      4 runtime.py:99:_bitwise_equal <- runtime.py:267:<genexpr> <- runtime.py:267:forward <- module.py:1841:inner <- module.py:1893:_call_impl <- module.py:178
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:192:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:193:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:197:transformer_post <- module.py:1852:inner <- module.py:1893:_call_impl <- module.py:1
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:250:on_step_end <- pipeline_z_image.py:578:__call__ <- _contextlib.py:158:no_grad <- cap
+step 2: 8 syncs
+      4 runtime.py:99:_bitwise_equal <- runtime.py:267:<genexpr> <- runtime.py:267:forward <- module.py:1841:inner <- module.py:1893:_call_impl <- module.py:178
+--
+step 8: 39 syncs
+     34 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:210:block_post <- module.py:1854:inner <- module.py:1893:_call_impl <- module.py:1787:_w
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:191:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:192:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:193:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:197:transformer_post <- module.py:1852:inner <- module.py:1893:_call_impl <- module.py:1
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:250:on_step_end <- pipeline_z_image.py:578:__call__ <- _contextlib.py:158:no_grad <- cap
+step 9: 8 syncs
+      4 runtime.py:99:_bitwise_equal <- runtime.py:267:<genexpr> <- runtime.py:267:forward <- module.py:1841:inner <- module.py:1893:_call_impl <- module.py:178
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:192:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:193:transformer_pre <- module.py:1820:inner <- module.py:1893:_call_impl <- module.py:17
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:197:transformer_post <- module.py:1852:inner <- module.py:1893:_call_impl <- module.py:1
+      1 capture.py:48:signature <- capture.py:64:__call__ <- capture.py:250:on_step_end <- pipeline_z_image.py:578:__call__ <- _contextlib.py:158:no_grad <- cap
+step 10: 8 syncs
+      4 runtime.py:99:_bitwise_equal <- runtime.py:267:<genexpr> <- runtime.py:267:forward <- module.py:1841:inner <- module.py:1893:_call_impl <- module.py:178

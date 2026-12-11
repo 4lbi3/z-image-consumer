@@ -1,0 +1,6 @@
+{"runtime": 1, "start": 0.93, "peak": 13.56, "cache": 11.08, "peak_less_cache": 2.48, "quiet_after": 13.546, "planned_held_MiB": 0, "after_close": 1.726, "credit": 0.785, "held_now": 0.0}
+{"runtime": 2, "start": 1.73, "peak": 13.56, "cache": 11.08, "peak_less_cache": 2.48, "quiet_after": 13.546, "planned_held_MiB": 0, "after_close": 1.729, "credit": 0.788, "held_now": 0.0}
+{"runtime": 3, "start": 1.73, "peak": 13.56, "cache": 11.08, "peak_less_cache": 2.48, "quiet_after": 13.546, "planned_held_MiB": 0, "after_close": 1.731, "credit": 0.79, "held_now": 0.0}
+{"runtime": 4, "start": 1.73, "peak": 13.56, "cache": 11.08, "peak_less_cache": 2.48, "quiet_after": 13.546, "planned_held_MiB": 0, "after_close": 1.732, "credit": 0.791, "held_now": 0.0}
+{"runtime": 5, "start": 1.73, "peak": 13.56, "cache": 11.08, "peak_less_cache": 2.48, "quiet_after": 13.546, "planned_held_MiB": 0, "after_close": 1.732, "credit": 0.791, "held_now": 0.0}
+{"start_rss": 0.924, "base_rss": 2.448, "cap": 1.524, "left_by_the_first": 0.802, "peak_less_cache": [2.48, 2.48, 2.48, 2.48, 2.48], "seconds": 132.0}

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# r3, extra: in the main run the planner chose bf16 for the groups with --lossless-dir and
+# for the command line's images through the exact-df11 models directory, so the lossless
+# transformer was not run there. Here: groups with the lossless transformer forced, and the
+# command line through exact-df11 at budgets where its plan chooses lossless. Same rules:
+# results appended to r3/results.txt, a difference stops at once (r3/STOPPED).
+set -uo pipefail
+cd /workspace/zic-regress
+A=r3
+PY=.venv/bin/python
+MACHINE=logs/vast-calibrated5.json
+LOSSLESS=/workspace/zic-df11/lossless/Z-Image-Turbo-lossless
+CAPTURE="$PY tools/capture.py models/Z-Image-Turbo"
+REF=runs/reference-group
+MM=$PWD/$A/mm
+rm -f $A/extra.done
+echo "-- extra" >> $A/results.txt
+result() { echo "$(date -u +%H:%M:%S) $1: exit $2" | tee -a $A/results.txt; }
+stop() { echo "$(date -u +%H:%M:%S) STOPPED: $1" | tee -a $A/results.txt; echo "$1" > $A/STOPPED; exit 2; }
+capture() {
+    local label=$1 vram=$2 ram=$3 items=$4; shift 4
+    local run=runs/r3-$label
+    rm -rf $run
+    echo "== $label: VRAM $vram RAM $ram $* : $items" >> $A/captures.log
+    $CAPTURE benchmarks/corpus.json $run --runtime consumer --vram-budget-gib $vram --ram-gib $ram --machine $MACHINE \
+        --vae-tiling exact "$@" --items $items > $A/capture-logs/$label.log 2>&1
+    local s=$?; result "capture $label" $s
+    $PY tools/budget_report.py $run >> $A/captures.log 2>&1; result "RSS within the budget, $label" $?
+    $PY tools/compare_runs.py $REF $run --expect $items >> $A/captures.log 2>&1
+    local c=$?; result "compare $label" $c
+    [ $s -eq 0 ] && [ $c -eq 0 ] || stop "$label differs or failed ($run kept)"
+}
+G512="cat-512-s42 hanfu-512-s42 neon_sign-512-s42 chinese_poster-512-s42"
+capture g2-512-llforced-v5.5-r8 5.5 8 "$G512" --group 2 --transformer-dir $LOSSLESS/transformer
+capture g4-512-llforced-v4.0-r6 4.0 6 "$G512" --group 4 --transformer-dir $LOSSLESS/transformer
+capture g2-1024-llforced-v5.5-r8 5.5 8 "cat-1024-s42 hanfu-1024-s42" --group 2 --transformer-dir $LOSSLESS/transformer
+
+# The command line through exact-df11: the plans at a few budgets, then images where it chose lossless.
+prompt_of() { $PY -c "import json,sys;print(json.load(open('$REF/'+sys.argv[1]+'/manifest.json'))['item']['prompt'])" $1; }
+rm -f $A/mm-df11-plans.txt
+for budget in 5.5:4 4.0:6 3.0:12 5.5:8; do
+    IFS=: read -r vram ram <<< "$budget"
+    for size in 512x512 1024x1024; do
+        echo "== $size VRAM $vram RAM $ram" >> $A/mm-df11-plans.txt
+        $PY -m zimage_consumer generate "$(prompt_of hanfu-1024-s42)" --size $size --vram $vram --ram $ram --plan-only \
+            --snapshot $MM/exact-df11/Z-Image-Turbo --machine $MACHINE >> $A/mm-df11-plans.txt 2>&1
+    done
+done
+ran=0
+for budget in 5.5:4 4.0:6 3.0:12; do
+    IFS=: read -r vram ram <<< "$budget"
+    for item in hanfu-1024-s42 cat-512-s42; do
+        size=$($PY -c "import json;i=json.load(open('$REF/$item/manifest.json'))['item'];print(f\"{i['width']}x{i['height']}\")")
+        label=df11-$item-v$vram-r$ram
+        out=$A/mm-out/$label
+        rm -rf $out
+        $PY -m zimage_consumer generate "$(prompt_of $item)" --size $size --seed 42 --vram $vram --ram $ram --group 1 \
+            --snapshot $MM/exact-df11/Z-Image-Turbo --machine $MACHINE --out $out > $A/mm-cli-$label.txt 2>&1
+        s=$?; result "command line images $label ($(grep -o 'transformer [a-z0-9]*' $A/mm-cli-$label.txt | head -1))" $s
+        png=$(grep -o "^[^ ]*\.png" $A/mm-cli-$label.txt | head -1)
+        $PY $A/mm_check.py pixels $REF $item "${png:-missing.png}" >> $A/mm-pixels.txt 2>&1
+        c=$?; result "pixels $label $item" $c
+        [ $s -eq 0 ] && [ $c -eq 0 ] || stop "$label differs or failed ($out kept)"
+        grep -q "transformer lossless" $A/mm-cli-$label.txt && ran=$((ran + 1))
+    done
+done
+echo "command line images with the lossless transformer: $ran" | tee -a $A/results.txt
+[ $ran -gt 0 ]; result "the command line ran the lossless transformer at least once" $?
+echo done > $A/extra.done

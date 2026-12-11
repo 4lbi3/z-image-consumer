@@ -1,0 +1,24 @@
+== runs/dr-LA-bf16-original-1
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      31.8      25.0     31.83    4.97   2.68        9      3.85     5.69  bf16
+     1      28.5      22.7     28.47    4.41   2.64        9      3.85     5.70  bf16
+     1      28.2      22.7     28.20    4.62   2.68        9      3.85     5.70  bf16
+     1      28.8      22.7     28.77    4.39   2.74        9      3.85     5.70  bf16
+all 4 images: 117.3 s (29.32 s per image), predicted 93.0 s
+warm, after the first group: 3 images in 85.4 s (28.48 s per image)
+== runs/dr-LA-bf16-contig
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      25.8      25.0     25.80    4.64   2.07        9      3.85     5.69  bf16
+     1      23.2      22.7     23.20    4.41   2.12        9      3.85     5.70  bf16
+     1      23.2      22.7     23.19    4.39   2.12        9      3.85     5.70  bf16
+     1      23.3      22.7     23.28    4.39   2.13        9      3.85     5.70  bf16
+all 4 images: 95.5 s (23.87 s per image), predicted 93.0 s
+warm, after the first group: 3 images in 69.7 s (23.22 s per image)
+== runs/dr-LA-bf16-original-2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      29.5      25.0     29.52    4.66   2.45        9      3.85     5.69  bf16
+     1      31.0      22.7     31.05    4.92   2.91        9      3.85     5.70  bf16
+     1      27.6      22.7     27.62    4.56   2.57        9      3.85     5.70  bf16
+     1      27.4      22.7     27.44    4.55   2.57        9      3.85     5.70  bf16
+all 4 images: 115.6 s (28.91 s per image), predicted 93.0 s
+warm, after the first group: 3 images in 86.1 s (28.70 s per image)

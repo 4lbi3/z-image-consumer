@@ -1,0 +1,40 @@
+512x512  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 10 resident blocks, 3 slots, 1056 tokens
+  RAM cache: 5.2 GiB (15 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 16 s = encode 2.0 + denoise 8.8 (step 0.79, disk) + decode 0.3
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:07<00:51,  7.36s/it] 25%|██▌       | 2/8 [00:08<00:20,  3.47s/it] 38%|███▊      | 3/8 [00:08<00:11,  2.21s/it] 50%|█████     | 4/8 [00:09<00:06,  1.63s/it] 62%|██████▎   | 5/8 [00:10<00:03,  1.30s/it] 75%|███████▌  | 6/8 [00:10<00:02,  1.10s/it] 88%|████████▊ | 7/8 [00:11<00:00,  1.02it/s]100%|██████████| 8/8 [00:12<00:00,  1.12it/s]100%|██████████| 8/8 [00:12<00:00,  1.55s/it]
+cat-512-s42: {'encode': 2.288, 'denoise': 11.193, 'decode': 0.551, 'total': 15.299} png 85b28de81ca5ca4c
+1024x1024  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4224 tokens
+  RAM cache: 5.2 GiB (15 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 27 s = encode 2.0 + denoise 23.0 (step 2.76, compute) + decode 0.8
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:04<00:32,  4.65s/it] 25%|██▌       | 2/8 [00:07<00:20,  3.48s/it] 38%|███▊      | 3/8 [00:10<00:15,  3.12s/it] 50%|█████     | 4/8 [00:12<00:11,  2.95s/it] 62%|██████▎   | 5/8 [00:15<00:08,  2.87s/it] 75%|███████▌  | 6/8 [00:18<00:05,  2.81s/it] 88%|████████▊ | 7/8 [00:20<00:02,  2.78s/it]100%|██████████| 8/8 [00:23<00:00,  2.76s/it]100%|██████████| 8/8 [00:23<00:00,  2.94s/it]
+hanfu-1024-s42: {'encode': 2.056, 'denoise': 22.46, 'decode': 0.925, 'total': 26.554} png 9b09990fbb1d3dc4
+1344x768  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 9 resident blocks, 3 slots, 4096 tokens
+  RAM cache: 5.2 GiB (15 transformer blocks, 0 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 26 s = encode 2.0 + denoise 22.3 (step 2.67, compute) + decode 0.8
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:04<00:31,  4.54s/it] 25%|██▌       | 2/8 [00:07<00:20,  3.40s/it] 38%|███▊      | 3/8 [00:09<00:15,  3.05s/it] 50%|█████     | 4/8 [00:12<00:11,  2.89s/it] 62%|██████▎   | 5/8 [00:15<00:08,  2.80s/it] 75%|███████▌  | 6/8 [00:17<00:05,  2.75s/it] 88%|████████▊ | 7/8 [00:20<00:02,  2.71s/it]100%|██████████| 8/8 [00:23<00:00,  2.69s/it]100%|██████████| 8/8 [00:23<00:00,  2.88s/it]
+neon_sign-wide-s42: {'encode': 2.056, 'denoise': 21.917, 'decode': 0.913, 'total': 25.994} png a26cec2ce630f7fe
+1536x1536  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 7 resident blocks, 3 slots, 9344 tokens
+  RAM cache: 5.1 GiB (4 transformer blocks, 16 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB
+  time: 64 s = encode 2.0 + denoise 55.8 (step 6.87, compute) + decode 1.7
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:11<01:23, 11.95s/it] 25%|██▌       | 2/8 [00:18<00:53,  8.92s/it] 38%|███▊      | 3/8 [00:25<00:39,  7.96s/it] 50%|█████     | 4/8 [00:32<00:30,  7.51s/it] 62%|██████▎   | 5/8 [00:39<00:21,  7.26s/it] 75%|███████▌  | 6/8 [00:46<00:14,  7.11s/it] 88%|████████▊ | 7/8 [00:52<00:07,  7.02s/it]100%|██████████| 8/8 [00:59<00:00,  6.96s/it]100%|██████████| 8/8 [00:59<00:00,  7.46s/it]
+hanfu-1536-s42: {'encode': 4.52, 'denoise': 58.813, 'decode': 2.14, 'total': 66.415} png 469861912581876c
+2048x2048  VRAM 5.5 GiB  RAM 8.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 4 resident blocks, 3 slots, 16512 tokens
+  RAM cache: 1.1 GiB (0 transformer blocks, 2 text layers)
+  peaks: VRAM 5.1 GiB, RAM 7.6 GiB (decode 4.0 GiB in RAM)
+  time: 127 s = encode 1.9 + denoise 114.6 (step 14.22, compute) + decode 10.0; between 126 and 128 s (decode partly in host RAM)
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|█▎        | 1/8 [00:19<02:17, 19.70s/it] 25%|██▌       | 2/8 [00:34<01:39, 16.55s/it] 38%|███▊      | 3/8 [00:48<01:17, 15.55s/it] 50%|█████     | 4/8 [01:02<01:00, 15.08s/it] 62%|██████▎   | 5/8 [01:17<00:44, 14.83s/it] 75%|███████▌  | 6/8 [01:31<00:29, 14.68s/it] 88%|████████▊ | 7/8 [01:45<00:14, 14.58s/it]100%|██████████| 8/8 [02:00<00:00, 14.52s/it]100%|██████████| 8/8 [02:00<00:00, 15.04s/it]
+hanfu-2048-s42: {'encode': 1.951, 'denoise': 119.797, 'decode': 11.531, 'total': 133.863} png 8fc3a271e90111f1

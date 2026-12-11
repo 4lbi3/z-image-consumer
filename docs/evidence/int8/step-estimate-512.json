@@ -1,0 +1,80 @@
+{
+ "size": "512x512",
+ "tokens": 1152,
+ "vram_gib": 5.5,
+ "ram_gib": 32.0,
+ "paths": {
+  "bf16_eager": {
+   "kind": "bf16",
+   "block_ms": 24.0,
+   "step_s": 1.709,
+   "first_step_s": 2.666,
+   "denoise_s": 14.63,
+   "total_s": 15.49,
+   "bound": "disk",
+   "resident_blocks": 8,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "fp8_eager": {
+   "kind": "fp8",
+   "block_ms": 30.5,
+   "step_s": 1.056,
+   "first_step_s": 1.865,
+   "denoise_s": 9.26,
+   "total_s": 10.16,
+   "bound": "compute",
+   "resident_blocks": 17,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "int8_eager": {
+   "kind": "int8",
+   "block_ms": 21.7,
+   "step_s": 0.774,
+   "first_step_s": 1.61,
+   "denoise_s": 7.03,
+   "total_s": 7.93,
+   "bound": "compute",
+   "resident_blocks": 17,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "int8_lean_eager": {
+   "kind": "int8",
+   "block_ms": 17.8,
+   "step_s": 0.65,
+   "first_step_s": 1.497,
+   "denoise_s": 6.04,
+   "total_s": 6.94,
+   "bound": "compute",
+   "resident_blocks": 17,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "bf16_compiled": {
+   "kind": "bf16",
+   "block_ms": 20.3,
+   "step_s": 1.709,
+   "first_step_s": 2.662,
+   "denoise_s": 14.62,
+   "total_s": 15.49,
+   "bound": "disk",
+   "resident_blocks": 8,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  },
+  "w8a8_compiled": {
+   "kind": "int8",
+   "block_ms": 9.2,
+   "step_s": 0.59,
+   "first_step_s": 1.465,
+   "denoise_s": 5.59,
+   "total_s": 6.49,
+   "bound": "disk",
+   "resident_blocks": 17,
+   "slots": 3,
+   "cached_dit_blocks": 32
+  }
+ }
+}

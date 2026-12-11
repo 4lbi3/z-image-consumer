@@ -12,7 +12,9 @@ transformer (12.3 GB) does not fit a 12 GB GPU:
 - ``disk``: as ``group``, with the groups read from files on disk (``tools/oracle.py``):
   the reference on a machine whose RAM cannot hold the weights
 - ``consumer``: the same pipeline with ``zimage_consumer.runtime`` streaming the
-  weights from the checkpoint files under a VRAM budget
+  weights from the checkpoint files under a VRAM budget; with ``--group N`` the items
+  run N at a time as one group (``ConsumerRuntime.generate_group``,
+  docs/multi-image.md), each recorded as when it runs alone
 
 Hooks only copy tensors to the CPU; they do not change any computation. Each
 item of the corpus produces a ``manifest.json`` with tensor signatures, phase
@@ -128,13 +130,16 @@ def load_consumer(snapshot, args):
     if args.ram_gib is not None:  # the planner decides the cache before each image
         args.ram_cache_gib = 0.0
         args.cache_policy = "planned"
-    return ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
-                           ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
-                           release_memory=not args.keep_gpu_memory,
-                           prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
-                           cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
-                           text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling,
-                           context_bytes=machine_context(args))
+    runtime = ConsumerRuntime(snapshot, vram_budget_gib=args.vram_budget_gib, io=args.io,
+                              ram_cache_gib=args.ram_cache_gib, slots=args.slots, resident=args.resident,
+                              release_memory=not args.keep_gpu_memory,
+                              prompt_cache_entries=args.prompt_cache_entries, prompt_cache_dir=args.prompt_cache_dir,
+                              cache_policy=args.cache_policy, transformer_dir=args.transformer_dir,
+                              text_encoder_dir=args.text_encoder_dir, vae_tiling=args.vae_tiling,
+                              context_bytes=machine_context(args))
+    if args.dit_slots is not None:
+        runtime.configure_slots(args.dit_slots)
+    return runtime
 
 
 def load_reference(snapshot, runtime, offload_dir=None):
@@ -160,8 +165,13 @@ def load_reference(snapshot, runtime, offload_dir=None):
     return pipe
 
 
-def instrument(pipe, record, trace_steps):
-    """Attach recording hooks; returns a state dict the callbacks update."""
+def instrument(pipe, record, trace_steps, step_hashes=True):
+    """Attach recording hooks; returns a state dict the callbacks update.
+
+    ``step_hashes=False``: nothing is recorded while the transformer runs. Every hash
+    copies a tensor to the CPU, so the Python thread waits for the GPU there, and the
+    weight loader stops once its free slots are filled; the denoise then runs as in
+    ``Engine.generate``, with one synchronization at its end for the timing."""
     state = {"step": 0, "timestamps": {}}
     handles = []
 
@@ -184,6 +194,9 @@ def instrument(pipe, record, trace_steps):
         step = state["step"]
         if step == 0:
             state["timestamps"]["denoise_start"] = time.monotonic()
+        if not step_hashes:
+            return
+        if step == 0:
             for index, caption in enumerate(captions):
                 record(f"prompt_embeds.{index}", caption)
         record(f"step{step}.timestep", t)
@@ -191,7 +204,10 @@ def instrument(pipe, record, trace_steps):
 
     def transformer_post(module, args, kwargs, output):
         step = state["step"]
-        record(f"step{step}.model_output", output[0][0])
+        if step_hashes:
+            record(f"step{step}.model_output", output[0][0])
+        elif step == STEPS - 1:
+            torch.cuda.synchronize()  # the end of the denoise on the GPU, not of its launches
         state["timestamps"][f"step{step}_end"] = time.monotonic()
         state["step"] += 1
 
@@ -203,7 +219,7 @@ def instrument(pipe, record, trace_steps):
     blocks += [(f"layers.{i:02d}", m) for i, m in enumerate(pipe.transformer.layers)]
     for name, block in blocks:
         def block_post(module, args, output, name=name):
-            if state["step"] in trace_steps:
+            if step_hashes and state["step"] in trace_steps:
                 record(f"step{state['step']}.block.{name}", output)
         handles.append(block.register_forward_hook(block_post))
 
@@ -241,10 +257,11 @@ def instrument(pipe, record, trace_steps):
 def run_item(pipe, item, out, args, sampler):
     out.mkdir(parents=True, exist_ok=False)
     record = Recorder(out, args.save_tensors or bool(args.save_only), args.save_only)
-    state = instrument(pipe, record, set(args.trace_steps))
+    state = instrument(pipe, record, set(args.trace_steps), step_hashes=not args.no_step_hashes)
 
     def on_step_end(pipeline, step, timestep, tensors):
-        record(f"step{step}.latents", tensors["latents"])
+        if not args.no_step_hashes:
+            record(f"step{step}.latents", tensors["latents"])
         return tensors
 
     torch.cuda.reset_peak_memory_stats()
@@ -257,7 +274,11 @@ def run_item(pipe, item, out, args, sampler):
     torch.cuda.synchronize()
     finished = time.monotonic()
     state["detach"]()
-    image = result.images[0]
+    return finish_item(item, out, record, state, result.images[0], started, finished, sampler)
+
+
+def finish_item(item, out, record, state, image, started, finished, sampler):
+    """Save the image, record its pixels and build the manifest of one item."""
     image.save(out / "image.png")
     import numpy as np
     pixels = torch.from_numpy(np.asarray(image).copy())
@@ -286,6 +307,156 @@ def run_item(pipe, item, out, args, sampler):
         "png_sha256": hashlib.sha256((out / "image.png").read_bytes()).hexdigest(),
         "tensors": record.tensors,
     }
+
+
+def instrument_group(runtime, items, contexts, trace_steps, step_hashes=True):
+    """Recording hooks for a group (``run_group``): the hooks on the shared modules record
+    into the context of the image whose thread runs them. The text encoder runs in the
+    group's first pass, once per distinct prompt: its tensors go to every image of that
+    prompt; the images' own calls then reuse the pass's output and record nothing.
+    ``step_hashes=False``: nothing is recorded during the denoise (``instrument``)."""
+    from zimage_consumer import group
+    handles = []
+
+    def targets():
+        worker = group.current()
+        if worker is None:
+            return []
+        if isinstance(worker.tag, tuple):  # ("prompt", text): the text pass
+            return [c for c, item in zip(contexts, items) if item["prompt"] == worker.tag[1]]
+        return []
+
+    def image():
+        worker = group.current()
+        return contexts[worker.tag] if worker is not None and isinstance(worker.tag, int) else None
+
+    def text_pre(module, args, kwargs):
+        for context in targets():
+            context["record"]("text.input_ids", kwargs["input_ids"])
+            context["record"]("text.attention_mask", kwargs["attention_mask"])
+            context["state"]["timestamps"]["encode_start"] = time.monotonic()
+
+    def text_post(module, args, kwargs, output):
+        for context in targets():
+            for index, hidden in enumerate(output.hidden_states):
+                if hidden is not None:
+                    context["record"](f"text.hidden_states.{index:02d}", hidden)
+            context["state"]["timestamps"]["encode_end"] = time.monotonic()
+
+    handles.append(runtime.text_encoder.register_forward_pre_hook(text_pre, with_kwargs=True))
+    handles.append(runtime.text_encoder.register_forward_hook(text_post, with_kwargs=True))
+
+    def transformer_pre(module, args, kwargs):
+        context = image()
+        x, t, captions = args[:3]
+        record, state = context["record"], context["state"]
+        step = state["step"]
+        if step == 0:
+            state["timestamps"]["denoise_start"] = time.monotonic()
+        if not step_hashes:
+            return
+        if step == 0:
+            for index, caption in enumerate(captions):
+                record(f"prompt_embeds.{index}", caption)
+        record(f"step{step}.timestep", t)
+        record(f"step{step}.model_input", x[0])
+
+    def transformer_post(module, args, kwargs, output):
+        context = image()
+        state = context["state"]
+        if step_hashes:
+            context["record"](f"step{state['step']}.model_output", output[0][0])
+        elif state["step"] == STEPS - 1:
+            torch.cuda.synchronize()  # the end of this image's denoise on the GPU
+        state["timestamps"][f"step{state['step']}_end"] = time.monotonic()
+        state["step"] += 1
+
+    handles.append(runtime.transformer.register_forward_pre_hook(transformer_pre, with_kwargs=True))
+    handles.append(runtime.transformer.register_forward_hook(transformer_post, with_kwargs=True))
+
+    blocks = [(f"noise_refiner.{i}", m) for i, m in enumerate(runtime.transformer.noise_refiner)]
+    blocks += [(f"context_refiner.{i}", m) for i, m in enumerate(runtime.transformer.context_refiner)]
+    blocks += [(f"layers.{i:02d}", m) for i, m in enumerate(runtime.transformer.layers)]
+    for name, block in blocks:
+        def block_post(module, args, output, name=name):
+            context = image()
+            if step_hashes and context["state"]["step"] in trace_steps:
+                context["record"](f"step{context['state']['step']}.block.{name}", output)
+        handles.append(block.register_forward_hook(block_post))
+
+    vae = runtime.vae
+    original_decode = vae.decode
+
+    def decode(latents, *args, **kwargs):
+        context = image()
+        context["state"]["timestamps"]["decode_start"] = time.monotonic()
+        context["record"]("vae.decode_input", latents)
+        result = original_decode(latents, *args, **kwargs)
+        context["record"]("vae.decode_output", result[0] if isinstance(result, tuple) else result.sample)
+        context["state"]["timestamps"]["decode_end"] = time.monotonic()
+        return result
+
+    vae.decode = decode
+
+    def detach():
+        for handle in handles:
+            handle.remove()
+        del vae.decode
+
+    return detach
+
+
+def run_group(runtime, items, outs, args, sampler):
+    """Run ``items`` (one size) as one group; one manifest per item, as ``run_item`` makes."""
+    contexts = []
+    for item, out in zip(items, outs):
+        out.mkdir(parents=True, exist_ok=False)
+        contexts.append({"record": Recorder(out, args.save_tensors or bool(args.save_only), args.save_only),
+                         "state": {"step": 0, "timestamps": {}}})
+    detach = instrument_group(runtime, items, contexts, set(args.trace_steps), step_hashes=not args.no_step_hashes)
+
+    def job(index):
+        item, context = items[index], contexts[index]
+
+        def run(pipe):
+            original_prepare = pipe.prepare_latents
+
+            def prepare_latents(*a, **k):
+                latents = original_prepare(*a, **k)
+                context["record"]("initial_latents", latents)
+                return latents
+
+            pipe.prepare_latents = prepare_latents
+
+            def on_step_end(pipeline, step, timestep, tensors):
+                if not args.no_step_hashes:
+                    context["record"](f"step{step}.latents", tensors["latents"])
+                return tensors
+
+            generator = torch.Generator("cuda").manual_seed(item["seed"])
+            result = pipe(prompt=item["prompt"], height=item["height"], width=item["width"],
+                          num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator,
+                          callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
+            torch.cuda.synchronize()
+            context["finished"] = time.monotonic()
+            return result.images[0]
+        return run
+
+    torch.cuda.reset_peak_memory_stats()
+    started = time.monotonic()
+    try:
+        with torch.inference_mode():
+            images = runtime.generate_group([item["prompt"] for item in items], [job(i) for i in range(len(items))])
+    finally:
+        detach()
+    finished = time.monotonic()
+    manifests = []
+    for index, (item, out, context, image) in enumerate(zip(items, outs, contexts, images)):
+        manifest = finish_item(item, out, context["record"], context["state"], image, started, finished, sampler)
+        manifest["group"] = {"size": len(items), "index": index, "ids": [i["id"] for i in items],
+                             "ready_seconds": round(context["finished"] - started, 3)}
+        manifests.append(manifest)
+    return manifests
 
 
 def environment(args):
@@ -356,7 +527,13 @@ def main():
                         help="consumer with --ram-gib: performance lets the planner choose FP8 weights and the "
                              "tiled decode (not exact) when they save time")
     parser.add_argument("--fp8-dir", type=Path, help="performance: FP8 weights (default: SNAPSHOT-fp8)")
+    parser.add_argument("--lossless-dir", type=Path,
+                        help="consumer with --ram-gib: the planner chooses, for each image, between the bf16 "
+                             "weights and these compressed ones (tools/convert_lossless.py; exact either way)")
     parser.add_argument("--slots", type=int, default=3, help="consumer: GPU buffers for streamed blocks")
+    parser.add_argument("--dit-slots", type=int,
+                        help="consumer: GPU buffers for streamed transformer blocks (default: --slots, or with "
+                             "--ram-gib the planner's choice)")
     parser.add_argument("--resident", type=int, help="consumer: transformer blocks kept on the GPU")
     parser.add_argument("--cache-policy", choices=["adaptive", "dit-first", "planned"], default="adaptive",
                         help="consumer: what the RAM cache holds first")
@@ -376,6 +553,12 @@ def main():
     parser.add_argument("--items", nargs="*", help="Corpus ids (default: all)")
     parser.add_argument("--trace-steps", type=int, nargs="*", default=[0],
                         help="Steps whose 34 block outputs are recorded")
+    parser.add_argument("--group", type=int, default=1,
+                        help="consumer: run the items N at a time as one group (docs/multi-image.md); "
+                             "the items of a group must share one size")
+    parser.add_argument("--no-step-hashes", action="store_true",
+                        help="Record nothing during the denoise (no synchronization, as in production); the "
+                             "steps before the last are then timed as launched, not as run")
     parser.add_argument("--save-tensors", action="store_true")
     parser.add_argument("--save-only", nargs="+", metavar="PATTERN",
                         help="save only these tensors (fnmatch patterns), e.g. vae.decode_input")
@@ -387,8 +570,12 @@ def main():
 
     if args.ram_gib is not None and (args.machine is None or args.runtime != "consumer"):
         parser.error("--ram-gib needs --runtime consumer and --machine")
+    if args.group < 1 or (args.group > 1 and args.runtime != "consumer"):
+        parser.error("--group N needs N >= 1, and --runtime consumer above 1")
     if args.mode == "performance" and (args.ram_gib is None or args.transformer_dir or args.text_encoder_dir):
         parser.error("--mode performance needs --ram-gib, and chooses the weights itself")
+    if args.lossless_dir and (args.ram_gib is None or args.transformer_dir or args.text_encoder_dir):
+        parser.error("--lossless-dir needs --ram-gib, and chooses the weights itself")
     corpus = expand_corpus(json.loads(args.corpus.read_text(encoding="utf-8")))
     if args.items:
         by_id = {item["id"]: item for item in corpus}
@@ -410,35 +597,48 @@ def main():
     load_seconds = time.monotonic() - load_start
     env = environment(args)
     planner = None
-    fp8 = loaded = None
+    fp8 = loaded = lossless = None
+    directories = {}
     if args.ram_gib is not None:
         from zimage_consumer import budget
         planner = (budget.Inventory.from_snapshot(args.snapshot, args.transformer_dir, args.text_encoder_dir),
                    budget.Machine.load(args.machine))
         if args.mode == "performance":
             fp8 = budget.fp8_inventory(args.snapshot, args.fp8_dir)
-            fp8_dir = args.fp8_dir or Path(str(args.snapshot) + "-fp8")
+            directories["fp8"] = args.fp8_dir or Path(str(args.snapshot) + "-fp8")
+        if args.lossless_dir:
+            lossless = budget.lossless_inventory(args.snapshot, args.lossless_dir)
+            if lossless is None:
+                sys.exit(f"{args.lossless_dir}: no complete compressed component (tools/convert_lossless.py)")
+            directories["lossless"] = args.lossless_dir
     try:
-        for index, item in enumerate(corpus):
-            out = args.output / item["id"]
+        chunks = [corpus[i:i + args.group] for i in range(0, len(corpus), args.group)]
+        position = 0
+        for chunk in chunks:
+            if len({(i["width"], i["height"]) for i in chunk}) > 1:
+                sys.exit(f"--group: the items {[i['id'] for i in chunk]} do not share one size")
+            outs = [args.output / item["id"] for item in chunk]
             plan = None
             rebuild = None
             if planner is not None:
-                caption = runtime.caption_tokens(item["prompt"])
+                caption = max(runtime.caption_tokens(item["prompt"]) for item in chunk)
+                first = chunk[0]
                 try:
-                    plan = budget.plan(*planner, item["width"], item["height"], args.vram_budget_gib, args.ram_gib,
+                    plan = budget.plan(*planner, first["width"], first["height"], args.vram_budget_gib, args.ram_gib,
                                        caption_tokens=caption, cached_now=runtime.cached_units(), mode=args.mode,
-                                       fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries)
+                                       fp8=fp8, loaded=loaded, prompt_cache_entries=args.prompt_cache_entries,
+                                       slots=args.dit_slots, images=len(chunk), lossless=lossless)
                 except budget.Infeasible as error:
                     # Recorded, so that a gate can tell an expected refusal from a missing run.
-                    out.mkdir(parents=True, exist_ok=False)
-                    (out / "refused.json").write_text(json.dumps(
-                        {"item": item, "reason": error.reason, "needs": error.needs,
-                         "vram_gib": args.vram_budget_gib, "ram_gib": args.ram_gib, "mode": args.mode}, indent=1),
-                        encoding="utf-8")
-                    print(f"{item['id']}: refused, does not fit: {error.reason}", flush=True)
+                    for item, out in zip(chunk, outs):
+                        out.mkdir(parents=True, exist_ok=False)
+                        (out / "refused.json").write_text(json.dumps(
+                            {"item": item, "reason": error.reason, "needs": error.needs,
+                             "vram_gib": args.vram_budget_gib, "ram_gib": args.ram_gib, "mode": args.mode,
+                             "group": len(chunk)}, indent=1), encoding="utf-8")
+                        print(f"{item['id']}: refused, does not fit: {error.reason}", flush=True)
                     continue
-                if args.mode == "performance":
+                if args.mode == "performance" or lossless is not None:
                     profile = plan["profile"]
                     weights = {"dit": profile["dit"], "text": profile["text"]}
                     if weights != (loaded or {"dit": "bf16", "text": "bf16"}):
@@ -447,8 +647,10 @@ def main():
                         runtime.close()
                         runtime = pipe = None
                         gc.collect()
-                        args.transformer_dir = fp8_dir / "transformer" if profile["dit"] == "fp8" else None
-                        args.text_encoder_dir = fp8_dir / "text_encoder" if profile["text"] == "fp8" else None
+                        args.transformer_dir = (directories[profile["dit"]] / "transformer"
+                                                if profile["dit"] != "bf16" else None)
+                        args.text_encoder_dir = (directories[profile["text"]] / "text_encoder"
+                                                 if profile["text"] != "bf16" else None)
                         runtime = load_consumer(args.snapshot, args)
                         pipe = runtime.pipeline
                         args.transformer_dir = args.text_encoder_dir = None
@@ -459,21 +661,28 @@ def main():
                     loaded = weights
                     runtime.vae_tiling = profile["decode"]
                 runtime.configure_cache(plan["runtime"]["ram_cache_gib"] * 2**30, plan["runtime"]["dit_cache_blocks"])
+                runtime.configure_slots(plan["runtime"]["slots"])
                 print(budget.format_plan(plan), flush=True)
-            manifest = run_item(pipe, item, out, args, sampler)
-            if plan is not None:
-                manifest["plan"] = plan
-            if rebuild is not None:  # part of this image's time, as the plan counts it
-                manifest["seconds"]["rebuild"] = round(rebuild, 3)
-                manifest["seconds"]["total"] = round(manifest["seconds"]["total"] + rebuild, 3)
-            manifest["environment"] = env
-            manifest["load_seconds"] = round(load_seconds, 1)
-            manifest["position_in_process"] = index
-            if runtime is not None:
-                manifest["runtime_report"] = runtime.take_report()
-            (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-            print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
-            rss = manifest["memory"]["process_peak_rss_GiB"]
+            if len(chunk) == 1:
+                manifests = [run_item(pipe, chunk[0], outs[0], args, sampler)]
+            else:
+                manifests = run_group(runtime, chunk, outs, args, sampler)
+            report = runtime.take_report() if runtime is not None else None
+            for item, out, manifest in zip(chunk, outs, manifests):
+                if plan is not None:
+                    manifest["plan"] = plan
+                if rebuild is not None:  # part of this image's time, as the plan counts it
+                    manifest["seconds"]["rebuild"] = round(rebuild, 3)
+                    manifest["seconds"]["total"] = round(manifest["seconds"]["total"] + rebuild, 3)
+                manifest["environment"] = env
+                manifest["load_seconds"] = round(load_seconds, 1)
+                manifest["position_in_process"] = position
+                position += 1
+                if report is not None:
+                    manifest["runtime_report"] = report  # the group's, in each of its manifests
+                (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+                print(f"{item['id']}: {manifest['seconds']} png {manifest['png_sha256'][:16]}", flush=True)
+            rss = manifests[-1]["memory"]["process_peak_rss_GiB"]
             if args.max_rss_gib is not None and rss > args.max_rss_gib:
                 print(f"peak RSS {rss} GiB exceeds --max-rss-gib {args.max_rss_gib}", flush=True)
                 sys.exit(2)

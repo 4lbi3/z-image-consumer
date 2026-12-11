@@ -1,0 +1,436 @@
+{
+ "summary": {
+  "performance": {
+   "config": "performance",
+   "build_s": 1.55,
+   "first_image_s": 33.65,
+   "first_compiles": 0,
+   "compiles_by_item": {
+    "hanfu-1024-s42": 0,
+    "cat-1024-s42": 0,
+    "neon_sign-wide-s42": 0,
+    "hanfu-512-s42": 0,
+    "hanfu-1024-s42-r1": 0,
+    "hanfu-1024-s42-r2": 0,
+    "hanfu-1024-s42-r3": 0
+   },
+   "warm": [
+    29.39,
+    29.67,
+    30.4
+   ],
+   "warm_median_s": 29.67,
+   "recompiles_after_warmup": 0,
+   "device_peak_MiB": 4937,
+   "context_plus_reserved_MiB": 4889,
+   "disk_GB_first": 56.96,
+   "disk_GB_warm": [
+    51.23,
+    51.23,
+    51.23
+   ],
+   "steps_warm": [
+    [
+     3.35,
+     3.315,
+     3.398,
+     3.453,
+     3.488,
+     3.478,
+     3.479
+    ]
+   ],
+   "compiled": null,
+   "plan": {
+    "profile": {
+     "dit": "lossless",
+     "text": "bf16",
+     "decode": "exact"
+    },
+    "runtime": {
+     "vram_budget_gib": 5.5,
+     "ram_cache_gib": 5.497,
+     "dit_cache_blocks": 2,
+     "vae_tiling": "exact",
+     "slots": 3,
+     "staging": 2,
+     "images": 1
+    },
+    "layout": {
+     "allocator_cap_MiB": 4234,
+     "tokens": 4224,
+     "slots": 3,
+     "text_slots": 3,
+     "resident_blocks": 6,
+     "available_MiB": 2269,
+     "cached_dit_blocks": 2,
+     "cached_text_layers": 23,
+     "ram_cache_MiB": 5459
+    },
+    "seconds": {
+     "encode": 3.1,
+     "load": 0.64,
+     "denoise": 26.68,
+     "total_range": [
+      32.6,
+      32.6
+     ],
+     "step": 3.203,
+     "first_step": 4.262,
+     "decode": 0.84,
+     "cache_fill_pin": 1.38,
+     "total": 32.65,
+     "per_image": 32.65
+    }
+   }
+  },
+  "fp8-dit": {
+   "config": "fp8-dit",
+   "build_s": 0.94,
+   "first_image_s": 35.35,
+   "first_compiles": 0,
+   "compiles_by_item": {
+    "hanfu-1024-s42": 0,
+    "cat-1024-s42": 0,
+    "neon_sign-wide-s42": 0,
+    "hanfu-512-s42": 0
+   },
+   "warm": [],
+   "warm_median_s": null,
+   "recompiles_after_warmup": 0,
+   "device_peak_MiB": 5055,
+   "context_plus_reserved_MiB": 5007,
+   "disk_GB_first": 36.7,
+   "disk_GB_warm": [],
+   "steps_warm": [],
+   "compiled": null,
+   "plan": {
+    "profile": {
+     "dit": "fp8",
+     "text": "bf16",
+     "decode": "exact"
+    },
+    "runtime": {
+     "vram_budget_gib": 5.5,
+     "ram_cache_gib": 5.497,
+     "dit_cache_blocks": 0,
+     "vae_tiling": "exact",
+     "slots": 3,
+     "staging": 2,
+     "images": 1
+    },
+    "layout": {
+     "allocator_cap_MiB": 4234,
+     "tokens": 4224,
+     "slots": 3,
+     "text_slots": 3,
+     "resident_blocks": 14,
+     "available_MiB": 2522,
+     "cached_dit_blocks": 0,
+     "cached_text_layers": 26,
+     "ram_cache_MiB": 5460
+    },
+    "seconds": {
+     "encode": 1.43,
+     "load": 1.07,
+     "denoise": 27.2,
+     "total_range": [
+      30.5,
+      30.5
+     ],
+     "step": 3.296,
+     "first_step": 4.121,
+     "decode": 0.84,
+     "cache_fill_pin": 0.0,
+     "total": 30.53,
+     "per_image": 30.53
+    },
+    "block_ms_planned": null
+   }
+  },
+  "compiled-bf16": {
+   "config": "compiled-bf16",
+   "build_s": 1.38,
+   "first_image_s": 51.07,
+   "first_compiles": 2,
+   "compiles_by_item": {
+    "hanfu-1024-s42": 2,
+    "cat-1024-s42": 1,
+    "neon_sign-wide-s42": 1,
+    "hanfu-512-s42": 2,
+    "hanfu-1024-s42-r1": 0,
+    "hanfu-1024-s42-r2": 0,
+    "hanfu-1024-s42-r3": 0
+   },
+   "warm": [
+    27.02,
+    27.19,
+    27.17
+   ],
+   "warm_median_s": 27.17,
+   "recompiles_after_warmup": 0,
+   "device_peak_MiB": 4795,
+   "context_plus_reserved_MiB": 4747,
+   "disk_GB_first": 56.96,
+   "disk_GB_warm": [
+    50.99,
+    50.99,
+    50.99
+   ],
+   "steps_warm": [
+    [
+     2.974,
+     2.974,
+     3.005,
+     2.978,
+     2.973,
+     2.97,
+     2.997
+    ]
+   ],
+   "compiled": {
+    "mode": "bf16",
+    "sage": false,
+    "real_rope": true,
+    "compiles": 6,
+    "compile_seconds": 43.08,
+    "calls": 1792,
+    "eager_calls": 0,
+    "tokens": {
+     "1024": 16,
+     "1152": 240,
+     "4032": 16,
+     "4096": 320,
+     "4128": 240,
+     "4224": 960
+    }
+   },
+   "plan": {
+    "profile": {
+     "dit": "bf16-compiled",
+     "text": "bf16",
+     "decode": "exact",
+     "weights": "lossless"
+    },
+    "runtime": {
+     "vram_budget_gib": 5.5,
+     "ram_cache_gib": 5.497,
+     "dit_cache_blocks": 2,
+     "vae_tiling": "exact",
+     "slots": 3,
+     "staging": 2,
+     "images": 1
+    },
+    "layout": {
+     "allocator_cap_MiB": 4234,
+     "tokens": 4224,
+     "slots": 3,
+     "text_slots": 3,
+     "resident_blocks": 6,
+     "available_MiB": 2269,
+     "cached_dit_blocks": 2,
+     "cached_text_layers": 23,
+     "ram_cache_MiB": 5459
+    },
+    "seconds": {
+     "encode": 3.1,
+     "load": 0.64,
+     "denoise": 23.16,
+     "total_range": [
+      29.1,
+      29.1
+     ],
+     "step": 2.756,
+     "first_step": 3.867,
+     "decode": 0.84,
+     "cache_fill_pin": 1.38,
+     "total": 29.12,
+     "per_image": 29.12
+    },
+    "block_ms_planned": 81.3
+   }
+  },
+  "compiled-w8a8": {
+   "config": "compiled-w8a8",
+   "build_s": 0.93,
+   "first_image_s": 41.13,
+   "first_compiles": 2,
+   "compiles_by_item": {
+    "hanfu-1024-s42": 2,
+    "cat-1024-s42": 1,
+    "neon_sign-wide-s42": 1,
+    "hanfu-512-s42": 2,
+    "hanfu-1024-s42-r1": 0,
+    "hanfu-1024-s42-r2": 0,
+    "hanfu-1024-s42-r3": 0
+   },
+   "warm": [
+    14.5,
+    14.59,
+    14.73
+   ],
+   "warm_median_s": 14.59,
+   "recompiles_after_warmup": 0,
+   "device_peak_MiB": 5155,
+   "context_plus_reserved_MiB": 5107,
+   "disk_GB_first": 34.75,
+   "disk_GB_warm": [
+    29.03,
+    29.03,
+    29.03
+   ],
+   "steps_warm": [
+    [
+     1.416,
+     1.375,
+     1.347,
+     1.374,
+     1.375,
+     1.376,
+     1.373
+    ]
+   ],
+   "compiled": {
+    "mode": "w8a8",
+    "sage": false,
+    "real_rope": true,
+    "compiles": 6,
+    "compile_seconds": 42.87,
+    "calls": 1792,
+    "eager_calls": 14,
+    "tokens": {
+     "1024": 16,
+     "1152": 240,
+     "4032": 16,
+     "4096": 320,
+     "4128": 240,
+     "4224": 960
+    }
+   },
+   "plan": {
+    "profile": {
+     "dit": "w8a8-compiled",
+     "text": "bf16",
+     "decode": "exact",
+     "weights": "w8a8"
+    },
+    "runtime": {
+     "vram_budget_gib": 5.5,
+     "ram_cache_gib": 5.497,
+     "dit_cache_blocks": 0,
+     "vae_tiling": "exact",
+     "slots": 3,
+     "staging": 2,
+     "images": 1
+    },
+    "layout": {
+     "allocator_cap_MiB": 4234,
+     "tokens": 4224,
+     "slots": 3,
+     "text_slots": 3,
+     "resident_blocks": 16,
+     "available_MiB": 2931,
+     "cached_dit_blocks": 0,
+     "cached_text_layers": 26,
+     "ram_cache_MiB": 5460
+    },
+    "seconds": {
+     "encode": 1.43,
+     "load": 1.24,
+     "denoise": 12.29,
+     "total_range": [
+      15.8,
+      15.8
+     ],
+     "step": 1.424,
+     "first_step": 2.32,
+     "decode": 0.84,
+     "cache_fill_pin": 0.0,
+     "total": 15.8,
+     "per_image": 15.8
+    },
+    "block_ms_planned": 42.0
+   }
+  }
+ },
+ "quality": {
+  "fp8-dit": {
+   "cat-1024-s42": {
+    "psnr_db": 31.06,
+    "ssim": 0.9662,
+    "mean_abs": 4.176,
+    "share_over_16": 0.04597
+   },
+   "hanfu-1024-s42": {
+    "psnr_db": 25.15,
+    "ssim": 0.92183,
+    "mean_abs": 5.684,
+    "share_over_16": 0.13631
+   },
+   "hanfu-512-s42": {
+    "psnr_db": 24.68,
+    "ssim": 0.91413,
+    "mean_abs": 5.71,
+    "share_over_16": 0.11647
+   },
+   "neon_sign-wide-s42": {
+    "psnr_db": 21.78,
+    "ssim": 0.76883,
+    "mean_abs": 10.558,
+    "share_over_16": 0.23435
+   }
+  },
+  "compiled-bf16": {
+   "cat-1024-s42": {
+    "psnr_db": 43.04,
+    "ssim": 0.99599,
+    "mean_abs": 0.892,
+    "share_over_16": 0.00132
+   },
+   "hanfu-1024-s42": {
+    "psnr_db": 31.41,
+    "ssim": 0.97396,
+    "mean_abs": 2.251,
+    "share_over_16": 0.03931
+   },
+   "hanfu-512-s42": {
+    "psnr_db": 29.31,
+    "ssim": 0.96671,
+    "mean_abs": 2.712,
+    "share_over_16": 0.04792
+   },
+   "neon_sign-wide-s42": {
+    "psnr_db": 28.04,
+    "ssim": 0.9368,
+    "mean_abs": 3.751,
+    "share_over_16": 0.05982
+   }
+  },
+  "compiled-w8a8": {
+   "cat-1024-s42": {
+    "psnr_db": 23.16,
+    "ssim": 0.87715,
+    "mean_abs": 9.701,
+    "share_over_16": 0.17282
+   },
+   "hanfu-1024-s42": {
+    "psnr_db": 21.24,
+    "ssim": 0.86345,
+    "mean_abs": 9.816,
+    "share_over_16": 0.20559
+   },
+   "hanfu-512-s42": {
+    "psnr_db": 22.42,
+    "ssim": 0.88392,
+    "mean_abs": 8.262,
+    "share_over_16": 0.1708
+   },
+   "neon_sign-wide-s42": {
+    "psnr_db": 21.1,
+    "ssim": 0.77817,
+    "mean_abs": 10.569,
+    "share_over_16": 0.22136
+   }
+  }
+ }
+}

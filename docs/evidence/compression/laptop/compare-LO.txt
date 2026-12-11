@@ -1,0 +1,4 @@
+chinese_poster-512-s42: ok (image) 109/109
+cat-1024-s42: ok (image) 109/109
+hanfu-1024-s42: ok (image) 109/109
+3/3 expected outcomes in runs\df11-LO-lossless against runs\oracle-laptop

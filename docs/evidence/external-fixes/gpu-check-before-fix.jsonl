@@ -1,0 +1,3 @@
+{"check": "start", "loaders": 0, "allocated_MiB": 0, "reserved_MiB": 0}
+{"check": "df11 start error on base", "error": "[Errno 5] read error on dit.base (injected)", "planned_dit": "lossless", "loaders": 1, "loaders_at_start": 0, "runtime_dropped": true, "allocated_MiB": 1183, "reserved_MiB": 1204}
+{"check": "df11 start error on resident", "error": "[Errno 5] read error on dit.layers.6 (injected)", "planned_dit": "lossless", "loaders": 2, "loaders_at_start": 0, "runtime_dropped": true, "allocated_MiB": 2366, "reserved_MiB": 3084}

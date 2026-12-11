@@ -1,0 +1,52 @@
+W1208 04:47:28.025000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_inductor/utils.py:2143] [0/0] Not enough SMs to use max_autotune_gemm mode
+4096 {'first_s': 7.745, 'block_ms': 35.644, 'compiles': 1}
+V1208 04:47:31.812000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/1] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:47:31.812000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/1] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:47:31.812000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/1] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4160
+4160 {'first_s': 5.095, 'block_ms': 37.139, 'compiles': 1}
+V1208 04:47:37.464000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/2] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:47:37.464000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/2] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:47:37.464000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/2] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4128
+V1208 04:47:37.464000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/2] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4128
+4128 {'first_s': 4.962, 'block_ms': 37.064, 'compiles': 1}
+V1208 04:47:42.981000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/3] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:47:42.981000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/3] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:47:42.981000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/3] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4224
+V1208 04:47:42.981000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/3] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4224
+V1208 04:47:42.981000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/3] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4224
+4224 {'first_s': 5.347, 'block_ms': 37.163, 'compiles': 1}
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles]     - 0/3: tensor 'x' size mismatch at index 1. expected 4224, actual 4384
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4384
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4384
+V1208 04:47:48.884000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/4] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4384
+4384 {'first_s': 4.962, 'block_ms': 39.649, 'compiles': 1}
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     - 0/4: tensor 'x' size mismatch at index 1. expected 4384, actual 4608
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     - 0/3: tensor 'x' size mismatch at index 1. expected 4224, actual 4608
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4608
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4608
+V1208 04:47:54.438000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/5] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4608
+4608 {'first_s': 5.042, 'block_ms': 41.69, 'compiles': 1}
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/5: tensor 'x' size mismatch at index 1. expected 4608, actual 1056
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/4: tensor 'x' size mismatch at index 1. expected 4384, actual 1056
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/3: tensor 'x' size mismatch at index 1. expected 4224, actual 1056
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 1056
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 1056
+V1208 04:48:00.107000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/6] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 1056
+1056 {'first_s': 5.159, 'block_ms': 7.736, 'compiles': 1}
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles] Recompiling function block in /workspace/zic-graphs/zimage_consumer/compiled.py:468
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     triggered by the following guard failure(s):
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/6: tensor 'x' size mismatch at index 1. expected 1056, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/5: tensor 'x' size mismatch at index 1. expected 4608, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/4: tensor 'x' size mismatch at index 1. expected 4384, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/3: tensor 'x' size mismatch at index 1. expected 4224, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/2: tensor 'x' size mismatch at index 1. expected 4128, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/1: tensor 'x' size mismatch at index 1. expected 4160, actual 4032
+V1208 04:48:05.380000 645521 /workspace/z-image-consumer/.venv/lib/python3.12/site-packages/torch/_dynamo/guards.py:6374] [0/7] [__recompiles]     - 0/0: tensor 'x' size mismatch at index 1. expected 4096, actual 4032
+4032 {'first_s': 5.021, 'block_ms': 35.843, 'compiles': 1}
+{"kind": "static", "4096": {"first_s": 7.745, "block_ms": 35.644, "compiles": 1}, "4160": {"first_s": 5.095, "block_ms": 37.139, "compiles": 1}, "4128": {"first_s": 4.962, "block_ms": 37.064, "compiles": 1}, "4224": {"first_s": 5.347, "block_ms": 37.163, "compiles": 1}, "4384": {"first_s": 4.962, "block_ms": 39.649, "compiles": 1}, "4608": {"first_s": 5.042, "block_ms": 41.69, "compiles": 1}, "1056": {"first_s": 5.159, "block_ms": 7.736, "compiles": 1}, "4032": {"first_s": 5.021, "block_ms": 35.843, "compiles": 1}}

@@ -1,0 +1,3 @@
+Resolved 73 packages in 2ms
+Uninstalled 1 package in 138ms
+ - triton-windows==3.9.0.post30

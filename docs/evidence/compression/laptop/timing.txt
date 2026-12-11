@@ -1,0 +1,115 @@
+== runs/df11-LA-bf16
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      36.0      25.0     36.02    5.22   3.04        9      3.85     5.69  bf16
+     1      32.1      22.7     32.12    5.39   3.00        9      3.85     5.69  bf16
+     1      31.6      22.7     31.59    5.36   2.94        9      3.85     5.69  bf16
+     1      31.6      22.7     31.61    5.33   2.96        9      3.85     5.70  bf16
+all 4 images: 131.3 s (32.84 s per image), predicted 93.0 s
+warm, after the first group: 3 images in 95.3 s (31.78 s per image)
+== runs/df11-LA-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      19.6      18.0     19.62    4.72   1.43        7      3.66     5.51  lossless
+     1      17.4      15.8     17.41    4.55   1.44        7      3.66     5.51  lossless
+     1      17.5      15.8     17.53    4.70   1.44        7      3.66     5.51  lossless
+     1      17.1      15.8     17.12    4.53   1.45        7      3.66     5.51  lossless
+all 4 images: 71.7 s (17.92 s per image), predicted 65.6 s
+warm, after the first group: 3 images in 52.1 s (17.35 s per image)
+== runs/df11-LA-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      21.6      18.0     21.61    5.22   1.50        7      3.66     5.53  lossless (other: 25.0)
+     1      18.2      15.8     18.16    5.03   1.49        7      3.66     5.53  lossless (other: 28.0)
+     1      18.2      15.8     18.23    5.20   1.49        7      3.66     5.53  lossless (other: 28.0)
+     1      17.4      15.8     17.44    4.47   1.49        7      3.66     5.53  lossless (other: 28.0)
+all 4 images: 75.4 s (18.86 s per image), predicted 65.6 s
+warm, after the first group: 3 images in 53.8 s (17.94 s per image)
+== runs/df11-LG-bf16
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     4      45.7      34.3     11.42    5.83   4.24        7      3.57     5.74  bf16
+     4      38.7      33.5      9.68    5.20   3.79        7      3.58     5.76  bf16
+all 8 images: 84.4 s (10.55 s per image), predicted 67.8 s
+warm, after the first group: 4 images in 38.7 s (9.68 s per image)
+== runs/df11-LG-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     4      34.7      33.4      8.67    5.55   3.29        7      3.72     5.43  lossless
+     4      31.5      32.5      7.86    2.83   3.36        7      3.73     5.45  lossless
+all 8 images: 66.1 s (8.27 s per image), predicted 66.0 s
+warm, after the first group: 4 images in 31.5 s (7.86 s per image)
+== runs/df11-LG-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     4      35.7      33.4      8.93    6.23   3.33        7      3.72     5.43  lossless (other: 34.3)
+     4      34.0      32.5      8.50    3.30   3.58        7      3.73     5.45  lossless (other: 38.5)
+all 8 images: 69.7 s (8.71 s per image), predicted 66.0 s
+warm, after the first group: 4 images in 34.0 s (8.50 s per image)
+== runs/df11-LC-bf16
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      36.8      33.4     36.78    4.78   3.28        7      3.88     7.61  bf16
+     1      33.7      30.2     33.72    4.88   3.34        7      3.86     7.61  bf16
+     1      32.5      30.4     32.55    4.22   3.32        7      3.87     7.61  bf16
+all 3 images: 103.0 s (34.35 s per image), predicted 94.0 s
+warm, after the first group: 2 images in 66.3 s (33.13 s per image)
+== runs/df11-LC-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      35.8      32.7     35.77    6.75   3.33        6      3.68     7.40  lossless
+     1      31.0      28.8     31.05    2.38   3.42        6      3.67     7.40  lossless
+     1      32.5      29.0     32.52    2.03   3.69        6      3.67     7.41  lossless
+all 3 images: 99.3 s (33.11 s per image), predicted 90.5 s
+warm, after the first group: 2 images in 63.6 s (31.78 s per image)
+== runs/df11-LC-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      35.9      32.7     35.88    6.45   3.37        6      3.68     7.40  lossless (other: 33.4)
+     1      32.3      28.8     32.27    2.20   3.61        6      3.67     7.41  lossless (other: 35.9)
+     1      33.1      29.0     33.09    2.33   3.70        6      3.67     7.41  lossless (other: 36.0)
+all 3 images: 101.2 s (33.74 s per image), predicted 90.5 s
+warm, after the first group: 2 images in 65.4 s (32.68 s per image)
+== runs/df11-LH-bf16
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      59.6      57.5     29.80    6.05   6.26        6      3.60     7.61  bf16
+     2      55.9      54.3     27.97    2.48   6.42        6      3.60     7.61  bf16
+all 4 images: 115.5 s (28.88 s per image), predicted 111.8 s
+warm, after the first group: 2 images in 55.9 s (27.97 s per image)
+== runs/df11-LH-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      63.6      57.6     31.82    6.66   6.80        6      3.74     7.51  lossless
+     2      63.1      54.5     31.53    1.75   7.45        6      3.74     7.51  lossless
+all 4 images: 126.7 s (31.68 s per image), predicted 112.1 s
+warm, after the first group: 2 images in 63.1 s (31.53 s per image)
+== runs/df11-LH-auto
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      63.2      57.5     31.60    6.39   6.58        6      3.60     7.61  bf16 (other: 57.6)
+     2      61.7      54.3     30.86    2.78   7.09        6      3.60     7.61  bf16 (other: 60.6)
+all 4 images: 124.9 s (31.23 s per image), predicted 111.8 s
+warm, after the first group: 2 images in 61.7 s (30.86 s per image)
+== runs/df11-LO-lossless
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      20.9      17.8     20.89    5.59   1.27        9      3.95     7.45  lossless
+     1      35.3      30.3     35.33    5.19   3.44        6      3.67     7.51  lossless
+     1      36.2      30.9     36.23    4.72   3.63        6      3.68     7.52  lossless
+all 3 images: 92.5 s (30.82 s per image), predicted 79.0 s
+warm, after the first group: 2 images in 71.6 s (35.78 s per image)
+== runs/df11-LH-lossless-r2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      60.7      57.6     30.34    6.80   6.36        6      3.74     7.51  lossless
+     2      56.8      54.5     28.41    1.66   6.70        6      3.74     7.51  lossless
+all 4 images: 117.5 s (29.38 s per image), predicted 112.1 s
+warm, after the first group: 2 images in 56.8 s (28.41 s per image)
+== runs/df11-LH-bf16-r2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     2      60.9      57.5     30.46    5.49   6.44        6      3.60     7.61  bf16
+     2      60.2      54.3     30.12    2.70   6.92        6      3.60     7.61  bf16
+all 4 images: 121.2 s (30.29 s per image), predicted 111.8 s
+warm, after the first group: 2 images in 60.2 s (30.12 s per image)
+== runs/df11-LC-bf16-r2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      39.1      33.4     39.12    5.55   3.31        7      3.88     7.62  bf16
+     1      35.1      30.2     35.08    5.12   3.48        7      3.86     7.62  bf16
+     1      36.0      30.4     35.95    5.12   3.60        7      3.87     7.62  bf16
+all 3 images: 110.2 s (36.72 s per image), predicted 94.0 s
+warm, after the first group: 2 images in 71.0 s (35.52 s per image)
+== runs/df11-LA-bf16-r2
+images  measured predicted per image  encode   step resident alloc GiB  RSS GiB  weights (other: predicted)
+     1      36.7      25.0     36.73    5.78   3.07        9      3.85     5.70  bf16
+     1      32.0      22.7     31.98    4.95   3.09        9      3.85     5.70  bf16
+     1      33.1      22.7     33.08    5.53   3.10        9      3.85     5.70  bf16
+     1      33.0      22.7     33.00    5.52   3.08        9      3.85     5.70  bf16
+all 4 images: 134.8 s (33.70 s per image), predicted 93.0 s
+warm, after the first group: 3 images in 98.1 s (32.69 s per image)

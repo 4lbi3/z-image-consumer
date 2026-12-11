@@ -1,0 +1,65 @@
+{
+ "mode": "bf16",
+ "sage": false,
+ "layers": [
+  12,
+  13,
+  14,
+  15
+ ],
+ "tokens": 4224,
+ "step": 3,
+ "unit_MiB": 345.1,
+ "gpu_before": {
+  "clocks.sm": "210 MHz",
+  "clocks.mem": "405 MHz",
+  "temperature.gpu": "59",
+  "power.draw": "10.19 W",
+  "pstate": "P8"
+ },
+ "first_call_s": 15.99,
+ "compiles_first_round": 1,
+ "layer15_vs_exact": {
+  "rel_l2": 0.00117,
+  "update_rel_l2": 0.01456
+ },
+ "resident": {
+  "block_ms_median": 80.55,
+  "block_ms_min": 79.81
+ },
+ "streamed_ram": {
+  "slots": 2,
+  "outputs_equal_resident": true,
+  "layers_compared": 4,
+  "compiles_while_streaming": 0,
+  "block_ms_median": 81.24,
+  "per_block_wall_ms": 81.23,
+  "exposed_gap_ms_median": 0.0,
+  "exposed_gap_ms_total": 0.1,
+  "exposed_share": 0.0,
+  "timed_blocks": 32,
+  "wait_seconds": 0.002,
+  "h2d_GBps": 4.18,
+  "disk_bytes": 0,
+  "peak_allocated_MiB": 1238
+ },
+ "compiled": {
+  "mode": "bf16",
+  "sage": false,
+  "real_rope": true,
+  "compiles": 1,
+  "compile_seconds": 10.99,
+  "calls": 84,
+  "eager_calls": 0,
+  "tokens": {
+   "4224": 84
+  }
+ },
+ "gpu_after": {
+  "clocks.sm": "1957 MHz",
+  "clocks.mem": "7001 MHz",
+  "temperature.gpu": "69",
+  "power.draw": "78.89 W",
+  "pstate": "P0"
+ }
+}

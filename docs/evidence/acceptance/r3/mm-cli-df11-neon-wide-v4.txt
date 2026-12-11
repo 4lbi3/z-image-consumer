@@ -1,0 +1,11 @@
+1344x768  VRAM 4.0 GiB  RAM 6.0 GiB  mode exact
+  profile: transformer bf16, text encoder bf16, decode exact
+  transformer: 5 resident blocks, 3 slots, 4096 tokens
+  RAM cache: 3.1 GiB (3 transformer blocks, 7 text layers)
+  peaks: VRAM 3.6 GiB, RAM 5.6 GiB
+  time: 31 s = encode 2.0 + denoise 22.5 (step 2.67, compute) + decode 0.8
+  building the runtime
+  encoding the prompt
+  step 0/8     5.5 s  step 1/8     9.7 s  step 2/8    12.1 s  step 3/8    14.6 s  step 4/8    17.2 s  step 5/8    19.8 s  step 6/8    22.4 s  step 7/8    25.0 s  step 8/8    27.6 s
+  decoding
+r3/mm-out/df11-neon-wide-v4/20261207-153558-42.png  29.0 s (predicted 31 s)  exact  pixels 9d17499739a72712

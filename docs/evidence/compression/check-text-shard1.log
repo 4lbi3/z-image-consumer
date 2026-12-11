@@ -1,0 +1,30 @@
+waiting for /workspace/LOCK.zimage-multi
+model.layers.0            11 tensors  ratio 0.6686  slot + 15.2 MiB  IDENTICAL
+model.layers.1            11 tensors  ratio 0.6964  slot + 17.1 MiB  IDENTICAL
+model.layers.2            11 tensors  ratio 0.6983  slot + 17.1 MiB  IDENTICAL
+model.layers.3            11 tensors  ratio 0.6878  slot + 16.4 MiB  IDENTICAL
+model.layers.4            11 tensors  ratio 0.6688  slot + 15.2 MiB  IDENTICAL
+model.layers.5            11 tensors  ratio 0.6690  slot + 15.2 MiB  IDENTICAL
+model.layers.6            11 tensors  ratio 0.6687  slot + 15.2 MiB  IDENTICAL
+model.layers.7            11 tensors  ratio 0.6687  slot + 15.3 MiB  IDENTICAL
+model.layers.8            11 tensors  ratio 0.6683  slot + 15.2 MiB  IDENTICAL
+model.layers.9            11 tensors  ratio 0.6693  slot + 15.3 MiB  IDENTICAL
+model.layers.10           11 tensors  ratio 0.6690  slot + 15.3 MiB  IDENTICAL
+model.layers.11           11 tensors  ratio 0.6689  slot + 15.3 MiB  IDENTICAL
+model.layers.12           11 tensors  ratio 0.6691  slot + 15.3 MiB  IDENTICAL
+model.layers.13           11 tensors  ratio 0.6695  slot + 15.3 MiB  IDENTICAL
+model.layers.14           11 tensors  ratio 0.6695  slot + 15.3 MiB  IDENTICAL
+{
+ "component": "text_encoder",
+ "lossless": "tmp-text/Z-Image-Turbo-lossless",
+ "units": 15,
+ "differing_units": 0,
+ "bf16_bytes": 3027924480,
+ "stored_bytes": 2040825068,
+ "max_slot_extra_bytes": 17912832,
+ "nvrtc_compile_and_check_s": 0.318,
+ "timing": {},
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.15.0+cu132",
+ "ratio": 0.674
+}

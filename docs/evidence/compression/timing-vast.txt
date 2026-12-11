@@ -1,0 +1,59 @@
+run                          image              slots  res cDiT  cache   step   total   disk    h2d   wait  png
+t1-a5.5r6-bf16               cat-512-s42            3   10    9   3222   1.30   17.89   52.8   75.6   12.0  85b28de81ca5
+t1-a5.5r6-bf16               portrait-512-s42       2   11    9   3222   1.22   13.76   46.9   73.0   10.7  4f33f7dc4d6c
+t1-a5.5r6-bf16               landscape-512-s42      2   11    9   3222   1.22   13.77   46.9   73.0   10.7  ef18afeefcaa
+t1-a5.5r6-bf16               anime-512-s42          2   11    9   3222   1.22   13.77   46.9   73.0   10.7  665e2da89e02
+t1-a5.5r6-lossless           cat-512-s42            3   10   14   3358   0.73   12.90   29.3   53.6    6.5  85b28de81ca5
+t1-a5.5r6-lossless           portrait-512-s42       3   10   14   3358   0.74    9.33   25.8   53.6    5.8  4f33f7dc4d6c
+t1-a5.5r6-lossless           landscape-512-s42      3   10   14   3358   0.74    9.33   25.8   53.6    5.8  ef18afeefcaa
+t1-a5.5r6-lossless           anime-512-s42          3   10   14   3358   0.74    9.33   25.8   53.6    5.8  665e2da89e02
+t1-e5.5r4-bf16               cat-512-s42            2   11    3   1152   1.79   19.89   65.4   73.0   15.3  85b28de81ca5
+t1-e5.5r4-bf16               portrait-512-s42       2   11    3   1152   1.79   18.32   64.2   73.0   15.3  4f33f7dc4d6c
+t1-e5.5r4-bf16               landscape-512-s42      2   11    3   1152   1.79   18.32   64.2   73.0   15.3  ef18afeefcaa
+t1-e5.5r4-bf16               anime-512-s42          2   11    3   1152   1.79   18.34   64.2   73.0   15.3  665e2da89e02
+t1-e5.5r4-lossless           cat-512-s42            3   10    5   1275   1.18   14.61   44.6   53.1   10.4  85b28de81ca5
+t1-e5.5r4-lossless           portrait-512-s42       3   10    5   1275   1.18   12.91   43.2   53.1   10.3  4f33f7dc4d6c
+t1-e5.5r4-lossless           landscape-512-s42      3   10    5   1275   1.18   12.90   43.2   53.1   10.3  ef18afeefcaa
+t1-e5.5r4-lossless           anime-512-s42          3   10    5   1275   1.19   12.91   43.2   53.1   10.3  665e2da89e02
+t1-b4.5r8-bf16               cat-512-s42            3    7   15   5293   1.01   17.24   45.2   83.2   10.3  85b28de81ca5
+t1-b4.5r8-bf16               portrait-512-s42       2    8   15   5293   0.94   11.14   37.1   80.6    8.4  4f33f7dc4d6c
+t1-b4.5r8-bf16               landscape-512-s42      2    8   15   5293   0.94   11.15   37.1   80.6    8.4  ef18afeefcaa
+t1-b4.5r8-bf16               anime-512-s42          2    8   15   5293   0.94   11.14   37.1   80.6    8.4  665e2da89e02
+t1-b4.5r8-lossless           cat-512-s42            3    7   17   5277   0.75   14.29   29.3   58.7    6.4  85b28de81ca5
+t1-b4.5r8-lossless           portrait-512-s42       3    7   17   5277   0.75    8.83   23.7   58.7    5.1  4f33f7dc4d6c
+t1-b4.5r8-lossless           landscape-512-s42      3    7   17   5277   0.75    8.85   23.7   58.7    5.1  ef18afeefcaa
+t1-b4.5r8-lossless           anime-512-s42          3    7   17   5277   0.76    8.87   23.7   58.7    5.1  665e2da89e02
+t1-d5.5r12-bf16              cat-512-s42            3   10   22   9346   0.66   17.84   19.5   76.3    4.0  85b28de81ca5
+t1-d5.5r12-bf16              portrait-512-s42       3   10   22   9346   0.66    8.71    9.7   76.3    1.6  4f33f7dc4d6c
+t1-d5.5r12-bf16              landscape-512-s42      3   10   22   9346   0.67    8.73    9.7   76.3    1.6  ef18afeefcaa
+t1-d5.5r12-bf16              anime-512-s42          3   10   22   9346   0.67    8.69    9.7   76.3    1.6  665e2da89e02
+t1-d5.5r12-lossless          cat-512-s42            3   10   18   9359   0.73   17.27   22.2   53.6    4.2  85b28de81ca5
+t1-d5.5r12-lossless          portrait-512-s42       3   10   18   9359   0.74    7.95   12.4   53.6    1.5  4f33f7dc4d6c
+t1-d5.5r12-lossless          landscape-512-s42      3   10   18   9359   0.74    7.94   12.4   53.6    1.6  ef18afeefcaa
+t1-d5.5r12-lossless          anime-512-s42          3   10   18   9359   0.74    7.95   12.4   53.6    1.6  665e2da89e02
+t1-c5.5r8-bf16               hanfu-1024-s42         3    9    4   5252   2.68   29.65   68.7   78.8   18.3  9b09990fbb1d
+t1-c5.5r8-bf16               cat-1024-s42           3    9    4   5252   2.66   24.49   63.2   78.8   17.3  cda06b3c1722
+t1-c5.5r8-bf16               anime-1024-s42         3    9    4   5252   2.67   24.54   63.2   78.8   17.4  f911f0e2e03c
+t1-c5.5r8-lossless           hanfu-1024-s42         3    9    2   5267   2.75   29.63   51.9   55.3   18.1  9b09990fbb1d
+t1-c5.5r8-lossless           cat-1024-s42           3    9    2   5267   2.73   24.44   46.3   55.3   17.2  cda06b3c1722
+t1-c5.5r8-lossless           anime-1024-s42         3    9    2   5267   2.74   24.50   46.3   55.3   17.3  f911f0e2e03c
+t1-g4.0r6-bf16               hanfu-1024-s42         3    5    2   3214   2.67   28.09   83.9   88.9   19.6  9b09990fbb1d
+t1-g4.0r6-bf16               cat-1024-s42           3    5    2   3214   2.66   24.35   80.5   88.9   18.8  cda06b3c1722
+t1-g4.0r6-bf16               anime-1024-s42         3    5    2   3214   2.67   24.42   80.5   88.9   18.9  f911f0e2e03c
+t1-g4.0r6-lossless           hanfu-1024-s42         3    4    8   3189   2.76   27.58   49.9   63.8   18.7  9b09990fbb1d
+t1-g4.0r6-lossless           cat-1024-s42           3    4    8   3189   2.75   25.05   46.6   63.8   19.0  cda06b3c1722
+t1-g4.0r6-lossless           anime-1024-s42         3    4    8   3189   2.76   25.15   46.6   63.8   19.1  f911f0e2e03c
+t1-h5.5r12-bf16              hanfu-1024-s42         3    9    5   9255   2.67   32.41   66.1   78.8   18.2  9b09990fbb1d
+t1-h5.5r12-bf16              cat-1024-s42           3    9    5   9255   2.66   23.89   56.4   78.8   16.3  cda06b3c1722
+t1-h5.5r12-bf16              anime-1024-s42         3    9    5   9255   2.67   23.96   56.4   78.8   16.3  f911f0e2e03c
+t1-h5.5r12-lossless          hanfu-1024-s42         3    9   13   9353   2.74   31.84   32.7   55.3   15.8  9b09990fbb1d
+t1-h5.5r12-lossless          cat-1024-s42           3    9   13   9353   2.73   24.16   22.9   55.3   14.6  cda06b3c1722
+t1-h5.5r12-lossless          anime-1024-s42         3    9   13   9353   2.74   24.23   22.9   55.3   14.7  f911f0e2e03c
+
+t1-a5.5r6             bf16: total  13.77 s, step  1.22 s  lossless: total   9.33 s, step  0.74 s   change -32.2%   PNGs identical
+t1-e5.5r4             bf16: total  18.32 s, step  1.79 s  lossless: total  12.91 s, step  1.18 s   change -29.6%   PNGs identical
+t1-b4.5r8             bf16: total  11.14 s, step  0.94 s  lossless: total   8.85 s, step  0.76 s   change -20.6%   PNGs identical
+t1-d5.5r12            bf16: total   8.71 s, step  0.66 s  lossless: total   7.95 s, step  0.74 s   change -8.8%   PNGs identical
+t1-c5.5r8             bf16: total  24.51 s, step  2.67 s  lossless: total  24.47 s, step  2.74 s   change -0.2%   PNGs identical
+t1-g4.0r6             bf16: total  24.39 s, step  2.67 s  lossless: total  25.10 s, step  2.76 s   change +2.9%   PNGs identical
+t1-h5.5r12            bf16: total  23.92 s, step  2.66 s  lossless: total  24.20 s, step  2.74 s   change +1.2%   PNGs identical

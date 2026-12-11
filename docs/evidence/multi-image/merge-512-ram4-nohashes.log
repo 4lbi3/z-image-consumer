@@ -1,0 +1,10 @@
+== 512, group 4, VRAM 5.5 GiB, RAM 4 GiB
+cat-512-s42: ok (image) 42/42
+hanfu-512-s42: ok (image) 42/42
+neon_sign-512-s42: ok (image) 42/42
+chinese_poster-512-s42: ok (image) 42/42
+portrait-512-s42: ok (image) 42/42
+landscape-512-s42: ok (image) 42/42
+anime-512-s42: ok (image) 42/42
+food-512-s42: ok (image) 42/42
+8/8 expected outcomes in runs/mp-512-g4 against runs/reference-group

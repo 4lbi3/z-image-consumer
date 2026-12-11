@@ -1,0 +1,53 @@
+laptop: 494 feasible budgets, 176 where another count is faster
+  512²: the planner's choice against 3 slots: median 0.0%, max 7.1%, min 0.0%; slots chosen 3/2/1: 83/65/20
+  1024²: the planner's choice against 3 slots: median 0.0%, max 3.4%, min 0.0%; slots chosen 3/2/1: 110/34/22
+  1536²: the planner's choice against 3 slots: median 0.0%, max 0.0%, min 0.0%; slots chosen 3/2/1: 88/16/16
+  2048²: the planner's choice against 3 slots: median 0.0%, max 0.0%, min 0.0%; slots chosen 3/2/1: 20/8/12
+  best 1/2: 56 budgets, gain median 5.2%, max 7.1%, >= 5%: 30
+  best 2/1: 9 budgets, gain median 2.2%, max 2.6%, >= 5%: 0
+  best 2/2: 109 budgets, gain median 2.2%, max 5.9%, >= 5%: 3
+  best 3/1: 2 budgets, gain median 0.6%, max 0.6%, >= 5%: 0
+  512² V4.75 R6 same prompt: 1/2 24.5 s (step 2.66, 8r 10c) vs 3/2 26.3 s (step 2.95, 6r 10c): -7.1%
+  512² V5.0 R6 same prompt: 1/2 24.5 s (step 2.66, 8r 10c) vs 3/2 26.3 s (step 2.95, 6r 10c): -7.1%
+  512² V4.5 R6 same prompt: 1/2 25.6 s (step 2.84, 7r 10c) vs 3/2 27.6 s (step 3.13, 5r 10c): -7.1%
+  512² V4.25 R6 same prompt: 1/2 26.9 s (step 3.02, 6r 10c) vs 3/2 28.8 s (step 3.31, 4r 10c): -6.8%
+  512² V5.8 R4 same prompt: 1/2 29.1 s (step 3.19, 11r 4c) vs 3/2 31.2 s (step 3.49, 9r 4c): -6.6%
+  512² V3.75 R6 same prompt: 1/2 28.2 s (step 3.20, 5r 10c) vs 3/2 30.1 s (step 3.49, 3r 10c): -6.4%
+  512² V4.0 R6 same prompt: 1/2 28.2 s (step 3.20, 5r 10c) vs 3/2 30.1 s (step 3.49, 3r 10c): -6.4%
+  512² V5.5 R4 same prompt: 1/2 30.4 s (step 3.37, 10r 4c) vs 3/2 32.4 s (step 3.67, 8r 4c): -6.3%
+  512² V4.5 R6: 1/2 29.3 s (step 2.84, 7r 10c) vs 3/2 31.2 s (step 3.13, 5r 10c): -6.3%
+  512² V4.75 R6: 1/2 28.1 s (step 2.66, 8r 10c) vs 3/2 30.0 s (step 2.95, 6r 10c): -6.3%
+  512² V5.0 R6: 1/2 28.1 s (step 2.66, 8r 10c) vs 3/2 30.0 s (step 2.95, 6r 10c): -6.3%
+  512² V3.5 R6 same prompt: 1/2 29.4 s (step 3.39, 4r 10c) vs 3/2 31.4 s (step 3.67, 2r 10c): -6.1%
+  512² V4.25 R6: 1/2 30.5 s (step 3.02, 6r 10c) vs 3/2 32.5 s (step 3.31, 4r 10c): -6.0%
+  512² V5.25 R4 same prompt: 1/2 31.7 s (step 3.55, 9r 4c) vs 3/2 33.7 s (step 3.85, 7r 4c): -6.0%
+  512² V5.8 R4: 1/2 32.8 s (step 3.19, 11r 4c) vs 3/2 34.8 s (step 3.49, 9r 4c): -5.9%
+  512² V4.75 R8 same prompt: 2/2 17.1 s (step 1.78, 7r 16c) vs 3/2 18.1 s (step 1.93, 6r 16c): -5.9%
+  512² V5.0 R8 same prompt: 2/2 17.1 s (step 1.78, 7r 16c) vs 3/2 18.1 s (step 1.93, 6r 16c): -5.9%
+  512² V3.25 R6 same prompt: 1/2 30.7 s (step 3.57, 3r 10c) vs 3/2 32.6 s (step 3.85, 1r 10c): -5.8%
+  512² V3.75 R6: 1/2 31.8 s (step 3.20, 5r 10c) vs 3/2 33.8 s (step 3.49, 3r 10c): -5.7%
+  512² V4.0 R6: 1/2 31.8 s (step 3.20, 5r 10c) vs 3/2 33.8 s (step 3.49, 3r 10c): -5.7%
+  512² V4.75 R4 same prompt: 1/2 33.0 s (step 3.73, 8r 4c) vs 3/2 35.0 s (step 4.03, 6r 4c): -5.7%
+  512² V5.0 R4 same prompt: 1/2 33.0 s (step 3.73, 8r 4c) vs 3/2 35.0 s (step 4.03, 6r 4c): -5.7%
+  512² V5.5 R4: 1/2 34.0 s (step 3.37, 10r 4c) vs 3/2 36.1 s (step 3.67, 8r 4c): -5.6%
+  512² V2.75 R6 same prompt: 1/2 32.0 s (step 3.75, 2r 10c) vs 3/2 33.9 s (step 4.03, 0r 10c): -5.5%
+  512² V3.0 R6 same prompt: 1/2 32.0 s (step 3.75, 2r 10c) vs 3/2 33.9 s (step 4.03, 0r 10c): -5.5%
+  512² V3.5 R6: 1/2 33.1 s (step 3.39, 4r 10c) vs 3/2 35.0 s (step 3.67, 2r 10c): -5.5%
+  512² V4.5 R4 same prompt: 1/2 34.2 s (step 3.92, 7r 4c) vs 3/2 36.2 s (step 4.21, 5r 4c): -5.4%
+  512² V4.5 R8 same prompt: 2/2 18.3 s (step 1.96, 6r 16c) vs 3/2 19.4 s (step 2.11, 5r 16c): -5.4%
+  512² V5.25 R4: 1/2 35.3 s (step 3.55, 9r 4c) vs 3/2 37.3 s (step 3.85, 7r 4c): -5.4%
+  512² V4.25 R4 same prompt: 1/2 35.5 s (step 4.10, 6r 4c) vs 3/2 37.5 s (step 4.39, 4r 4c): -5.2%
+  512² V3.25 R6: 1/2 34.4 s (step 3.57, 3r 10c) vs 3/2 36.3 s (step 3.85, 1r 10c): -5.2%
+  512² V4.75 R4: 1/2 36.6 s (step 3.73, 8r 4c) vs 3/2 38.6 s (step 4.03, 6r 4c): -5.2%
+  512² V5.0 R4: 1/2 36.6 s (step 3.73, 8r 4c) vs 3/2 38.6 s (step 4.03, 6r 4c): -5.2%
+vast: 554 feasible budgets, 94 where another count is faster
+  512²: the planner's choice against 3 slots: median 0.0%, max 5.0%, min 0.0%; slots chosen 3/2/1: 106/28/34
+  1024²: the planner's choice against 3 slots: median 0.0%, max 0.0%, min 0.0%; slots chosen 3/2/1: 168/0/0
+  1536²: the planner's choice against 3 slots: median 0.0%, max 0.0%, min 0.0%; slots chosen 3/2/1: 134/8/8
+  2048²: the planner's choice against 3 slots: median 0.0%, max 0.0%, min 0.0%; slots chosen 3/2/1: 52/4/12
+  best 1/2: 46 budgets, gain median 4.2%, max 5.5%, >= 5%: 3
+  best 2/2: 44 budgets, gain median 3.1%, max 4.6%, >= 5%: 0
+  best 3/1: 4 budgets, gain median 0.2%, max 1.1%, >= 5%: 0
+  512² V5.8 R4 same prompt: 1/2 16.6 s (step 1.70, 13r 3c) vs 3/2 17.5 s (step 1.85, 11r 3c): -5.5%
+  512² V5.25 R4 same prompt: 1/2 17.3 s (step 1.80, 12r 3c) vs 3/2 18.2 s (step 1.95, 10r 3c): -5.2%
+  512² V5.5 R4 same prompt: 1/2 17.3 s (step 1.80, 12r 3c) vs 3/2 18.2 s (step 1.95, 10r 3c): -5.2%
