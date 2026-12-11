@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 import time
 
+from . import img2img
+
 
 def _common(parser):
     parser.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"), help="the weights")
@@ -83,12 +85,16 @@ def generate(args):
     note = performance_note(engine) if args.mode == "performance" else None
     if note:
         print(note, flush=True)
-    width, height = args.size
     try:
+        source = img2img.open_image(args.image) if args.image else None
+        width, height = args.size or (img2img.fit_size(*source.size) if source else (1024, 1024))
+        # The size is checked before the image is made to it.
+        Request(prompts[0], width, height, args.seed[0], vram, ram, args.mode, strength=args.strength).check()
+        image = img2img.prepare(source, width, height) if source else None
         # Every prompt with every seed.
-        requests = [Request(prompt, width, height, seed, vram, ram, args.mode).check()
+        requests = [Request(prompt, width, height, seed, vram, ram, args.mode, image, args.strength).check()
                     for prompt in prompts for seed in args.seed]
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         sys.exit(str(error))
     try:
         # The admission (Engine._admitted) chooses the group and plans it, as each image
@@ -316,7 +322,12 @@ def main(argv=None):
     g = commands.add_parser("generate", help="plan and run images")
     g.add_argument("prompt", nargs="*", help="the prompt (or --prompt-file); several: one image per prompt and seed")
     g.add_argument("--prompt-file", type=Path, nargs="+", help="read a prompt from each of these UTF-8 files")
-    g.add_argument("--size", type=_size, default=(1024, 1024), help="WIDTHxHEIGHT, multiples of 16 (default 1024x1024)")
+    g.add_argument("--size", type=_size, help="WIDTHxHEIGHT, multiples of 16 (default 1024x1024; "
+                   "with --image, the image's proportions and its size up to one megapixel)")
+    g.add_argument("--image", type=Path, help="image to image: start from this image (cropped to the size's proportions)")
+    g.add_argument("--strength", type=float, default=img2img.STRENGTH,
+                   help="with --image, how much may change: above 0, at most 1 (default %(default)s); the steps that "
+                        "run are strength x 8, rounded up")
     g.add_argument("--seed", type=int, nargs="+", default=[42], help="one image per seed (and prompt)")
     g.add_argument("--group", type=int, default=0,
                    help="most images run together, reading the weights once (0: the planner chooses, up to "

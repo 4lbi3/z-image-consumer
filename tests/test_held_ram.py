@@ -261,7 +261,7 @@ class CommandLineGroups(unittest.TestCase):
         from contextlib import redirect_stdout
         import io
         from zimage_consumer import __main__ as cli
-        args = Namespace(prompt=["a cat", "a dog"], prompt_file=None, vram=5.5, ram=6.0, mode="exact",
+        args = Namespace(image=None, strength=0.6, prompt=["a cat", "a dog"], prompt_file=None, vram=5.5, ram=6.0, mode="exact",
                          size=(1024, 1024), seed=[1, 2], group=None, plan_only=False, out=Path("."))
         with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(io.StringIO()):
             cli.generate(args)
@@ -1235,7 +1235,7 @@ class CommandLineGate(GateCase):
         from zimage_consumer import __main__ as cli
         engine = self.engine(5.69, loaded={"dit": "convrot", "text": "fp8"}, old_staging=CONVROT_FP8_STAGING)
         engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
-        args = Namespace(prompt=["a cat"], prompt_file=None, vram=5.5, ram=6.0, mode="exact",
+        args = Namespace(image=None, strength=0.6, prompt=["a cat"], prompt_file=None, vram=5.5, ram=6.0, mode="exact",
                          size=(512, 512), seed=[1], group=None, plan_only=False, out=Path("."))
         with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(io.StringIO()):
             with self.assertRaises(SystemExit) as stopped:
@@ -1526,7 +1526,7 @@ class OneAdmission(GateCase):
         found["page"] = ("plan", page["memory"]) if page["ok"] else ("refused", page["reason"])
         found["minimum"] = page["minimum"]
         printed = io.StringIO()
-        args = Namespace(prompt=[request.prompt], prompt_file=None, vram=request.vram_gib, ram=request.ram_gib,
+        args = Namespace(image=None, strength=0.6, prompt=[request.prompt], prompt_file=None, vram=request.vram_gib, ram=request.ram_gib,
                          mode=request.mode, size=(request.width, request.height), seed=[request.seed], group=None,
                          plan_only=True, out=Path("."))
         engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
@@ -1640,7 +1640,7 @@ class OneAdmission(GateCase):
         engine.generate_group = generate_group
         engine.defaults = lambda: {"vram_gib": 5.5, "ram_gib": 6.0}
         for plan_only in (True, False):
-            args = Namespace(prompt=["a cat"], prompt_file=None, vram=5.5, ram=8.0, mode="exact", size=(512, 512),
+            args = Namespace(image=None, strength=0.6, prompt=["a cat"], prompt_file=None, vram=5.5, ram=8.0, mode="exact", size=(512, 512),
                              seed=[1, 2, 3, 4, 5], group=None, plan_only=plan_only, out=Path("."))
             with mock.patch.object(cli, "_engine", lambda args: engine), redirect_stdout(io.StringIO()):
                 try:
@@ -1936,7 +1936,7 @@ class ConstructorRollback(GateCase):
             self.dit_step_units, self.refiner_units, self.dit_base, self.transformer = [unit], [], unit, object()
 
         def vae(self):
-            self.vae_unit, self.vae = unit, object()
+            self.vae_unit, self.vae_encoder_unit, self.vae = unit, unit, object()
 
         real_empty = torch.empty
         patches = [

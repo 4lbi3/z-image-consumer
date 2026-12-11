@@ -1,0 +1,109 @@
+"""Image to image against the original (docs/img2img.md).
+
+    python tools/img2img_check.py reference --images DIR --out runs/img2img-reference
+    python tools/img2img_check.py ours --images DIR --reference runs/img2img-reference --vram 5.5 --ram 9
+
+``reference`` runs the unmodified diffusers ``ZImageImg2ImgPipeline`` (block-level group
+offload, as tools/capture.py) on every case; ``ours`` runs the same cases through
+``Engine.generate`` and compares the pixels: exit code 1 when an image of the exact mode
+differs. ``--images`` holds the inputs of ``CASES``, such as the images of
+benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``)."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from zimage_consumer import img2img  # noqa: E402
+from zimage_consumer.engine import GUIDANCE, STEPS, Engine, Request, generator, pixels_sha256  # noqa: E402
+
+CAT = "a watercolor painting of a cat wearing a red scarf"
+CASES = [  # input, prompt, width, height, strength, seed
+    *[("cat-1024-s42", CAT, 1024, 1024, k / 8, 42) for k in (2, 4, 5, 6, 8)],
+    ("portrait-512-s42", "an oil painting portrait, thick brush strokes", 512, 512, 0.6, 42),
+    ("landscape-wide-s42", "the same landscape in winter, covered in snow", 1344, 768, 0.6, 7),
+    ("food-1024-s42", "a pencil sketch of a plate of food", 1184, 880, 0.7, 1),  # cropped and resized
+    ("cat-1024-s42", "a bronze statue of a cat in a garden", 2048, 2048, 0.6, 42),
+]
+
+
+def name_of(case):
+    item, _, width, height, strength, seed = case
+    return f"{item}-{width}x{height}-{strength:g}-s{seed}"
+
+
+def psnr(a, b):
+    error = np.mean((np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)) ** 2)
+    return math.inf if error == 0 else 10 * math.log10(255 ** 2 / error)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("which", choices=["reference", "ours"])
+    parser.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"))
+    parser.add_argument("--images", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, help="the output of the reference run, to compare with")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--cases", default="", help="only the cases whose name contains this")
+    parser.add_argument("--machine", type=Path, default=Path("profile.json"))
+    parser.add_argument("--convrot-dir", type=Path)
+    parser.add_argument("--fp8-dir", type=Path)
+    parser.add_argument("--mode", default="exact", choices=["exact", "performance"])
+    parser.add_argument("--vram", type=float, default=5.5)
+    parser.add_argument("--ram", type=float, default=9.0)
+    args = parser.parse_args()
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+
+    if args.which == "reference":
+        from diffusers import ZImageImg2ImgPipeline
+        pipe = ZImageImg2ImgPipeline.from_pretrained(str(args.snapshot), torch_dtype=torch.bfloat16)
+        pipe.enable_group_offload(onload_device=torch.device("cuda"), offload_type="block_level",
+                                  num_blocks_per_group=1, use_stream=True)
+    else:
+        engine = Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, convrot_dir=args.convrot_dir)
+    results, differ = {}, 0
+    for case in CASES:
+        name = name_of(case)
+        if args.cases not in name:
+            continue
+        item, prompt, width, height, strength, seed = case
+        image = img2img.prepare(img2img.open_image(args.images / item / "image.png"), width, height)
+        started = time.monotonic()
+        if args.which == "reference":
+            with torch.inference_mode():
+                made = pipe(prompt=prompt, image=image, strength=strength, height=height, width=width,
+                            num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(seed)).images[0]
+            record = {"pixels_sha256": pixels_sha256(made)}
+        else:
+            result = engine.generate(Request(prompt, width, height, seed, args.vram, args.ram, args.mode, image, strength))
+            made, record = result.image, result.metadata()
+        record["wall_seconds"] = round(time.monotonic() - started, 2)
+        line = f"{name}: {record['wall_seconds']} s"
+        if args.which == "ours":
+            line += f" {record['seconds']} planned {record['predicted_seconds']} memory {record['memory']}"
+        if args.reference:
+            from PIL import Image
+            with Image.open(args.reference / f"{name}.png") as original:
+                record["psnr"] = round(psnr(made, original.convert("RGB")), 2)
+            record["same"] = record["pixels_sha256"] == pixels_sha256(Image.open(args.reference / f"{name}.png"))
+            differ += not record["same"]
+            line += " IDENTICAL" if record["same"] else f" differs, {record['psnr']} dB"
+        print(line, flush=True)
+        if args.out:
+            made.save(args.out / f"{name}.png")
+        results[name] = record
+    if args.out:
+        (args.out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    if args.reference and args.mode == "exact":
+        sys.exit(1 if differ else 0)
+
+
+if __name__ == "__main__":
+    main()

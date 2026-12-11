@@ -53,7 +53,7 @@ class LoaderStop(unittest.TestCase):
         runtime.dit = {"stream": stream}  # a transformer phase interrupted by an exception
         runtime.engine = mock.Mock()
         runtime.engine.host.buffers = []
-        runtime.planned_decode = None
+        runtime.planned_decode = runtime.planned_encode = None
         runtime.plans = []
         return runtime
 

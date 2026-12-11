@@ -12,7 +12,8 @@ hold the exact checkpoint bytes. What the runtime changes:
 - Transformer: ``context_refiner`` depends only on the caption, not on the
   timestep. Its output is reused when its inputs are bitwise identical to the
   previous call (every step after the first), so its weights load once per image.
-- VAE: only the decoder is loaded, for the duration of the decode.
+- VAE: only the decoder is loaded, for the duration of the decode; image to image also
+  loads the encoder, for the duration of the encode, before the transformer.
 - Phases are sequential: text encoder, then transformer, then VAE, and each frees
   its GPU memory before the next begins.
 - Groups of images (``generate_group``, docs/multi-image.md): every streamed block
@@ -35,7 +36,8 @@ import time
 
 import torch
 from accelerate import init_empty_weights
-from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, ZImagePipeline, ZImageTransformer2DModel
+from diffusers import (AutoencoderKL, FlowMatchEulerDiscreteScheduler, ZImageImg2ImgPipeline, ZImagePipeline,
+                       ZImageTransformer2DModel)
 from diffusers.models.autoencoders.vae import DecoderOutput
 from transformers import Qwen2Tokenizer, Qwen3Config, Qwen3Model
 from transformers.modeling_outputs import BaseModelOutputWithPast
@@ -44,7 +46,7 @@ from safetensors.torch import load_file, save_file
 
 from . import budget, compress
 from . import group
-from .decode import PlannedDecode, combine_reports
+from .decode import PlannedDecode, PlannedEncode, combine_reports
 from .streaming import Engine, StreamPhase, Unit, spread_order
 from .weights import index_directory
 
@@ -399,9 +401,14 @@ def install_step_cache(model, cache):
 
 
 class StreamedAutoencoderKL(AutoencoderKL):
-    """AutoencoderKL whose decoder weights are loaded only around ``decode``."""
+    """AutoencoderKL whose weights are loaded only around ``encode`` (the encoder's) and
+    ``decode`` (the decoder's)."""
 
     runtime = None
+
+    def _encode(self, x):
+        assert self.quant_conv is None and x.shape[0] == 1
+        return self.runtime.encode_exact(x)
 
     def decode(self, *args, **kwargs):
         latents = args[0] if args else kwargs["z"]
@@ -442,6 +449,12 @@ def caption_tokens(tokenizer, prompt):
 
 
 class ConsumerZImagePipeline(ZImagePipeline):
+    @property
+    def _execution_device(self):
+        return torch.device("cuda")
+
+
+class ConsumerZImageImg2ImgPipeline(ZImageImg2ImgPipeline):
     @property
     def _execution_device(self):
         return torch.device("cuda")
@@ -525,8 +538,8 @@ class ConsumerRuntime:
         # What close() frees, None until made: the constructor closes what it made when it
         # fails at any point after this (0.2.0's external review 7: an unreadable scheduler
         # file left the pinned staging buffers of a runtime nobody could close).
-        self.engine = self.text = self.dit = self.planned_decode = None
-        self.pipeline = self.transformer = self.text_encoder = self.vae = None
+        self.engine = self.text = self.dit = self.planned_decode = self.planned_encode = None
+        self.pipeline = self.img2img_pipeline = self.transformer = self.text_encoder = self.vae = None
         self.text_units, self.dit_step_units, self.refiner_units = [], [], []
         try:
             torch.cuda.init()
@@ -545,7 +558,8 @@ class ConsumerRuntime:
             self._build_text_encoder()
             self._build_transformer()
             self._build_vae()
-            units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit]
+            units = self.text_units + self.dit_step_units + self.refiner_units + [self.dit_base, self.vae_unit,
+                                                                             self.vae_encoder_unit]
             if any(u.decodes for u in units):
                 compress.kernel()  # compiled and checked here, before any loader thread uses it
             self.dit_cache_need = len(self.dit_step_units) if cache_policy == "dit-first" else 0
@@ -569,6 +583,8 @@ class ConsumerRuntime:
             self.pipeline = ConsumerZImagePipeline(scheduler=scheduler, vae=self.vae,
                                                    text_encoder=self.text_encoder, tokenizer=tokenizer,
                                                    transformer=self.transformer)
+            # Image to image: diffusers' own pipeline on the same modules.
+            self.img2img_pipeline = ConsumerZImageImg2ImgPipeline(**self.pipeline.components)
         except BaseException:
             try:
                 self.close()
@@ -653,6 +669,8 @@ class ConsumerRuntime:
         model.runtime = self
         decoder = {name: refs[f"decoder.{name}"] for name, _ in model.decoder.named_parameters()}
         self.vae_unit = Unit("vae.decoder", model.decoder, decoder)
+        encoder = {name: refs[f"encoder.{name}"] for name, _ in model.encoder.named_parameters()}
+        self.vae_encoder_unit = Unit("vae.encoder", model.encoder, encoder)
         self.vae = model
 
     def _plan_cache(self):
@@ -1011,6 +1029,30 @@ class ConsumerRuntime:
         self.dit = None
         self._empty_cache()
 
+    def encode_exact(self, pixels):
+        """The VAE encoder on ``pixels``, planned as the exact decode is (``decode.py``):
+        the original's bits under any budget. It runs before the transformer, with the
+        VRAM to itself."""
+        started = time.monotonic()
+        buffer = self.engine.load_resident(self.vae_encoder_unit)
+        record = {"phase": "vae_encode"}
+        try:
+            limit = max(0, self.allocator_cap - torch.cuda.memory_allocated())
+            if self.planned_encode is None:
+                self.planned_encode = PlannedEncode(self.vae.encoder)
+            self.planned_encode.cap_fraction = self.cap_fraction
+            result = self.planned_encode(pixels, limit)
+            record["device_limit_MiB"] = limit // MiB
+            record.update({key.replace("_bytes", "_MiB"): value // MiB if key.endswith("_bytes") else value
+                           for key, value in self.planned_encode.report().items()})
+            return result
+        finally:
+            self.vae_encoder_unit.unbind()
+            del buffer
+            self._empty_cache()
+            record["seconds"] = round(time.monotonic() - started, 3)
+            self.plans.append(record)
+
     @contextmanager
     def decode_phase(self, latents):
         worker = group.current()
@@ -1178,10 +1220,11 @@ class ConsumerRuntime:
         if self.engine is not None:  # None: the constructor failed before the staging
             self.engine.set_cache_plan([])
             self.engine.close()
-        if self.planned_decode is not None:
-            self.planned_decode.host.clear()
-            self.planned_decode = None
-        self.pipeline = self.transformer = self.text_encoder = self.vae = None
+        for planned in (self.planned_decode, self.planned_encode):
+            if planned is not None:
+                planned.host.clear()
+        self.planned_decode = self.planned_encode = None
+        self.pipeline = self.img2img_pipeline = self.transformer = self.text_encoder = self.vae = None
         self.text_units = self.dit_step_units = self.refiner_units = []
         torch.cuda.empty_cache()
 

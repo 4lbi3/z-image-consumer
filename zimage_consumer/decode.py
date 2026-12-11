@@ -170,6 +170,8 @@ class Value:
 
 
 class PlannedDecode:
+    layout = torch.contiguous_format  # of every tensor, as in the original
+
     def __init__(self, decoder, cap_fraction=None, dry=False):
         """``cap_fraction``: the per-process VRAM fraction the caller has set, if any.
         ``dry``: decide everything, compute nothing (see ``plan``)."""
@@ -206,7 +208,16 @@ class PlannedDecode:
     def device_empty(self, shape):
         if self.dry:
             return self.track(torch.empty(shape, dtype=torch.bfloat16, device="meta"))
-        return torch.empty(shape, dtype=torch.bfloat16, device="cuda")
+        return torch.empty(shape, dtype=torch.bfloat16, device="cuda", memory_format=self.layout)
+
+    def host_empty(self, shape):
+        if self.dry or self.layout == torch.contiguous_format:
+            return self.host.empty(shape)
+        n, c, h, w = shape
+        return self.host.empty((n, h, w, c)).permute(0, 3, 1, 2)
+
+    def workspace(self, conv, shape):
+        return conv_workspace(conv, shape)
 
     def track(self, tensor):
         """Dry runs: count a new VRAM tensor until it is freed."""
@@ -219,13 +230,13 @@ class PlannedDecode:
         self.dry_device -= nbytes
 
     def empty(self, shape, on_host):
-        return self.host.empty(shape) if on_host else self.device_empty(shape)
+        return self.host_empty(shape) if on_host else self.device_empty(shape)
 
     def to_host(self, tensor):
         """A copy of a device tensor in host RAM; host tensors are returned as they are."""
         if self.is_host(tensor):
             return tensor
-        out = self.host.empty(tensor.shape)
+        out = self.host_empty(tensor.shape)
         if not self.dry:
             out.copy_(tensor)
         self.moved += tensor.nbytes
@@ -265,7 +276,7 @@ class PlannedDecode:
         move to host RAM to make room for the output and cuDNN's workspace."""
         in_shape = source.tensor.shape
         out_shape = conv_output_shape(conv, in_shape)
-        out_bytes, work = _bytes(out_shape), conv_workspace(conv, in_shape)
+        out_bytes, work = _bytes(out_shape), self.workspace(conv, in_shape)
         self.make_room(out_bytes + work, [*keep, source])
         out_on_host = not self.fits(out_bytes + work)
         work_on_host = out_on_host and not self.fits(work)
@@ -325,7 +336,7 @@ class PlannedDecode:
         elif not on_host:
             out = F.group_norm(x, norm.num_groups, norm.weight, norm.bias, norm.eps)
         else:  # rare: not even the output fits in VRAM
-            out = self.host.empty(x.shape)
+            out = self.host_empty(x.shape)
             def run():  # returns nothing: the pool would copy a result out
                 out.copy_(F.group_norm(x, norm.num_groups, norm.weight, norm.bias, norm.eps))
             self.scratch_run(run, nbytes)
@@ -388,8 +399,7 @@ class PlannedDecode:
     def __call__(self, z, limit):
         """``decoder(z)`` using at most ``limit`` bytes of VRAM beyond what is already
         allocated (the decoder weights and ``z``)."""
-        d = self.decoder
-        assert not torch.is_grad_enabled() and not d.training
+        assert not torch.is_grad_enabled() and not self.decoder.training
         self.limit = limit
         self.base = 0 if self.dry else torch.cuda.memory_allocated()
         self.dry_device = 0
@@ -401,23 +411,28 @@ class PlannedDecode:
         self.host.pinned = 0
         self.clock = time.perf_counter()
         try:
-            x = self.conv(d.conv_in, Value(z.contiguous()))
-            mid = d.mid_block
-            x = self.resnet(mid.resnets[0], x)
-            for attention, resnet in zip(mid.attentions, mid.resnets[1:]):
-                x = self.attention(attention, x)
-                x = self.resnet(resnet, x)
-            for block in d.up_blocks:
-                for resnet in block.resnets:
-                    x = self.resnet(resnet, x)
-                if block.upsamplers is not None:
-                    x = self.upsample(block.upsamplers[0], x)
-            h = self.norm(d.conv_norm_out, x)
-            out = self.to_device(self.conv(d.conv_out, h).take())  # the result leaves in VRAM
+            h = self.norm(self.decoder.conv_norm_out, self.body(self.conv(self.decoder.conv_in, Value(z.contiguous(memory_format=self.layout)))))
+            out = self.to_device(self.conv(self.decoder.conv_out, h).take())  # the result leaves in VRAM
             self.record("end")
             return out
         finally:
             self.host.clear()
+
+    def mid(self, block, x):
+        x = self.resnet(block.resnets[0], x)
+        for attention, resnet in zip(block.attentions, block.resnets[1:]):
+            x = self.attention(attention, x)
+            x = self.resnet(resnet, x)
+        return x
+
+    def body(self, x):
+        x = self.mid(self.decoder.mid_block, x)
+        for block in self.decoder.up_blocks:
+            for resnet in block.resnets:
+                x = self.resnet(resnet, x)
+            if block.upsamplers is not None:
+                x = self.upsample(block.upsamplers[0], x)
+        return x
 
     def report(self):
         """What the decode did: host RAM (peak of the planned tensors, pinned during
@@ -431,6 +446,47 @@ class PlannedDecode:
                 "scratch_ops": self.scratch_ops, "scratch_bytes": self.scratch_bytes,
                 "scratch_peak_bytes": self.scratch_peak, "scratch_device_need_bytes": self.scratch_need,
                 "device_peak_bytes": max((e["device_MiB"] for e in self.log), default=0) * MiB}
+
+
+class PlannedEncode(PlannedDecode):
+    """The VAE encoder (image to image), planned with the same operations:
+    ``PlannedEncode(encoder)(pixels, limit)`` is diffusers' ``Encoder.forward`` bit for bit.
+
+    diffusers' image processor makes the pixels from a numpy image, height x width x
+    channels, and PyTorch keeps that layout (``channels_last``) through the encoder: cuDNN
+    then runs other kernels than in the decoder, with other last bits, and needs no
+    workspace for transposed copies (measured: docs/img2img.md). The same layout here."""
+
+    layout = torch.channels_last
+
+    def workspace(self, conv, shape):
+        return 0
+
+    def downsample(self, downsampler, source):
+        """One row and one column of zeros at the bottom and the right, then the conv of stride 2."""
+        assert downsampler.use_conv and downsampler.padding == 0 and downsampler.norm is None
+        n, c, h, w = source.tensor.shape
+        shape = (n, c, h + 1, w + 1)
+        conv_needs = _bytes(conv_output_shape(downsampler.conv, shape))
+        on_host = not self.fits(_bytes(shape) + conv_needs)
+        padded = self.empty(shape, on_host)
+        x = source.take()
+        if not self.dry:
+            padded[:, :, h:].zero_()
+            padded[:, :, :, w:].zero_()
+            padded[:, :, :h, :w].copy_(x)
+        self.record("downsample", in_bytes=x.nbytes, out_bytes=padded.nbytes, in_host=self.is_host(x),
+                    out_host=on_host)
+        del x
+        return self.conv(downsampler.conv, Value(padded))
+
+    def body(self, x):
+        for block in self.decoder.down_blocks:
+            for resnet in block.resnets:
+                x = self.resnet(resnet, x)
+            if block.downsamplers is not None:
+                x = self.downsample(block.downsamplers[0], x)
+        return self.mid(self.decoder.mid_block, x)
 
 
 # ---- tiles -----------------------------------------------------------------------------

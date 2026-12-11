@@ -12,7 +12,9 @@ other web pages cannot start images.
     GET  /                  the page
     GET  /api/info          machine, defaults, sizes
     GET  /api/defaults      the budgets free now (VRAM others do not use, RAM available)
-    POST /api/plan          {prompt, width, height, vram_gib, ram_gib, mode} -> plan or refusal
+    POST /api/plan          {prompt, width, height, vram_gib, ram_gib, mode, image?, strength?} -> plan or refusal
+    POST /api/image         {data: base64} or {file: a result's name} -> {image: its id, width, height}: an input
+                            image (image to image), kept in memory; GET /api/image/ID is a small JPEG of it
     POST /api/generate      same body plus seed -> {job}
     POST /api/cancel        {job} -> cancels it, running or queued
     GET  /api/events        server-sent events with the state
@@ -36,10 +38,14 @@ The server starts without models: the page then shows what to download, and the
 engine is built once the base files, some weights and the machine profile are there.
 """
 
-from collections import deque
+import base64
+from collections import OrderedDict, deque
 import contextlib
+from dataclasses import replace
+import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import itertools
 import json
 from pathlib import Path
@@ -52,7 +58,7 @@ from urllib.parse import parse_qs, urlparse
 import os
 import webbrowser
 
-from . import budget
+from . import budget, img2img
 from .engine import STEPS, Cancelled, Request, read_metadata
 
 SETUP_DEFAULTS = {"vram_gib": 5.5, "ram_gib": 8.0, "device_total_gib": 6.0, "ram_total_gib": 16.0,
@@ -65,6 +71,7 @@ SIZES = [  # (label, width, height)
     ("3:4", 896, 1184), ("4:3", 1184, 896), ("2:3", 832, 1248), ("3:2", 1248, 832),
     ("9:16", 720, 1280), ("16:9", 1280, 720),
 ]
+IMAGES_KEPT = 4  # input images held in memory
 NAME = re.compile(r"^[\w.-]+\.png$")
 
 
@@ -95,7 +102,7 @@ WEIGHTS = ("bf16", "lossless", "fp8", "convrot")  # a profile's weights (budget.
 
 def request_view(request):
     """A request as the page gets it: the seed as a decimal string (exact past 2^53)."""
-    return {**vars(request), "seed": str(request.seed)}
+    return {**request.public(), "seed": str(request.seed)}
 
 
 def public_metadata(raw):
@@ -108,6 +115,12 @@ def public_metadata(raw):
         r, profile, seconds = raw["request"], raw["profile"], raw["seconds"]
         request = Request.from_dict({k: r[k] for k in ("prompt", "width", "height", "seed", "vram_gib", "ram_gib",
                                                        "mode")})
+        view = request_view(request)
+        if "image_sha256" in r:  # image to image: the input image itself is not in the PNG
+            if not isinstance(r["image_sha256"], str) or not HEX64.match(r["image_sha256"]):
+                return None
+            view.update(strength=replace(request, strength=r["strength"]).check().strength,
+                        image_sha256=r["image_sha256"])
         clean_profile = {"dit": profile["dit"], "text": profile["text"], "decode": profile["decode"]}
         steps = profile.get("step_cache")
         if steps:
@@ -121,7 +134,7 @@ def public_metadata(raw):
             return None
         total, predicted = float(seconds["total"]), float(raw["predicted_seconds"])
         created = raw.get("created", "")
-        return {"request": request_view(request), "profile": clean_profile, "exact": raw["exact"],
+        return {"request": view, "profile": clean_profile, "exact": raw["exact"],
                 "pixels_sha256": sha, "seconds": {"total": total}, "predicted_seconds": predicted,
                 "created": created if isinstance(created, str) else ""}
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -148,7 +161,7 @@ class Job:
         self.cancel = False
 
     def state(self):
-        return {"id": self.id, "status": self.status, "phase": self.phase, "step": self.step, "steps": STEPS,
+        return {"id": self.id, "status": self.status, "phase": self.phase, "step": self.step, "steps": self.request.steps,
                 "request": request_view(self.request), "plan": self.plan, "result": self.result, "error": self.error,
                 "elapsed": round((self.finished or time.monotonic()) - self.started, 2) if self.started else None}
 
@@ -174,6 +187,9 @@ class App:
         self.queue = deque()
         self.current = None
         self.recent = deque(maxlen=20)  # finished jobs
+        self.images = OrderedDict()  # input images by id, the last used last
+        self.prepared = None, None  # (id, width, height), the image made to that size
+        self.images_lock = threading.Lock()
         # Held while an image is made, and while a task of the manager that must not run
         # beside one does (a conversion, the Triton test, the measure): see exclusive().
         self.gpu_lock = threading.Lock()
@@ -403,6 +419,49 @@ class App:
         engine = self.engine
         return engine is not None and (getattr(engine, "warm_state", None) or {}).get("state") == "warming"
 
+    # ---- the input image (image to image, docs/img2img.md) ----------------------------
+
+    def add_image(self, data):
+        """Keep an input image, in memory only: ``data`` (the file, base64) or ``file`` (a
+        result's name). Returns its id and the size proposed for the result."""
+        if "file" in data:
+            if not isinstance(data["file"], str) or not NAME.match(data["file"]):
+                raise ValueError("not the name of a result")
+            raw = (self.out / data["file"]).read_bytes()
+        else:
+            raw = base64.b64decode(data["data"], validate=True)
+        image = img2img.open_image(io.BytesIO(raw))
+        key = hashlib.sha256(raw).hexdigest()
+        with self.images_lock:
+            self.images[key] = image
+            self.images.move_to_end(key)
+            while len(self.images) > IMAGES_KEPT:
+                self.images.popitem(last=False)
+        width, height = img2img.fit_size(*image.size)
+        return {"image": key, "width": width, "height": height}
+
+    def image(self, key):
+        with self.images_lock:
+            if key not in self.images:
+                raise ValueError("the input image is no longer on the server: choose it again")
+            self.images.move_to_end(key)
+            return self.images[key]
+
+    def request(self, data):
+        """The request of the page's JSON; its ``image`` is the id ``add_image`` gave."""
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        data = dict(data)
+        key = data.pop("image", None)
+        request = Request.from_dict(data)
+        if key is None:
+            return request
+        source, prepared = self.image(key), (key, request.width, request.height)
+        with self.images_lock:  # the last one made: the page plans at every change
+            if self.prepared[0] != prepared:
+                self.prepared = prepared, img2img.prepare(source, request.width, request.height)
+            return replace(request, image=self.prepared[1]).check()
+
     # ---- planning -------------------------------------------------------------------
 
     def plan(self, data):
@@ -412,7 +471,7 @@ class App:
         prompt = data.get("prompt")
         if prompt is None or isinstance(prompt, str) and not prompt.strip():
             data["prompt"] = PLAN_PLACEHOLDER
-        request = Request.from_dict(data)
+        request = self.request(data)
         if self.engine is None:
             return {"ok": False, "reason": "the models are not installed yet, or this computer is not measured",
                     "needs": {"models": request.mode}, "minimum": {}}
@@ -435,7 +494,7 @@ class App:
         for key, probes in (("vram", [dict(vram_gib=0.1, ram_gib=1024.0)]),
                             ("ram", [dict(ram_gib=0.1), dict(ram_gib=0.1, vram_gib=device)])):
             for probe in probes:
-                trial = Request(**{**vars(request), **probe})
+                trial = replace(request, **probe)
                 try:
                     # The real plan's inventories and constraints (ConvRot among them),
                     # only without the check of the VRAM free now.
@@ -452,7 +511,7 @@ class App:
     # ---- jobs -----------------------------------------------------------------------
 
     def submit(self, data):
-        request = Request.from_dict(data)
+        request = self.request(data)
         if self.engine is None:
             raise NotReady("install the models first (Models)")
         job = Job(request)
@@ -616,6 +675,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, app.history())
         elif url.path == "/api/events":
             self._events()
+        elif url.path.startswith("/api/image/"):  # a small JPEG of an input image
+            try:
+                image = app.image(url.path.removeprefix("/api/image/")).convert("RGB")
+            except ValueError as error:
+                self._send(HTTPStatus.NOT_FOUND, {"error": str(error)})
+                return
+            image.thumbnail((320, 320))
+            small = io.BytesIO()
+            image.save(small, "JPEG", quality=85)
+            self._send(HTTPStatus.OK, small.getvalue(), "image/jpeg")
         elif url.path.startswith("/outputs/"):
             name = url.path.removeprefix("/outputs/")
             path = app.out / name
@@ -638,6 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.OK, app.plan(data))
             elif self.path == "/api/generate":
                 self._send(HTTPStatus.OK, {"job": app.submit(data)})
+            elif self.path == "/api/image":
+                self._send(HTTPStatus.OK, app.add_image(data))
             elif self.path == "/api/cancel":
                 self._send(HTTPStatus.OK, {"cancelled": app.cancel(int(data["job"]))})
             elif self.path.startswith("/api/models/"):

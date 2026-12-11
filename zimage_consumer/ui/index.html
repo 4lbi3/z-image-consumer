@@ -52,6 +52,9 @@ textarea:focus-visible, input:focus-visible { outline: none; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .sizes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
 .sizes .chip { padding: 4px 0; text-align: center; white-space: nowrap; font-size: 12.5px; }
+.input-image { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+.input-image img { width: 72px; height: 72px; object-fit: cover; border-radius: 7px; border: 1px solid var(--line); }
+.input-image .slider { flex: 1; margin: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 input[type=number], input[type=text] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
                      width: 90px; outline: none; font-variant-numeric: tabular-nums; }
@@ -261,6 +264,16 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
       <div class="section">
         <label class="label" for="prompt">Prompt <span class="hint">Ctrl+Enter to generate</span></label>
         <textarea id="prompt" rows="4" placeholder="Describe the image…" spellcheck="false"></textarea>
+        <button class="chip" id="pickImage" title="Image to image: the result starts from your image. You can also drop or paste one.">Start from an image…</button>
+        <div class="input-image" id="inputImage" hidden>
+          <img id="inputThumb" alt="The input image">
+          <div class="slider">
+            <div class="top"><label class="name" for="strength">How much to change</label><span class="value num" id="strengthValue"></span></div>
+            <input type="range" id="strength" min="1" max="8" step="1">
+            <div class="sub" id="strengthSub"></div>
+          </div>
+          <button class="icon-btn" id="dropImage" title="Remove the input image" aria-label="Remove the input image">×</button>
+        </div>
       </div>
 
       <div class="section">
@@ -432,7 +445,12 @@ const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared
 // to a preset's; with none, the default.
 if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
-                                 preset: DEFAULT_PRESET, vram: null, ram: null }, stored);
+                                 preset: DEFAULT_PRESET, vram: null, ram: null,
+                                 image: null, strength: 5 }, stored);
+// Image to image: the id the server gave the input image, and the strength in eighths: with 8
+// steps only these eight differ (docs/img2img.md).
+if (typeof settings.image !== "string") settings.image = null;
+if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 5;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;
@@ -467,7 +485,8 @@ async function api(path, body) {
 // ---- controls ------------------------------------------------------------------
 function request() {
   return { prompt: settings.prompt, width: settings.width, height: settings.height, seed: settings.seed,
-           vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode };
+           vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode,
+           ...(settings.image ? { image: settings.image, strength: settings.strength / 8 } : {}) };
 }
 
 // What Fastest and Balanced give with the memory free now (info.defaults).
@@ -525,6 +544,14 @@ function render() {
                      : pack.restart ? "Restart the server to enable (Models)"
                      : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
                      : `Download ${gb(pack.download_bytes)} to enable (Models)`) : MODE_TITLES[b.dataset.mode];
+  }
+  $("inputImage").hidden = !settings.image; $("pickImage").hidden = Boolean(settings.image);
+  if (settings.image) {
+    const thumb = `/api/image/${settings.image}`;
+    if ($("inputThumb").getAttribute("src") !== thumb) $("inputThumb").src = thumb;
+    $("strengthValue").textContent = fmt(settings.strength / 8, 3).replace(/0+$/, "").replace(/\.$/, "");
+    $("strengthSub").textContent = settings.strength === 8 ? "All 8 steps: the input image no longer counts"
+      : `${settings.strength} of 8 steps run`;
   }
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
@@ -599,7 +626,7 @@ function change(patch, delay = 120) {
 // can be typed, with a field's text kept over a reload (`texts`, not valid). render() writes
 // none, so what is drawn again (a plan's answer, a Models poll, an event) never replaces what
 // is being typed; Generate reads the fields (commitFields). A field is marked by what it holds.
-const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value" };
+const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value", strength: "value" };
 function showControls(patch, texts = {}) {
   for (const [key, property] of Object.entries(CONTROLS)) {
     if (!(key in patch) || settings[key] === null) continue;
@@ -770,8 +797,8 @@ function renderPlan() {
   box.append(head);
 
   const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first ConvRot image of this server)"],
-                 ["encode", s.encode, "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
-                 ["denoise", s.denoise, "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
+                 ["encode", s.encode, settings.image ? "Prompt and input image" : "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
+                 ["denoise", s.denoise, settings.image ? `${settings.strength} of 8 steps` : "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
   const bar = el("div", "bar");
   const legend = el("div", "legend");
@@ -887,6 +914,29 @@ async function generate() {
   }
 }
 
+// ---- the input image (image to image) -------------------------------------------
+// The server keeps it in memory and gives its id; the size follows the image.
+async function setInputImage(body) {
+  try {
+    const answer = await api("/api/image", body);
+    change({ image: answer.image, width: answer.width, height: answer.height });
+  } catch (error) { toast(error.message); }
+}
+function readInputImage(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => setInputImage({ data: String(reader.result).split(",")[1] || "" });
+  reader.onerror = () => toast("Cannot read this file.");
+  reader.readAsDataURL(file);
+}
+// An input image kept over a reload that the server no longer has (it restarted): said, removed.
+async function checkInputImage() {
+  if (!settings.image || (await fetch(`/api/image/${settings.image}`)).ok) return;
+  change({ image: null });
+  toast("The input image is no longer on the server: choose it again.");
+}
+const imageIn = (list) => [...(list || [])].find((f) => f.type.startsWith("image/"));
+
 function randomSeed() { return String(Math.floor(Math.random() * 2 ** 32)); }
 
 let progressTimer = null;
@@ -981,6 +1031,7 @@ function showImage(file) {
   add(m.exact ? el("span", "badge exact", "Bit-exact") : el("span", "badge approx", "Approximate"));
   add(el("b", "num", `${r.width}×${r.height}`));
   add("seed ", el("b", "num", r.seed));
+  if (r.image_sha256) add("from an image, strength ", el("b", "num", String(r.strength)));
   add(r.mode + (m.exact ? "" : ` · ${[m.profile.dit === "fp8" && "FP8 transformer", m.profile.dit === "convrot" && "ConvRot transformer", m.profile.text === "fp8" && "FP8 text encoder", m.profile.step_cache && m.profile.step_cache.length && `step ${m.profile.step_cache.join("+")} reused`, m.profile.decode === "tiles" && "tiled decode"].filter(Boolean).join(", ")}`));
   add(el("b", "num", `${fmt(m.seconds.total)} s`), " ", el("span", "num", `(planned ${Math.round(m.predicted_seconds)} s)`));
   add(`VRAM ${fmt(r.vram_gib)} · RAM ${fmt(r.ram_gib)} GiB`);
@@ -993,10 +1044,15 @@ function showImage(file) {
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
   // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
   reuse.onclick = () => change({ prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
-                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
+                                 ram: r.ram_gib, newSeed: false, preset: "custom",
+                                 // The input image is not in the PNG: the one on screen stays, if any.
+                                 ...(r.image_sha256 ? { strength: Math.max(1, Math.ceil(r.strength * 8)) } : { image: null }) });
+  const again = el("button", "small-btn", "Start from this image");
+  again.title = "Image to image: this result becomes the input image";
+  again.onclick = () => setInputImage({ file });
   const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
-  actions.append(reuse, open); meta.append(actions);
+  actions.append(reuse, again, open); meta.append(actions);
 }
 
 // ---- models --------------------------------------------------------------------
@@ -1268,6 +1324,7 @@ async function start() {
   custom.title = "Any multiple of 16 from 256 to 2048, in Advanced settings";
   custom.onclick = () => { openAdvanced(true); $("width").focus(); $("width").select(); };
   $("sizes").append(custom);
+  await checkInputImage();
   render(); updatePlan(); loadHistory();
   if (info.models) { await pollModels(); if (info.setup) openModels(); }
   const events = new EventSource("/api/events");
@@ -1304,6 +1361,17 @@ $("newSeed").onchange = (e) => change(e.target.checked ? { newSeed: true, seed: 
 for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.mode });
 $("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));
+$("strength").addEventListener("input", (e) => change({ strength: +e.target.value }));
+$("pickImage").onclick = () => {
+  const input = el("input");
+  input.type = "file"; input.accept = "image/*";
+  input.onchange = () => readInputImage(input.files[0]);
+  input.click();
+};
+$("dropImage").onclick = () => change({ image: null });
+document.addEventListener("paste", (e) => { const file = imageIn(e.clipboardData && e.clipboardData.files); if (file) { e.preventDefault(); readInputImage(file); } });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => { e.preventDefault(); const file = imageIn(e.dataTransfer && e.dataTransfer.files); if (file) readInputImage(file); });
 $("generate").onclick = generate;
 $("modelsBtn").onclick = openModels;
 $("modelsClose").onclick = closeModels;

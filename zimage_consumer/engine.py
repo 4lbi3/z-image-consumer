@@ -38,7 +38,7 @@ import time
 import numpy as np
 import torch
 
-from . import USER_INDUCTOR_CACHE as _USER_INDUCTOR_CACHE, budget, models
+from . import USER_INDUCTOR_CACHE as _USER_INDUCTOR_CACHE, budget, img2img, models
 from .precompile import versions
 
 STEPS = 8  # see tools/capture.py: the eight sigmas of the original schedule
@@ -109,6 +109,22 @@ class Request:
     vram_gib: float = 5.5
     ram_gib: float = 9.0
     mode: str = "exact"
+    # Image to image (docs/img2img.md): a PIL image of width x height (``img2img.prepare``);
+    # without one the strength is not used.
+    image: object = field(default=None, repr=False)
+    strength: float = img2img.STRENGTH
+
+    @property
+    def steps(self):
+        """The denoising steps that run."""
+        return STEPS if self.image is None else img2img.steps_of(self.strength, STEPS)
+
+    def public(self):
+        """The request as data: of the input image, the SHA-256 of its pixels."""
+        data = {name: getattr(self, name) for name in self.__dataclass_fields__ if name not in ("image", "strength")}
+        if self.image is not None:
+            data.update(strength=self.strength, image_sha256=pixels_sha256(self.image))
+        return data
 
     def check(self):
         """The request as the pipeline accepts it; raises ValueError otherwise."""
@@ -130,6 +146,12 @@ class Request:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
                     or value <= 0:
                 raise ValueError(f"{name} must be a positive number, not {value!r}")
+        if isinstance(self.strength, bool) or not isinstance(self.strength, (int, float)) \
+                or not 0 < self.strength <= 1:
+            raise ValueError(f"the strength must be above 0 and at most 1, not {self.strength!r}")
+        if self.image is not None and (getattr(self.image, "size", None) != (self.width, self.height)
+                                       or self.image.mode != "RGB"):
+            raise ValueError("the input image must be RGB, of the size of the result")
         return self
 
     @classmethod
@@ -167,10 +189,10 @@ class Result:
     created: str = ""
 
     def metadata(self):
-        return {"request": asdict(self.request), "profile": self.plan["profile"], "exact": self.exact,
+        return {"request": self.request.public(), "profile": self.plan["profile"], "exact": self.exact,
                 "pixels_sha256": self.pixels_sha256, "seconds": self.seconds,
                 "predicted_seconds": self.plan["seconds"]["total"], "memory": self.memory,
-                "steps": STEPS, "guidance_scale": GUIDANCE, "created": self.created}
+                "steps": self.request.steps, "guidance_scale": GUIDANCE, "created": self.created}
 
     def save(self, directory):
         """Save the PNG with the request and the result in a text chunk; returns its path."""
@@ -617,6 +639,8 @@ class Engine:
             raise ValueError("no request")
         for request in requests:
             request.check()
+        if len(requests) > 1 and any(request.image is not None for request in requests):
+            raise ValueError("image to image runs one image at a time")
         kinds = {(r.width, r.height, r.mode, r.vram_gib, r.ram_gib) for r in requests}
         if len(kinds) > 1:
             raise ValueError("the images of a group must have the same size, mode and budgets")
@@ -848,7 +872,8 @@ class Engine:
         performance = requests[0].mode == "performance"
         prompt_cached = (not fresh and self.prompt_cache[0] > 0
                          and all(request.prompt in self.encoded for request in requests))
-        return {"mode": requests[0].mode, "prompt_cached": prompt_cached,
+        return {"mode": requests[0].mode, "img2img_steps": None if requests[0].image is None else requests[0].steps,
+                "prompt_cached": prompt_cached,
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
@@ -862,7 +887,9 @@ class Engine:
         (``_admitted``: the RAM held, the VRAM free, the RAM the machine has), so the
         group it chooses is one the group's own plan accepts (0.2.0's external reviews 5
         and 7). Raises ``budget.Infeasible`` when not even one fits."""
-        self._same_kind(requests)
+        if any(request.image is not None for request in requests):
+            max_group = 1
+        self._same_kind(requests[:1] if max_group <= 1 else requests)
         if len(requests) == 1 or max_group <= 1:
             self._admitted(requests[:1])
             return 1
@@ -1056,6 +1083,7 @@ class Engine:
                 vae_tiling=profile["decode"], context_bytes=self.machine.context_bytes,
                 compiled=self.compiled_blocks() if profile["dit"] == "convrot" else None)
             self.runtime.pipeline.set_progress_bar_config(disable=True)
+            self.runtime.img2img_pipeline.set_progress_bar_config(disable=True)
             self.loaded = weights
         else:
             self.runtime.set_vram_budget(request.vram_gib)
@@ -1101,7 +1129,9 @@ class Engine:
         started = time.monotonic()
         plan, rss, load = self._build([request], progress)
         runtime = self.runtime
-        pipe = runtime.pipeline
+        pipe, inputs, steps = runtime.pipeline, {}, request.steps
+        if request.image is not None:
+            pipe, inputs = runtime.img2img_pipeline, {"image": request.image, "strength": request.strength}
         marks = {"start": started, "loaded": time.monotonic()}
 
         def on_text(module, args, kwargs):
@@ -1111,13 +1141,13 @@ class Engine:
         def on_transformer(module, args, kwargs):
             if "denoise" not in marks:
                 marks["denoise"] = time.monotonic()
-                progress({"phase": "step", "step": 0, "steps": STEPS})
+                progress({"phase": "step", "step": 0, "steps": steps})
 
         def on_step_end(pipeline, step, timestep, tensors):
-            progress({"phase": "step", "step": step + 1, "steps": STEPS})
-            if step + 1 < STEPS and cancel is not None and cancel():
+            progress({"phase": "step", "step": step + 1, "steps": steps})
+            if step + 1 < steps and cancel is not None and cancel():
                 raise Cancelled()
-            if step + 1 == STEPS:
+            if step + 1 == steps:
                 marks["decode"] = time.monotonic()
                 progress({"phase": "decode"})
             return tensors
@@ -1128,7 +1158,8 @@ class Engine:
             with torch.inference_mode():
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
                               num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),
-                              callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"])
+                              callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"],
+                              **inputs)
             torch.cuda.synchronize()
         except Cancelled:
             self._cancelled(runtime)
