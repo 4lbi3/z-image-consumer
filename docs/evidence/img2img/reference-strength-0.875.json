@@ -1,0 +1,10 @@
+{
+ "cat-1024-s42-1024x1024-0.875-s42": {
+  "pixels_sha256": "a9e361bb27b82a6852ca1f3c1d15b69a5e7abf6a5068c81629825297b31f7eb8",
+  "wall_seconds": 42.67
+ },
+ "landscape-wide-s42-1344x768-0.875-s7": {
+  "pixels_sha256": "0397d56ccf94dedf924f953d5a342c7f83acd85ead0a1e0f3e1abf6202295011",
+  "wall_seconds": 30.4
+ }
+}

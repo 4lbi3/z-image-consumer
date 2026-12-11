@@ -1,0 +1,237 @@
+{
+ "cat-1024-s42-1024x1024-0.25-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 3.0,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.25,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
+  "seconds": {
+   "load": 1.4,
+   "encode": 7.68,
+   "denoise": 9.99,
+   "decode": 1.56,
+   "total": 21.18
+  },
+  "predicted_seconds": 21.65,
+  "memory": {
+   "gpu_peak_GiB": 2.36,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 2.18,
+   "torch_max_reserved_GiB": 2.36,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.55,
+   "process_rss_peak_GiB": 15.61,
+   "process_rss_start_GiB": 0.92,
+   "process_private_peak_GiB": 1.31,
+   "rss_metric": "rss"
+  },
+  "steps": 2,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:16:54",
+  "wall_seconds": 21.37,
+  "psnr": Infinity,
+  "same": true
+ },
+ "cat-1024-s42-1024x1024-0.5-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 3.0,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.5,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "6cb36e7eaf32e02bd974fd67a30160badd067774a0a0694742027591e35fd191",
+  "seconds": {
+   "load": 0.0,
+   "encode": 0.6,
+   "denoise": 9.98,
+   "decode": 1.45,
+   "total": 12.34
+  },
+  "predicted_seconds": 13.34,
+  "memory": {
+   "gpu_peak_GiB": 2.35,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 2.18,
+   "torch_max_reserved_GiB": 2.35,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.63,
+   "process_rss_peak_GiB": 15.63,
+   "process_rss_start_GiB": 15.56,
+   "process_private_peak_GiB": 1.34,
+   "rss_metric": "rss"
+  },
+  "steps": 4,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:17:07",
+  "wall_seconds": 12.34,
+  "psnr": Infinity,
+  "same": true
+ },
+ "cat-1024-s42-1024x1024-0.625-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 3.0,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.625,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "fd1493ca0aa8029547f632da6d18642d3213fc42c79a1cb3e2226c318e87d6bc",
+  "seconds": {
+   "load": 0.0,
+   "encode": 0.6,
+   "denoise": 12.69,
+   "decode": 1.45,
+   "total": 15.06
+  },
+  "predicted_seconds": 16.03,
+  "memory": {
+   "gpu_peak_GiB": 2.35,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 2.18,
+   "torch_max_reserved_GiB": 2.35,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.65,
+   "process_rss_peak_GiB": 15.65,
+   "process_rss_start_GiB": 15.56,
+   "process_private_peak_GiB": 1.35,
+   "rss_metric": "rss"
+  },
+  "steps": 5,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:17:22",
+  "wall_seconds": 15.07,
+  "psnr": Infinity,
+  "same": true
+ },
+ "cat-1024-s42-1024x1024-0.75-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 3.0,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.75,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
+  "seconds": {
+   "load": 0.0,
+   "encode": 0.6,
+   "denoise": 15.36,
+   "decode": 1.45,
+   "total": 17.72
+  },
+  "predicted_seconds": 18.72,
+  "memory": {
+   "gpu_peak_GiB": 2.35,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 2.18,
+   "torch_max_reserved_GiB": 2.35,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.65,
+   "process_rss_peak_GiB": 15.65,
+   "process_rss_start_GiB": 15.56,
+   "process_private_peak_GiB": 1.35,
+   "rss_metric": "rss"
+  },
+  "steps": 6,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:17:41",
+  "wall_seconds": 17.73,
+  "psnr": Infinity,
+  "same": true
+ },
+ "cat-1024-s42-1024x1024-1-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 3.0,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 1.0,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
+  "seconds": {
+   "load": 0.0,
+   "encode": 0.6,
+   "denoise": 20.69,
+   "decode": 1.45,
+   "total": 23.05
+  },
+  "predicted_seconds": 24.1,
+  "memory": {
+   "gpu_peak_GiB": 2.35,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 2.18,
+   "torch_max_reserved_GiB": 2.35,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.65,
+   "process_rss_peak_GiB": 15.65,
+   "process_rss_start_GiB": 15.56,
+   "process_private_peak_GiB": 1.35,
+   "rss_metric": "rss"
+  },
+  "steps": 8,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:18:04",
+  "wall_seconds": 23.06,
+  "psnr": Infinity,
+  "same": true
+ }
+}

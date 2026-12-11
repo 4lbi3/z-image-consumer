@@ -6,11 +6,13 @@ Version 0.3, in progress on `experimental`. The result starts from an input imag
 
 - **The reference** is diffusers' `ZImageImg2ImgPipeline`, unmodified, with the settings of text to image: 8 steps, guidance 0, a CUDA generator seeded per image. The exact mode gives its bits on the same GPU.
 - **The input image** is turned upright, put over white if it is transparent, cropped at the center to the proportions of the size asked for, and resized (Lanczos). The size proposed for it keeps its proportions, up to one megapixel. This happens before the pipeline, in [`img2img.py`](../zimage_consumer/img2img.py): an image already of the right size reaches the pipeline as it is.
-- **The strength** says how much may change. diffusers drops the first steps of the schedule, so with 8 steps only eight strengths differ, the multiples of 1/8: at 0.625, 5 steps run. A value in between runs as the next multiple above, with the same image (0.6 is 0.625). At 1 all the steps run from pure noise, and the input image no longer counts. The page's slider has these eight stops.
+- **The strength** says how much may change. diffusers drops the first steps of the schedule, so with 8 steps only eight strengths differ, the multiples of 1/8: at 0.625, 5 steps run. A value in between runs as the next multiple above, with the same schedule (0.6 is 0.625). At 1 all the steps run from pure noise, and the input image no longer counts. The page's slider has these eight stops.
+
+  The original changes little at low strength with these 8 steps. In the cases below, 0.25 and 0.5 keep the picture almost as it is, 0.75 adds what the prompt asks for (a scarf) and keeps the scene, 0.875 changes the scene too (a summer lake turns to winter) and keeps the composition. A photograph did not become a watercolor below 1. The default is 0.75 (diffusers' is 0.6).
 - **One image at a time.** Several seeds run one after the other.
 
 ```
-uv run python -m zimage_consumer generate "a watercolor painting" --image photo.jpg --strength 0.6
+uv run python -m zimage_consumer generate "a watercolor painting" --image photo.jpg --strength 0.875
 ```
 
 On the page: **Start from an image…** (or drop or paste one), or **Start from this image** under a result. The server keeps the last four input images in memory only; the PNG records the strength and the SHA-256 of the input pixels, not the image.
@@ -29,4 +31,22 @@ The only new computation is the VAE encoder. It runs after the prompt and before
 
 ## Checked
 
-`tools/img2img_check.py` runs the original and then ours through `Engine.generate`, and compares the pixels.
+`tools/img2img_check.py` runs the original and then ours through `Engine.generate`, and compares the pixels. On the VAST (RTX 3060 12 GB, the budget as a limit on our process), December 11, 2026 ([evidence](evidence/img2img/)):
+
+**Exact mode: 23 of 23 runs identical to the original**, over 11 cases (1024², 512², 1344×768, 1184×880 and 2048², strengths from 0.25 to 1): 17 at 5.5 GiB of VRAM, 5 at 3 GiB (1024²) and one at 4 GiB (2048²).
+
+The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to the original's, with limits from 100 MiB to 8 GiB. At 1024² it takes 768 MiB and 0.4 s; at 2048², 3 GiB and 2.1 s, or 3.7 s with 1 GiB of it in host RAM.
+
+**Time**, 1024², the prompt already encoded, 5.5 GiB of VRAM and 8 of RAM:
+
+| Strength | Steps | Exact | Performance (ConvRot) | Performance against exact |
+|---|---|---|---|---|
+| 0.5 | 4 | 13.1 s | 7.7 s | 42.3 dB |
+| 0.625 | 5 | 15.8 s | 8.9 s | 41.5 dB |
+| 0.75 | 6 | 18.5 s | 10.1 s | 41.5 dB |
+| 0.875 | 7 | 21.2 s | 11.3 s | 35.2 dB |
+| 1 | 8 | 23.8 s | 12.5 s | 31.0 dB |
+
+The dB are of one picture and one seed each. The fewer steps run, the closer the performance mode stays to the exact one. In this table the planner said up to 1 s more than the exact mode took, and 1 to 1.5 s more than performance. At 2048² in performance it said 42 s and the image took 52.
+
+Not checked yet: the laptop.

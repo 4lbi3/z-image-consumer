@@ -1,0 +1,38 @@
+{
+ "cat-1024-s42-1024x1024-0.25-s42": {
+  "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
+  "wall_seconds": 23.45
+ },
+ "cat-1024-s42-1024x1024-0.5-s42": {
+  "pixels_sha256": "6cb36e7eaf32e02bd974fd67a30160badd067774a0a0694742027591e35fd191",
+  "wall_seconds": 30.42
+ },
+ "cat-1024-s42-1024x1024-0.625-s42": {
+  "pixels_sha256": "fd1493ca0aa8029547f632da6d18642d3213fc42c79a1cb3e2226c318e87d6bc",
+  "wall_seconds": 16.11
+ },
+ "cat-1024-s42-1024x1024-0.75-s42": {
+  "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
+  "wall_seconds": 19.05
+ },
+ "cat-1024-s42-1024x1024-1-s42": {
+  "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
+  "wall_seconds": 24.85
+ },
+ "portrait-512-s42-512x512-0.6-s42": {
+  "pixels_sha256": "fee27dabdbb2b20bccda28852b973a0c4f64b67e03d1af535b0b89c6e4f78ce8",
+  "wall_seconds": 6.66
+ },
+ "landscape-wide-s42-1344x768-0.6-s7": {
+  "pixels_sha256": "09014b363159e1c9c9fdc46a8396bd18ca3228836ef2718b2dd15f8b19e7265b",
+  "wall_seconds": 31.19
+ },
+ "food-1024-s42-1184x880-0.7-s1": {
+  "pixels_sha256": "221db4fcefe3437f341dd1f789a25a2db0a4ecfe8ac209370d85901f2901eda7",
+  "wall_seconds": 19.22
+ },
+ "cat-1024-s42-2048x2048-0.6-s42": {
+  "pixels_sha256": "cab901658f60049eeaa33435a3c4461a609c3100e7d3817eec211f93173b2133",
+  "wall_seconds": 156.6
+ }
+}

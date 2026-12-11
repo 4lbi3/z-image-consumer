@@ -1,0 +1,96 @@
+{
+ "cat-1024-s42-1024x1024-0.875-s42": {
+  "request": {
+   "prompt": "a watercolor painting of a cat wearing a red scarf",
+   "width": 1024,
+   "height": 1024,
+   "seed": 42,
+   "vram_gib": 5.5,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.875,
+   "image_sha256": "0007e1b0fa17e25a1f54aa62c4d3f4d7464507040acf92bd1b1531e51b58aaf7"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "a9e361bb27b82a6852ca1f3c1d15b69a5e7abf6a5068c81629825297b31f7eb8",
+  "seconds": {
+   "load": 1.36,
+   "encode": 8.53,
+   "denoise": 22.03,
+   "decode": 2.09,
+   "total": 34.52
+  },
+  "predicted_seconds": 35.32,
+  "memory": {
+   "gpu_peak_GiB": 4.64,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 4.54,
+   "torch_max_reserved_GiB": 4.64,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.56,
+   "process_rss_peak_GiB": 15.62,
+   "process_rss_start_GiB": 0.92,
+   "process_private_peak_GiB": 1.32,
+   "rss_metric": "rss"
+  },
+  "steps": 7,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:36:33",
+  "wall_seconds": 34.72,
+  "psnr": Infinity,
+  "same": true
+ },
+ "landscape-wide-s42-1344x768-0.875-s7": {
+  "request": {
+   "prompt": "the same landscape in winter, covered in snow",
+   "width": 1344,
+   "height": 768,
+   "seed": 7,
+   "vram_gib": 5.5,
+   "ram_gib": 16.0,
+   "mode": "exact",
+   "strength": 0.875,
+   "image_sha256": "3c83da8e861656ba2b37ae62882e3d3f924f9ff54ed36beda0c81de62965ab59"
+  },
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "exact": true,
+  "pixels_sha256": "0397d56ccf94dedf924f953d5a342c7f83acd85ead0a1e0f3e1abf6202295011",
+  "seconds": {
+   "load": 0.0,
+   "encode": 1.99,
+   "denoise": 17.22,
+   "decode": 1.94,
+   "total": 21.45
+  },
+  "predicted_seconds": 22.38,
+  "memory": {
+   "gpu_peak_GiB": 4.62,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 4.53,
+   "torch_max_reserved_GiB": 4.62,
+   "ram_cache_GiB": 13.08,
+   "process_rss_GiB": 15.64,
+   "process_rss_peak_GiB": 15.64,
+   "process_rss_start_GiB": 15.57,
+   "process_private_peak_GiB": 1.34,
+   "rss_metric": "rss"
+  },
+  "steps": 7,
+  "guidance_scale": 0.0,
+  "created": "2026-12-11T22:36:55",
+  "wall_seconds": 21.45,
+  "psnr": Infinity,
+  "same": true
+ }
+}
