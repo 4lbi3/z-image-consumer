@@ -303,6 +303,15 @@ class Calls(Readers):
                 self.assertIsNotNone(precompile.call_problem(call))
                 self.assert_readers(False, "call for the warm-up is malformed")
 
+    def test_a_record_nested_too_deep_to_parse(self):
+        # Found by the fresh check of review 8's fixes: json.loads raises RecursionError (a
+        # RuntimeError) on a file nested deep enough, which reached every reader.
+        depth = 200000
+        (self.dir / precompile.GRAPHS).write_text('{"graphs": [], "call": ' + "[" * depth + "]" * depth + "}",
+                                                  encoding="utf-8")
+        self.assertIsNone(precompile.read_record(self.dir))
+        self.assert_readers(False, "unreadable or malformed")
+
     def test_an_error_while_checking_is_said_as_malformed(self):
         with mock.patch.object(precompile, "_tensor_spec", side_effect=TypeError("unhashable (test)")):
             self.assertEqual(precompile.call_problem(CALL), "the record is malformed (TypeError while it was checked)")

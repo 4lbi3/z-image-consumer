@@ -232,7 +232,7 @@ def read_record(compile_dir):
     stale, never an error (the Models panel reads it at every poll)."""
     try:  # again while Windows refuses it to a reader during a writer's replace
         record = json.loads(models._retry_sharing(lambda: (Path(compile_dir) / GRAPHS).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep to parse
         return None
     if not isinstance(record, dict):
         return None
