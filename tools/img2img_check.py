@@ -69,6 +69,8 @@ def main():
                                   num_blocks_per_group=1, use_stream=True)
     else:
         engine = Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, convrot_dir=args.convrot_dir)
+        if args.mode == "performance":
+            engine.warm_compiled()  # ConvRot's graph, as the server loads it at its start
     results, differ = {}, 0
     for case in CASES:
         name = name_of(case)

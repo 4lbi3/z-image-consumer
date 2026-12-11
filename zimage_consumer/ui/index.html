@@ -446,11 +446,11 @@ const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared
 if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
                                  preset: DEFAULT_PRESET, vram: null, ram: null,
-                                 image: null, strength: 5 }, stored);
+                                 image: null, strength: 6 }, stored);
 // Image to image: the id the server gave the input image, and the strength in eighths: with 8
 // steps only these eight differ (docs/img2img.md).
 if (typeof settings.image !== "string") settings.image = null;
-if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 5;
+if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 6;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
 const SEED_MAX = 2n ** 63n - 1n;

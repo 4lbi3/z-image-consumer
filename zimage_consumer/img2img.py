@@ -4,7 +4,7 @@ The pipeline is diffusers' ``ZImageImg2ImgPipeline`` (``ConsumerRuntime.img2img_
 here is only what comes before it.
 """
 
-STRENGTH = 0.6  # diffusers' default
+STRENGTH = 0.75  # diffusers' 0.6 changes little with these 8 steps (docs/img2img.md)
 
 
 def steps_of(strength, steps):
