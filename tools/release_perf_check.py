@@ -22,7 +22,17 @@ peak (Windows' commit charge) and the RSS when the image started
 (docs/performance.md#memory).
 
 One JSON line per image. Weights, prompts and images are not written to OUT: the
-items are named by their corpus ids."""
+items are named by their corpus ids.
+
+The VRAM figures are the allocator's: ``vram_allocator_peak_gib`` is PyTorch's reserved
+peak plus the context, and ``within_vram_allocator`` compares it with the budget. They are
+not the device's: a decode that maps host memory can reserve more than the GPU holds
+(external review 8: 4.14 GiB reserved at a 4 GiB budget, 3.57 GiB on the device). The
+physical verdict is ``docs/evidence/ram-peak/held_check.py --exclusive``'s (NVML, on a GPU
+the run has to itself); each summary says so (``vram_physical``)."""
+
+# Where the physical VRAM verdict comes from: none of these figures is one.
+PHYSICAL = "not measured here: docs/evidence/ram-peak/held_check.py --exclusive"
 
 import argparse
 import json
@@ -81,7 +91,8 @@ def run(engine, machine, item, item_id, vram, ram, mode="performance"):
         "predicted_compile_s": plan["seconds"].get("compile", 0.0), "measured_s": round(measured, 2),
         "phases_s": result.seconds, "compiles": compiles() - before,
         "graphs_planned": len(plan.get("compile", [])), "resident_blocks": plan["layout"]["resident_blocks"],
-        "vram_peak_gib": round(peak / 2**30, 2), "within_vram": peak <= vram * 2**30,
+        # The allocator's, not the device's (the module's docstring).
+        "vram_allocator_peak_gib": round(peak / 2**30, 2), "within_vram_allocator": peak <= vram * 2**30,
         # The RSS sampled during the image (every 50 ms), and after it; before 0.2.0's review
         # only the latter was recorded, and called a peak (docs/performance.md).
         "rss_peak_gib": result.memory.get("process_rss_peak_GiB"), "rss_gib": result.memory.get("process_rss_GiB"),
@@ -113,7 +124,8 @@ def matrix(args):
     summary = {"summary": True, "images": len(records), "warm_images": len(warm),
                "warm_median_error": round(statistics.median(errors), 3) if errors else None,
                "warm_compiles": sum(r["compiles"] for r in warm),
-               "all_within_vram": all(r["within_vram"] for r in records),
+               "all_within_vram_allocator": all(r["within_vram_allocator"] for r in records),
+               "vram_physical": PHYSICAL,
                "all_within_ram": all(r["within_ram"] for r in records)}
     with open(args.out, "a", encoding="utf-8") as out:
         out.write(json.dumps(summary) + "\n")
@@ -143,7 +155,8 @@ def ram_matrix(args):
                     print(json.dumps(record), flush=True)
     made = [r for r in records if "refused" not in r]
     summary = {"summary": True, "images": len(made), "refused": len(records) - len(made),
-               "all_within_vram": all(r["within_vram"] for r in made),
+               "all_within_vram_allocator": all(r["within_vram_allocator"] for r in made),
+               "vram_physical": PHYSICAL,
                "all_within_ram": all(r["within_ram"] for r in made),
                "all_within_ram_private": all(r["within_ram_private"] for r in made),
                "rss_metric": made[0]["rss_metric"] if made else None}

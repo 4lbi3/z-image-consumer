@@ -95,10 +95,15 @@ def _end_all(child, grace):
 def _table():
     """Every process as ``{pid: (state, parent, group)}``: from /proc (Linux), else from
     ``ps`` (macOS, the BSDs); None when neither can be read. A /proc that does not show the
-    guard itself (unreadable here) counts as none."""
+    guard itself (unreadable here) counts as none, and so does one that cannot be listed
+    (0.2.0's external review 8: a /proc whose listing raised PermissionError skipped ``ps``)."""
     table = {}
-    if os.path.isdir("/proc"):
-        for name in os.listdir("/proc"):
+    try:
+        names = os.listdir("/proc") if os.path.isdir("/proc") else []
+    except OSError:
+        names = []
+    if names:
+        for name in names:
             if not name.isdigit():
                 continue
             try:

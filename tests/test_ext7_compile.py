@@ -280,6 +280,44 @@ class Calls(Readers):
                 self.assertIsNotNone(precompile.call_problem(call))
                 self.assert_readers(False, "call for the warm-up is malformed")
 
+    def test_any_json_value_is_read(self):
+        # External review 8, P2-4: a dtype of [] raised TypeError in the reader (a list is
+        # not hashable). Any JSON value of the call is read: an error while checking it is
+        # a malformed record, Out of date for every reader (pricing, warm-up, Models, the
+        # command line).
+        x, rest = CALL["inputs"][0], CALL["inputs"][1:]
+        values = {"a list": [], "an object": {}, "a number": 3, "null": None, "true": True}
+        valid = {("inference", "true"), ("dynamic", "true"), ("heads", "a number"), ("eps", "a number")}
+        calls = {}
+        for name, value in values.items():
+            for field in ("dtype", "device", "shape", "stride", "inference"):
+                calls[field, name] = {**CALL, "inputs": [{**x, field: value}, *rest]}
+            for field in ("mode", "dynamic", "heads", "eps", "inputs"):  # the call's own fields
+                calls[field, name] = {**CALL, field: value}
+        for (field, name), call in calls.items():
+            with self.subTest(field=field, value=name):
+                if (field, name) in valid:  # a value the call may have: trusted
+                    self.assertIsNone(precompile.call_problem(call))
+                    continue
+                self.write(complete(self.dir, keys=["k"], call=call))
+                self.assertIsNotNone(precompile.call_problem(call))
+                self.assert_readers(False, "call for the warm-up is malformed")
+
+    def test_a_record_nested_too_deep_to_parse(self):
+        # Found by the fresh check of review 8's fixes: json.loads raises RecursionError (a
+        # RuntimeError) on a file nested deep enough, which reached every reader.
+        depth = 200000
+        (self.dir / precompile.GRAPHS).write_text('{"graphs": [], "call": ' + "[" * depth + "]" * depth + "}",
+                                                  encoding="utf-8")
+        self.assertIsNone(precompile.read_record(self.dir))
+        self.assert_readers(False, "unreadable or malformed")
+
+    def test_an_error_while_checking_is_said_as_malformed(self):
+        with mock.patch.object(precompile, "_tensor_spec", side_effect=TypeError("unhashable (test)")):
+            self.assertEqual(precompile.call_problem(CALL), "the record is malformed (TypeError while it was checked)")
+            self.write(complete(self.dir, keys=["k"], call=CALL))
+            self.assert_readers(False, "the record is malformed")
+
     def test_a_record_without_a_call(self):
         # The graph is served (priced as a load) but not warmed up, and the compile did not
         # finish: stale, so models compile runs it again.
@@ -746,6 +784,55 @@ def process_starts(path):
     return found
 
 
+class AllocatorVerdict(unittest.TestCase):
+    """External review 8, P2-9: ``release_perf_check.py`` compared the allocator's reserved
+    peak (plus the context) with the budget and called it ``within_vram``: at 2048² exact
+    it reserved 4.14 GiB at a 4 GiB budget while the device held 3.57 GiB. Its fields name
+    the allocator, and its summaries say where the physical verdict comes from."""
+
+    def tool(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+        self.addCleanup(sys.path.remove, sys.path[0])
+        import release_perf_check
+        return release_perf_check
+
+    def test_an_image_line(self):
+        import torch
+        tool = self.tool()
+        result = SimpleNamespace(plan={"profile": {}, "seconds": {"total": 1.0}, "layout": {"resident_blocks": 0}},
+                                 seconds={}, memory={"process_rss_peak_GiB": 1.0, "process_rss_GiB": 1.0})
+        engine = SimpleNamespace(generate=lambda request: result)
+        machine = SimpleNamespace(context_bytes=int(0.3 * 2**30))
+        item = {"prompt": "a cat", "width": 2048, "height": 2048, "seed": 7}
+        with mock.patch.object(torch.cuda, "max_memory_reserved", lambda: int(3.84 * 2**30)), \
+                mock.patch.object(budget, "profile_code", lambda profile: "e"), \
+                mock.patch.object(budget, "gives_up", lambda profile: []), \
+                mock.patch.object(tool, "compiles", lambda: 0):
+            _, record = tool.run(engine, machine, item, "cat-2048-s7", 4.0, 6.0, "exact")
+        self.assertEqual(record["vram_allocator_peak_gib"], 4.14)
+        self.assertFalse(record["within_vram_allocator"])
+        self.assertFalse({"vram_peak_gib", "within_vram"} & set(record))
+
+    def test_the_summaries(self):
+        tool = self.tool()
+        line = {"within_vram_allocator": True, "within_ram": True, "within_ram_private": True, "rss_metric": "rss",
+                "measured_s": 1.0, "predicted_s": 1.0, "compiles": 0}
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out, True)
+        for name, call in (("ram", tool.ram_matrix), ("matrix", tool.matrix)):
+            with self.subTest(name):
+                args = SimpleNamespace(out=out / f"{name}.jsonl", sizes=["cat-1024-s7"], modes=["exact"], repeat=1)
+                result = SimpleNamespace(plan={"memory": {"ram_peak_MiB": 1024}})
+                with mock.patch.object(tool, "engine_for", lambda args: (None, None)), \
+                        mock.patch.object(tool, "corpus", lambda: {"cat-1024-s7": {}}), \
+                        mock.patch.object(tool, "run", lambda *a, **k: (result, dict(line))):
+                    call(args)
+                summary = json.loads(args.out.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertTrue(summary["all_within_vram_allocator"])
+                self.assertNotIn("all_within_vram", summary)
+                self.assertIn("held_check.py --exclusive", summary["vram_physical"])
+
+
 @unittest.skipUnless(POSIX, "the guard is POSIX's")
 class GuardWithoutProc(unittest.TestCase):
     """P2-9: on a POSIX system without /proc (macOS, the BSDs) the guard lists the
@@ -827,6 +914,51 @@ class GuardWithoutProc(unittest.TestCase):
             table = process_guard._table()
         self.assertIn(os.getpid(), table)
         self.assertIsInstance(table[os.getpid()][0], bytes)  # as ps gives it: the zombie test compares bytes
+
+    # External review 8, P2-8: /proc there, its listing refused (PermissionError): the guard
+    # read no table and never ran ps, and a grandchild outlived the tool.
+    UNLISTABLE = textwrap.dedent("""
+        import os, runpy, sys
+        real = os.listdir
+        def listdir(path="."):
+            if str(path) == "/proc":
+                raise PermissionError(13, "Permission denied (test)", "/proc")
+            return real(path)
+        os.listdir = listdir
+        sys.argv = sys.argv[1:]
+        runpy.run_path(sys.argv[0], run_name="__main__")
+    """)
+
+    def test_a_proc_that_cannot_be_listed(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("no /proc")
+        sys.path.insert(0, str(GUARD.parent))
+        self.addCleanup(sys.path.remove, str(GUARD.parent))
+        import process_guard
+        real_popen = process_guard.subprocess.Popen
+        listings = []
+
+        def popen(args, *a, **k):
+            listings.append(args[0])
+            return real_popen(args, *a, **k)
+
+        with mock.patch.object(process_guard.os, "listdir", side_effect=PermissionError(13, "denied (test)")), \
+                mock.patch.object(process_guard.subprocess, "Popen", popen):
+            table = process_guard._table()
+        self.assertEqual(listings, ["ps"])
+        self.assertIn(os.getpid(), table)
+
+    def test_a_tool_that_exits_before_its_grandchild_with_proc_unlistable(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("no /proc")
+        guard = subprocess.Popen([sys.executable, "-c", self.UNLISTABLE, str(GUARD), str(os.getpid()), "1.0",
+                                  sys.executable, "-c", TREE, str(self.pidfile), "exit", "stubborn"],
+                                 stdout=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: guard.poll() is None and os.killpg(guard.pid, signal.SIGKILL))
+        grandchild = grandchild_of(self, self.pidfile)
+        self.assertEqual(os.getpgid(grandchild), guard.pid)
+        self.assertEqual(guard.wait(60), 0)
+        self.assertFalse(_alive(grandchild))
 
 
 if __name__ == "__main__":

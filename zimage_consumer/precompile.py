@@ -232,7 +232,7 @@ def read_record(compile_dir):
     stale, never an error (the Models panel reads it at every poll)."""
     try:  # again while Windows refuses it to a reader during a writer's replace
         record = json.loads(models._retry_sharing(lambda: (Path(compile_dir) / GRAPHS).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep to parse
         return None
     if not isinstance(record, dict):
         return None
@@ -297,7 +297,19 @@ def call_problem(call):
     a tensor the warm-up can build or None where a modulated block's call may have None,
     x and the frequencies with the same token count, in the graph's range. Checked by
     ``load``, once for every reader: a record whose call the warm-up refused showed
-    Compiled (0.2.0's external review 7)."""
+    Compiled (0.2.0's external review 7).
+
+    Total over JSON values: any error while checking (a dtype of ``[]``, which no set
+    holds) is the record's, a call not trusted, never an error of its reader (0.2.0's
+    external review 8: the reader raised TypeError). What it checks is the layout, not
+    the block's contract: a hand-edited call with other constants (31 heads) is trusted."""
+    try:
+        return _call_problem(call)
+    except Exception as error:
+        return f"the record is malformed ({type(error).__name__} while it was checked)"
+
+
+def _call_problem(call):
     if not isinstance(call, dict):
         return "it is not an object"
     if call.get("mode") != CALL_MODE or call.get("dynamic") is not CALL_DYNAMIC:
