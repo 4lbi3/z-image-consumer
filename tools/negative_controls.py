@@ -895,10 +895,12 @@ MUTATIONS = [
     ("X6-E12 a half-built runtime kept for the next image", "zimage_consumer/engine.py",
      "            self.drop_runtime()  # a half-built runtime is not kept for the next image\n", "",
      "tests.test_held_ram.FailedBuild"),
-    ("X6-E13 a recorded call without inputs stops the warm-up with an error", "zimage_consumer/engine.py",
-     "        except (KeyError, IndexError, TypeError, ValueError):\n            raise budget.Infeasible(\"the recorded call",
-     "        except ():\n            raise budget.Infeasible(\"the recorded call", "tests.test_held_ram.WarmUpGate"),
-    ("X6-E14 the compressed weights' decoder first checked beside an image", "zimage_consumer/engine.py",
+    # X6-E13 (a recorded call without inputs stops the warm-up with an error) retired after
+    # external review 8: the record's reader (precompile.call_problem, in load) refuses such
+    # a call for every reader since external review 7, so the warm-up never gets one, and the
+    # mutation changed nothing a user sees; its test caught it only through a stubbed
+    # recorded_call() that the reader would refuse. tests.test_ext7_compile.Calls covers it.
+    ("X6-E14 the compressed weights' decoder not prepared at the engine's start", "zimage_consumer/engine.py",
      "        self.prepare_decoders()  # nothing else runs on the GPU yet\n", "",
      "tests.test_held_ram.StartWithTheContext"),
     ("X6-E15 the RSS compared with base_rss a peak (the ext5 rule)", "zimage_consumer/engine.py",
@@ -1183,6 +1185,21 @@ MUTATIONS = [
     ("X7-U17 a tab discarded while hidden loses the fields typed", "zimage_consumer/ui/index.html",
      "document.addEventListener(\"visibilitychange\", () => { if (document.visibilityState === \"hidden\") keepTab(); });\n",
      "", "tests.test_ui_page.PageScript"),
+    # X8-E: external review 8 (Codex, 916168a). P2-4: the record's reader is total over JSON
+    # values (an error while checking the call is a malformed record). P2-9: the release
+    # matrix's VRAM verdict names the allocator, and its summaries point to the physical one.
+    ("X8-E1 an error while checking the record's call raised to its reader", "zimage_consumer/precompile.py",
+     "    except Exception as error:\n        return f\"the record is malformed (",
+     "    except ZeroDivisionError as error:\n        return f\"the record is malformed (",
+     "tests.test_ext7_compile.Calls"),
+    ("X8-E3 the allocator's VRAM verdict named as the device's", "tools/release_perf_check.py",
+     "\"within_vram_allocator\": peak <= vram * 2**30,", "\"within_vram\": peak <= vram * 2**30,",
+     "tests.test_ext7_compile.AllocatorVerdict"),
+    ("X8-E4 the RAM matrix's summary without the physical verdict's source", "tools/release_perf_check.py",
+     "               \"all_within_vram_allocator\": all(r[\"within_vram_allocator\"] for r in made),\n"
+     "               \"vram_physical\": PHYSICAL,\n",
+     "               \"all_within_vram_allocator\": all(r[\"within_vram_allocator\"] for r in made),\n",
+     "tests.test_ext7_compile.AllocatorVerdict"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
@@ -1232,6 +1249,10 @@ ONLY = {"nt": [
      "tests.test_ext7_compile.GuardWithoutProc"),
     ("X7-C16 the guard waits for its own ps", "zimage_consumer/process_guard.py",
      "        if pid != listing.pid:", "        if True:", "tests.test_ext7_compile.GuardWithoutProc"),
+    # External review 8, P2-8: a /proc that cannot be listed is no table, and ps is tried.
+    ("X8-E2 a /proc that cannot be listed stops the guard before ps", "zimage_consumer/process_guard.py",
+     "    except OSError:\n        names = []\n", "    except ZeroDivisionError:\n        names = []\n",
+     "tests.test_ext7_compile.GuardWithoutProc"),
 ]}
 MUTATIONS += ONLY["nt" if os.name == "nt" else "posix"]
 if os.name == "nt":  # SO_REUSEADDR lets a second server share a port only on Windows
