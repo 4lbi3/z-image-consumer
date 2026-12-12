@@ -6,8 +6,8 @@
 
 ``budgets``: a row of VRAM budgets in both modes, a new prompt at every image; the first
 image at each budget is not counted (it fills the RAM cache). ``encoded``: the same image
-with the input image's encoding kept (``runtime.ImageCache``) and without it, at several
-seeds and strengths: exit code 1 when a pixel differs. ``step-cache``: the step cache, which
+with the input image's encoding kept from another seed's image (``runtime.ImageCache``) and
+without it, at several seeds and strengths: exit code 1 when a pixel differs. ``step-cache``: the step cache, which
 the planner never takes for image to image: ConvRot with every step skipped in turn, against
 the exact mode. ``--images`` is the directory of tools/img2img_check.py."""
 
@@ -74,16 +74,22 @@ def encoded(args):
         for name, prompt in INPUTS[:3]:
             image = source(args, name)
             for seed, strength in ((1, 0.5), (2, 0.5), (1, 0.75), (3, 1.0)):
-                if engine.runtime is not None:
-                    engine.runtime.image_cache.memory.clear()
-                new, kept = (engine.generate(Request(prompt, 1024, 1024, seed, 5.5, args.ram, mode, image, strength))
-                             for _ in range(2))
-                rows.append({"mode": mode, "image": name, "seed": seed, "strength": strength,
+                def make(seed, clear):
+                    if clear and engine.runtime is not None:
+                        engine.runtime.image_cache.memory.clear()
+                    return engine.generate(Request(prompt, 1024, 1024, seed, 5.5, args.ram, mode, image, strength))
+
+                # The encoding kept is another seed's: a seed kept with it would show.
+                new = make(seed, True)
+                make(seed + 100, True)
+                kept = make(seed, False)
+                rows.append({"mode": mode, "image": name, "seed": seed, "encoded_with_seed": seed + 100,
+                             "strength": strength, "reused": kept.plan["seconds"]["encode"] == 0,
                              "same": new.pixels_sha256 == kept.pixels_sha256, "pixels_sha256": kept.pixels_sha256,
                              "encoded": {"seconds": new.seconds, "planned": new.plan["seconds"]["total"]},
                              "kept": {"seconds": kept.seconds, "planned": kept.plan["seconds"]["total"]}})
                 print(json.dumps(rows[-1]), flush=True)
-    return rows, all(row["same"] for row in rows)
+    return rows, all(row["same"] and row["reused"] for row in rows)
 
 
 def step_cache(args):

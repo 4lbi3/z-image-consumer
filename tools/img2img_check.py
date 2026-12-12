@@ -2,18 +2,24 @@
 
     python tools/img2img_check.py reference --images DIR --out runs/img2img-reference
     python tools/img2img_check.py ours --images DIR --reference runs/img2img-reference --vram 5.5 --ram 9
+    python tools/img2img_check.py encoder --images DIR --out runs/img2img-encoder
+    python tools/img2img_check.py limits --images DIR --ram 8 --out runs/img2img-limits
 
 ``reference`` runs the unmodified diffusers ``ZImageImg2ImgPipeline`` (block-level group
 offload, as tools/capture.py; ``--runtime disk``: the blocks read from disk, tools/oracle.py,
 where the RAM cannot hold the weights) on every case; ``ours`` runs the same cases through
 ``Engine.generate`` and compares the pixels: exit code 1 when an image of the exact mode
-differs. ``--images`` holds the inputs of ``CASES``, such as the images of
-benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``).
+differs. ``encoder`` runs only the VAE encoder: the original's, then ours at every limit of
+``LIMITS``, and compares the outputs. ``limits`` makes images at sizes where the VAE does not
+fit the budget, and compares the VRAM and the host RAM of the encode and the decode with the
+planner's. Both: exit code 1 at a difference. ``--images`` holds the inputs of ``CASES``, such
+as the images of benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``).
 
 ``--dit``, ``--text`` and ``--decode`` leave the planner only that choice, to run every
 profile it may choose. Nothing of the product reads them."""
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -28,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import start_temperature  # noqa: E402
 from zimage_consumer import budget, img2img  # noqa: E402
 from zimage_consumer.engine import GUIDANCE, STEPS, Engine, Request, generator, pixels_sha256  # noqa: E402
+from zimage_consumer.runtime import ConsumerRuntime  # noqa: E402
 
 CAT = "a watercolor painting of a cat wearing a red scarf"
 CASES = [  # input, prompt, width, height, strength, seed
@@ -38,6 +45,79 @@ CASES = [  # input, prompt, width, height, strength, seed
     ("cat-1024-s42", "a bronze statue of a cat in a garden", 2048, 2048, 0.6, 42),
     ("landscape-wide-s42", "the same landscape in winter, covered in snow", 1344, 768, 7 / 8, 7),
 ]
+ENCODER_SIZES = [(512, 512), (768, 768), (1024, 1024), (1344, 768), (1536, 1536), (2032, 1712), (2048, 2048)]
+LIMITS = (100, 512, 1024, 3072, 8192)  # MiB of VRAM beside the encoder's weights and its input
+
+
+def encoder(args):
+    """diffusers' ``Encoder.forward`` with all the VRAM, then ``decode.PlannedEncode`` at each limit."""
+    from diffusers import AutoencoderKL
+    from diffusers.image_processor import VaeImageProcessor
+    from zimage_consumer.decode import PlannedEncode
+    vae = AutoencoderKL.from_pretrained(str(args.snapshot), subfolder="vae", torch_dtype=torch.bfloat16)
+    module, rows = vae.encoder.to("cuda").eval(), []
+    source = img2img.open_image(args.images / "cat-1024-s42" / "image.png")
+    digest = lambda tensor: hashlib.sha256(tensor.cpu().contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()  # noqa: E731
+    with torch.inference_mode():
+        for width, height in ENCODER_SIZES:
+            image = img2img.prepare(source, width, height)
+            pixels = VaeImageProcessor(vae_scale_factor=16).preprocess(image).to("cuda", torch.bfloat16)
+            expected = digest(module(pixels))
+            for limit in LIMITS:
+                torch.cuda.empty_cache()
+                torch.cuda.synchronize()
+                base, started = torch.cuda.memory_allocated(), time.monotonic()
+                torch.cuda.reset_peak_memory_stats()
+                planned = PlannedEncode(module)
+                made = planned(pixels, limit << 20)
+                torch.cuda.synchronize()
+                seconds, peak = time.monotonic() - started, torch.cuda.max_memory_allocated() - base
+                report = planned.report()
+                rows.append({"width": width, "height": height, "limit_MiB": limit, "original_sha256": expected,
+                             "planned_sha256": digest(made), "seconds": round(seconds, 2),
+                             "device_peak_MiB": peak >> 20, "host_peak_MiB": budget.decode_host_bytes(report) >> 20})
+                rows[-1]["same"] = rows[-1]["planned_sha256"] == expected
+                del made, planned
+                print(json.dumps(rows[-1]), flush=True)
+    return rows
+
+
+def limits(args):
+    """One step at sizes where the VAE does not fit the budget: the VRAM limit and the host RAM
+    of the encode and the decode, the planner's and the run's."""
+    engine, rows, reports = Engine(args.snapshot, args.machine), [], []
+    take = ConsumerRuntime.take_report
+    ConsumerRuntime.take_report = lambda runtime: reports.append(take(runtime)) or reports[-1]
+    engine.allowed = {role: {"bf16"} for role in engine.allowed}
+    long = "a cat wearing a red scarf " * 90  # cut at 512 tokens, the longest prompt
+    for width, height, vram, mode in ((2032, 1712, 4, "exact"), (2032, 1712, 4, "performance"),
+                                      (2048, 2048, 4, "exact"), (2048, 2048, 3, "exact"), (1024, 1024, 3, "exact")):
+        budget.LOSS["tiles"] = -1000 if mode == "performance" else 1000
+        image = img2img.prepare(img2img.open_image(args.images / "cat-1024-s42" / "image.png"), width, height)
+        if engine.runtime is not None:
+            engine.runtime.image_cache.memory.clear()
+        result = engine.generate(Request(long, width, height, 42, vram, args.ram, mode, image, 1 / 8))
+        phases = {p["phase"]: p for p in reports[-1]["phases"]}
+        plan, config = result.plan, engine.inventory.vae_config
+        cap, host = plan["layout"]["allocator_cap_MiB"] << 20, lambda p: p["host_peak_MiB"] + p["scratch_peak_MiB"]
+        limit = budget.vae_limit(cap, budget._encoder_bytes(config), budget._pixel_bytes(width, height)) >> 20
+        encode = budget._encode_plan(config, width, height, limit)
+        rows.append({"width": width, "height": height, "vram_gib": vram, "mode": mode, "profile": plan["profile"],
+                     "encode": {"limit_MiB": [limit, phases["vae_encode"]["device_limit_MiB"]],
+                                "host_MiB": [(encode["host_peak_bytes"] >> 20) + (encode["scratch_peak_bytes"] >> 20),
+                                             host(phases["vae_encode"])]},
+                     "decode": {"limit_MiB": [budget.vae_limit(cap, engine.inventory.vae.device_bytes,
+                                                               budget._latent_bytes(width, height)) >> 20,
+                                              phases["vae"]["device_limit_MiB"]],
+                                "host_MiB": [host(plan["decode_plan"]), host(phases["vae"])]},
+                     "ram_peak_GiB": [round(plan["memory"]["ram_peak_MiB"] / 1024, 2), result.memory["process_rss_peak_GiB"]],
+                     "gpu_peak_GiB": [vram, result.memory["gpu_peak_GiB"]]})
+        # The tiled decode is planned with every tile held, so the run may have more VRAM and spill less.
+        good = [rows[-1]["encode"], *([rows[-1]["decode"]] if plan["profile"]["decode"] == "exact" else [])]
+        rows[-1]["same"] = (all(len(set(pair)) == 1 for phase in good for pair in phase.values())
+                            and rows[-1]["decode"]["host_MiB"][1] <= rows[-1]["decode"]["host_MiB"][0])
+        print(json.dumps(rows[-1]), flush=True)
+    return rows
 
 
 def name_of(case):
@@ -52,7 +132,7 @@ def psnr(a, b):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("which", choices=["reference", "ours"])
+    parser.add_argument("which", choices=["reference", "ours", "encoder", "limits"])
     parser.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"))
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="the output of the reference run, to compare with")
@@ -73,6 +153,11 @@ def main():
     args = parser.parse_args()
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
+    if args.which in ("encoder", "limits"):
+        rows = {"encoder": encoder, "limits": limits}[args.which](args)
+        if args.out:
+            (args.out / "results.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        sys.exit(0 if all(row["same"] for row in rows) else 1)
 
     if args.which == "reference":
         from diffusers import ZImageImg2ImgPipeline
