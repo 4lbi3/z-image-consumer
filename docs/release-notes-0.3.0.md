@@ -1,0 +1,33 @@
+# Release notes: 0.3.0
+
+December 2026. What changed since [0.2.0](release-notes-0.2.0.md). No new download: image to image uses the models already installed.
+
+## What is new
+
+- **Image to image.** The result starts from an image of yours instead of pure noise, and a strength says how much may change. On the page: *Start from an image…*, drop or paste one, or *Start from this image* under a result. On the command line: `generate "…" --image photo.jpg --strength 0.75`. The reference is diffusers' `ZImageImg2ImgPipeline`, and the exact mode gives its bits on the same GPU ([img2img.md](img2img.md)).
+- **Faster at every VRAM budget, text to image too.** The blocks that stay in VRAM now arrive during the first step, while the GPU computes, instead of before it. A larger VRAM budget could make an image slower; it no longer does on the machine where it was measured ([numbers](img2img.md#more-vram-was-slower)).
+- **An input image is encoded once.** Its encoding is kept in RAM for the last four images, so another prompt, seed or strength on the same image skips the encoder: the same bits, 0.34 s less at 1024² and 2.2 s at 2048².
+
+## What changed in the performance mode
+
+- **The FP8 text encoder beside ConvRot** is chosen only when it saves enough time to pay its whole loss. It made images farther from the exact ones (24.4 dB against 27.0 on average over 14) for about 1 s ([performance.md](performance.md#beside-convrot)). It concerns only installs that added the FP8 text encoder: the performance pack does not include it.
+- **A change to ConvRot's weights** counts a quarter in the choice, as its compile does. After an exact image, one image to image request did not pay for the change, and the performance mode stayed on the exact weights, image after image.
+
+## Fixed
+
+- **`models` as a link.** With the models directory a symbolic link or a junction, the engine never trusted the compile that the Models panel had made, so the warm-up at start was skipped and the first ConvRot image was priced as if nothing had been compiled.
+
+## Known limits
+
+Those of [0.2.0](release-notes-0.2.0.md#known-limits) still hold. New ones:
+
+- **One input image, one image at a time.** No inpainting, no ControlNet, no groups: several seeds run one after the other.
+- **The input image is not in the PNG.** The PNG records the strength and the SHA-256 of the input's pixels after the crop and the resize. The server keeps the last four input images in memory only: after a restart the page asks for the image again.
+- **The strength has eight stops.** With 8 steps, only the multiples of 1/8 differ.
+- **The step cache is not used** for image to image. It was measured: it would save 1.1 s ([img2img.md](img2img.md#the-step-cache-measured-only)).
+- **ConvRot at 2048²** takes 6 to 10 s longer than planned on the VAST.
+- **The original's times on the laptop** were taken without control of the GPU's starting temperature; ours start at 60 °C.
+
+## Upgrading from 0.2.0
+
+`git pull`, then `uv sync --inexact`, or run `install.bat` again. The models, the machine profile and the compiled graph are kept.

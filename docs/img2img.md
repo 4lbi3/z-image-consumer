@@ -76,7 +76,7 @@ The dB are of one picture and one seed each. The fewer steps run, the closer the
 
 ### After the changes of December 12
 
-With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. The laptop has not run this code yet. Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
+With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. With the lossless transformer, on another RTX 3060, 14 of 14: six strengths at 1024² and one image at 512², at 5.5 and 3 GiB. On that machine too a new text to image prompt at 5.5 GiB went from 12.7 to 11.1 s in performance mode, and from 24.8 to 24.0 in exact mode. The laptop has not run this code yet. Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
 
 ### Every profile
 
@@ -91,7 +91,7 @@ The performance mode with each profile forced (`--dit`, `--text`, `--decode`), 5
 | ConvRot | exact (bf16) | 42.3 dB, 17.1 s | 41.5 dB, 8.4 s | 47.5 dB, 64.4 s | 42.9 dB, 59.0 s |
 | ConvRot | FP8 | 42.0 dB, 16.2 s | 38.8 dB, 8.3 s | 47.1 dB, 63.0 s | 42.8 dB, 55.9 s |
 
-The images at 0.75 find the prompt and the input image already encoded; the others are the first of their process, loads included. The exact profile is identical, and no picture has artifacts. An FP8 transformer saves no time here, where the weights fit the RAM: it is for machines where they do not. The lossless weights are not on the VAST, so they were not run in this table. ConvRot at 2048² still takes 6 to 10 s more than planned.
+The images at 0.75 find the prompt and the input image already encoded; the others are the first of their process, loads included. The exact profile is identical, and no picture has artifacts. An FP8 transformer saves no time here, where the weights fit the RAM: it is for machines where they do not. The lossless weights were not on that machine, so they are not in this table ([above](#after-the-changes-of-december-12)). ConvRot at 2048² still takes 6 to 10 s more than planned.
 
 Through the server's API (`/api/image`, `/api/plan`, `/api/generate`), both modes at 0.625 and 0.75: the exact images identical to the original, the performance ones on ConvRot at 41.5 dB, the encode planned at 0 s from each mode's second image on. An image the server no longer holds and a strength of 0 are refused.
 

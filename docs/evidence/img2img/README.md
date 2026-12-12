@@ -11,6 +11,7 @@ Results of `tools/img2img_check.py` ([docs/img2img.md](../../img2img.md)): per i
   - `budgets.json`: `code` is `before` or `after` that change; a row of VRAM budgets, a new prompt at every image (`tools/img2img_speed.py budgets`; `image`: false is text to image).
   - `encoded.json`: each image with the encoding kept and without it.
   - `exact.json`: the exact mode against the original, at 5.5 and 3 GiB.
+  - `lossless.json`: the exact mode with the lossless transformer, on another RTX 3060.
   - `circuits.json`: every profile forced, by `transformer-text encoder` (`-exact-2048`, `-tiles-2048`: the decode at 2048²).
   - `api.json`: the same through the server.
   - `step-cache.json`: ConvRot with each step skipped in turn; not in the product.
