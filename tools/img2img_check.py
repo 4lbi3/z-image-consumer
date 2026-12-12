@@ -21,6 +21,8 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import start_temperature  # noqa: E402
 from zimage_consumer import img2img  # noqa: E402
 from zimage_consumer.engine import GUIDANCE, STEPS, Engine, Request, generator, pixels_sha256  # noqa: E402
 
@@ -60,6 +62,8 @@ def main():
     parser.add_argument("--mode", default="exact", choices=["exact", "performance"])
     parser.add_argument("--vram", type=float, default=5.5)
     parser.add_argument("--ram", type=float, default=9.0)
+    parser.add_argument("--start-temp", type=int, help="start each case with the GPU at this temperature, in °C "
+                                                       "(tools/start_temperature.py): for times on a laptop")
     args = parser.parse_args()
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -85,6 +89,7 @@ def main():
             continue
         item, prompt, width, height, strength, seed = case
         image = img2img.prepare(img2img.open_image(args.images / item / "image.png"), width, height)
+        start_temp = start_temperature.reach(args.start_temp) if args.start_temp else None
         started = time.monotonic()
         if args.which == "reference":
             with torch.inference_mode():
@@ -95,6 +100,8 @@ def main():
             result = engine.generate(Request(prompt, width, height, seed, args.vram, args.ram, args.mode, image, strength))
             made, record = result.image, result.metadata()
         record["wall_seconds"] = round(time.monotonic() - started, 2)
+        if start_temp is not None:
+            record["gpu_celsius"] = [start_temp, start_temperature.gpu_temperature()]
         line = f"{name}: {record['wall_seconds']} s"
         if args.which == "ours":
             line += (f" {record['seconds']} planned {record['predicted_seconds']} {record['profile']}"
