@@ -78,6 +78,23 @@ The dB are of one picture and one seed each. The fewer steps run, the closer the
 
 With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. The laptop has not run this code yet. Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
 
+### Every profile
+
+The performance mode with each profile forced (`--dit`, `--text`, `--decode`), 5.5 GiB of VRAM and 12 of RAM, against the original, the cat:
+
+| Transformer | Text encoder | 1024² at 0.5, first image | 1024² at 0.75 | 2048² at 0.6, exact decode | 2048² at 0.6, tiled decode |
+|---|---|---|---|---|---|
+| exact (bf16) | exact (bf16) | identical, 23.0 s | identical, 17.4 s | identical, 92.7 s | 44.3 dB, 87.3 s |
+| exact (bf16) | FP8 | 44.1 dB, 22.5 s | 40.2 dB, 17.2 s | 50.8 dB, 91.4 s | 43.7 dB, 83.9 s |
+| FP8 | exact (bf16) | 38.3 dB, 22.1 s | 31.5 dB, 18.2 s | 42.2 dB, 93.0 s | 40.5 dB, 87.2 s |
+| FP8 | FP8 | 38.5 dB, 21.1 s | 31.2 dB, 18.2 s | 42.1 dB, 91.6 s | 40.5 dB, 84.7 s |
+| ConvRot | exact (bf16) | 42.3 dB, 17.1 s | 41.5 dB, 8.4 s | 47.5 dB, 64.4 s | 42.9 dB, 59.0 s |
+| ConvRot | FP8 | 42.0 dB, 16.2 s | 38.8 dB, 8.3 s | 47.1 dB, 63.0 s | 42.8 dB, 55.9 s |
+
+The images at 0.75 find the prompt and the input image already encoded; the others are the first of their process, loads included. The exact profile is identical, and no picture has artifacts. An FP8 transformer saves no time here, where the weights fit the RAM: it is for machines where they do not. The lossless weights are not on the VAST, so they were not run in this table. ConvRot at 2048² still takes 6 to 10 s more than planned.
+
+Through the server's API (`/api/image`, `/api/plan`, `/api/generate`), both modes at 0.625 and 0.75: the exact images identical to the original, the performance ones on ConvRot at 41.5 dB, the encode planned at 0 s from each mode's second image on. An image the server no longer holds and a strength of 0 are refused.
+
 ### On the laptop
 
 RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)). **Exact mode: 4 of 4 images identical to the original.**

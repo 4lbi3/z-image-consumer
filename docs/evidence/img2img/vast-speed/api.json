@@ -1,0 +1,102 @@
+[
+ {
+  "mode": "exact",
+  "strength": 0.625,
+  "seed": "42",
+  "planned": 23.46,
+  "plan_encode": 2.56,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 23.17
+  },
+  "steps": null,
+  "against_reference": "identical"
+ },
+ {
+  "mode": "exact",
+  "strength": 0.625,
+  "seed": "7",
+  "planned": 15.62,
+  "plan_encode": 0.0,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 14.8
+  },
+  "steps": null
+ },
+ {
+  "mode": "exact",
+  "strength": 0.75,
+  "seed": "42",
+  "planned": 18.31,
+  "plan_encode": 0.0,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 17.42
+  },
+  "steps": null,
+  "against_reference": "identical"
+ },
+ {
+  "mode": "performance",
+  "strength": 0.625,
+  "seed": "42",
+  "planned": 18.1,
+  "plan_encode": 2.56,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 17.52
+  },
+  "steps": null,
+  "against_reference": 41.51
+ },
+ {
+  "mode": "performance",
+  "strength": 0.625,
+  "seed": "7",
+  "planned": 8.8,
+  "plan_encode": 0.0,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 7.62
+  },
+  "steps": null
+ },
+ {
+  "mode": "performance",
+  "strength": 0.75,
+  "seed": "42",
+  "planned": 10.13,
+  "plan_encode": 0.0,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "seconds": {
+   "total": 8.81
+  },
+  "steps": null,
+  "against_reference": 41.54
+ }
+]
