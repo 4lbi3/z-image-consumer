@@ -18,6 +18,7 @@ The compute code is that of diffusers and transformers, unmodified: `ZImagePipel
   - The non-block weights always stay in VRAM (embedder, adaLN, final layer; about 0.1 GB).
   - As many blocks stay resident as fit in the budget, that is 9 at 1024² and 10 at 512². The budget accounts for 3 streaming slots and a reserve for the activations proportional to the tokens. With a RAM budget the planner may take 2 or 1 slot instead, for one or two more resident blocks, where that is faster ([budget.md](budget.md#streaming-slots)).
   - The resident blocks are spread along the network, so the reads of the others overlap with their compute.
+  - The resident blocks arrive during the first step, in their turn among the others, each into its own buffer: their loads overlap compute too. Until 0.3 they were loaded before the first step, and a larger VRAM budget could make an image slower ([img2img.md](img2img.md#more-vram-was-slower)).
   - The other blocks pass through the slots at every step.
 
 ### Exact savings
@@ -29,7 +30,8 @@ These optimizations do not change any bit of the output:
 | Qwen3 layer 35 and the final norm are not computed | The pipeline uses `hidden_states[-2]`, that is, the output of layer 34. The runtime returns the same states, with the last one missing. |
 | The token embedding (778 MB) is not loaded | Only the rows of the prompt's tokens are read from the file. |
 | The context refiner runs only at the first step | Its output depends only on the caption. From the second step on it is reused, but only if the inputs are bitwise equal to the saved ones (14 reuses per image). |
-| The VAE encoder is not loaded | Text-to-image generation uses only the decoder. |
+| The VAE encoder is not loaded for text to image | It uses only the decoder. |
+| Image to image: an input image is encoded once | The encoder's output depends only on the pixels and the size. It is kept as it is, before the seeded sample ([img2img.md](img2img.md#the-encode)). |
 
 ## Equivalence
 

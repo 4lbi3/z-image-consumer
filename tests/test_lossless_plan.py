@@ -37,8 +37,9 @@ class Planner(unittest.TestCase):
 
     def test_each_image_gets_the_faster_weights_both_exact(self):
         # The VAST's timings (docs/evidence/compression/timing-vast.txt): compressed
-        # 30% faster at 512² with 5.5 GiB / 6 GiB (disk-bound), 1-3% slower at 1024².
-        small, large = self.plan(512, 5.5, 6), self.plan(1024, 5.5, 8)
+        # 30% faster at 512² with 5.5 GiB / 6 GiB (disk-bound), 1-3% slower at 1024² with
+        # RAM (at 8 GiB the two are equal).
+        small, large = self.plan(512, 5.5, 6), self.plan(1024, 5.5, 12)
         self.assertEqual(small["profile"], {"dit": "lossless", "text": "bf16", "decode": "exact"})
         self.assertEqual(large["profile"]["dit"], "bf16")
         for result in (small, large):
@@ -110,10 +111,11 @@ class Planner(unittest.TestCase):
 
     def test_groups_choose_jointly(self):
         # A group of 512² images is compute-bound on the VAST: the compressed weights
-        # save the reads but the decodes slow the blocks, so a group of 4 keeps bf16.
+        # save the reads but the decodes slow the blocks, so a group of 8 keeps bf16 (of 4,
+        # the two are equal).
         self.assertEqual(self.plan(512, 5.5, 6)["profile"]["dit"], "lossless")
-        self.assertEqual(self.plan(512, 5.5, 6, images=4)["bound"], "compute")
-        self.assertEqual(self.plan(512, 5.5, 6, images=4)["profile"]["dit"], "bf16")
+        self.assertEqual(self.plan(512, 5.5, 6, images=8)["bound"], "compute")
+        self.assertEqual(self.plan(512, 5.5, 6, images=8)["profile"]["dit"], "bf16")
         # On the laptop (slower disk and PCIe) the compressed weights still win there.
         self.assertEqual(self.plan(512, 5.5, 6, machine=self.laptop, images=4)["profile"]["dit"], "lossless")
         # The groups after the first find the first one's weights: no second rebuild.

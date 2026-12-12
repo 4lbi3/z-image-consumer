@@ -1,6 +1,7 @@
 """External review 0.2.0, item 2: a transformer phase whose start fails (a read error on
-the base block or on a resident block, with compressed weights) leaves no loader thread
-and no GPU slot behind, and the next image of the process starts normally."""
+the base block, or an error once its loader runs) or whose loader fails on a resident
+block leaves no loader thread and no GPU slot behind, and the next image of the process
+starts normally."""
 
 import threading
 import unittest
@@ -47,8 +48,12 @@ class FakeEngine:
 
     def __init__(self, fail=None):
         self.fail = fail
+        self.lock = threading.Lock()
 
-    def load_resident(self, unit, work=None, bind=True, scratch=None):
+    def fetch(self, unit):
+        raise OSError(5, f"read error on {unit.name} (injected)")
+
+    def load_resident(self, unit, work=None, bind=True):
         if unit.name == self.fail:
             raise OSError(5, f"read error on {unit.name} (injected)")
         if bind:
@@ -105,15 +110,11 @@ class FailedTransformerStart(unittest.TestCase):
         x = [torch.zeros(16, 1, 64, 64)]
         runtime._begin_transformer(x, [[0] * 20])
 
-    def check_failure(self, fail):
-        before = loader_threads()
-        runtime = self.runtime(fail)
-        with self.assertRaises(OSError):
-            self.begin(runtime)
-        phase = self.phases[-1]
-        phase.thread.join(timeout=5)
+    def check_nothing_left(self, runtime, before):
+        for phase in self.phases:
+            phase.thread.join(timeout=5)
+            self.assertEqual((phase.slots, phase.residents), ([], {}), "the failed phase still holds its GPU buffers")
         self.assertEqual(loader_threads(), before, "a weight-loader thread outlived the failed start")
-        self.assertEqual(phase.slots, [], "the failed phase still holds its GPU slots")
         self.assertIsNone(runtime.dit)
         self.assertFalse(runtime.dit_base.bound)
         self.assertFalse(any(u.bound for u in runtime.dit_step_units))
@@ -130,13 +131,28 @@ class FailedTransformerStart(unittest.TestCase):
         self.assertIsNone(runtime.dit)
 
     def test_an_error_on_the_base_block(self):
-        self.check_failure("dit.base")
+        before, runtime = loader_threads(), self.runtime("dit.base")
+        with self.assertRaises(OSError):
+            self.begin(runtime)
+        self.check_nothing_left(runtime, before)
 
-    def test_an_error_on_a_later_resident_block(self):
-        runtime = self.runtime(None)
-        resident = [u.name for u in runtime.dit_step_units
-                    if u in {runtime.dit_step_units[i] for i in streaming.spread_order(6)[:3]}]
-        self.check_failure(resident[-1])  # after the base and the first residents were loaded
+    def test_an_error_after_the_loader_started(self):
+        before, runtime = loader_threads(), self.runtime(None)
+        with mock.patch.object(torch.cuda, "Event", mock.Mock(side_effect=OSError(5, "injected"))):
+            with self.assertRaises(OSError):
+                self.begin(runtime)
+        self.assertEqual(len(self.phases), 1)
+        self.check_nothing_left(runtime, before)
+
+    def test_an_error_on_a_resident_block(self):
+        before, runtime = loader_threads(), self.runtime(None)
+        self.begin(runtime)
+        stream, resident = runtime.dit["stream"], next(iter(runtime.dit["resident"]))
+        stream.extend([resident])
+        with self.assertRaises(RuntimeError):
+            stream.arrive(resident)  # what its block's hook calls
+        runtime.abort()
+        self.check_nothing_left(runtime, before)
 
 
 if __name__ == "__main__":

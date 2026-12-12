@@ -23,9 +23,34 @@ The only new computation is the VAE encoder. It runs after the prompt and before
 
 **The layout counts.** diffusers makes the pixels from a numpy image (height × width × channels), and PyTorch keeps that layout, `channels_last`, through the whole encoder. cuDNN then runs other kernels than for a contiguous tensor. Our first version made the tensors contiguous, as in the decoder: every convolution was right and the last bits were not the original's. The encode now keeps the original's layout, which also needs less memory: no workspace for transposed copies.
 
+**Once per input image.** The encoder's output depends only on the pixels and the size, not on the prompt, the seed or the strength: the seed's sample is drawn after it. The runtime keeps it in host RAM for the last four images (`runtime.ImageCache`; 1 MiB each at 1024², 4 at 2048²), under the SHA-256 of the pixels and the size, until the runtime closes. The next image from the same input does not load or run the encoder, and the planner knows it: no encode time, no encoder memory. Same bits with and without it: 24 of 24 pairs, both modes, three images, several seeds and strengths. It saves 0.34 s at 1024² and 2.2 s at 2048².
+
+## More VRAM was slower
+
+With the same request, 5.5 GiB of VRAM took longer than 3 (the exact mode always, ConvRot from 3.5 GiB up). The blocks that stay in VRAM were loaded before the first step, while the GPU waited: 1.25 s for ConvRot's 20 blocks at 5.5 GiB, 0.32 s for the 5 at 3 GiB. With so few steps, what they saved later did not pay it back.
+
+Now they arrive during the first step, in their turn among the streamed blocks, each into its own buffer, while the GPU computes the blocks before them ([runtime.md](runtime.md)). The wait before the first step is 0.02 s at any budget. The gain is also text to image's. Planning got faster too: 0.12 s an image in performance mode instead of 0.28.
+
+On the VAST, 1024², 8 GiB of RAM, a new prompt for every image, the median of 3, in seconds (image to image at strength 0.75, the same input image: "after" also has its encoding kept, 0.3 s):
+
+| GiB of VRAM | 3 | 3.5 | 4 | 4.5 | 5 | 5.5 |
+|---|---|---|---|---|---|---|
+| Image to image, performance, before | 10.99 | 10.49 | 10.59 | 10.72 | 10.89 | 11.01 |
+| after | 10.07 | 9.79 | 9.78 | 9.76 | 9.77 | 9.75 |
+| Image to image, exact, before | 19.34 | 19.48 | 19.73 | 19.85 | 20.10 | 20.20 |
+| after | 18.85 | 18.95 | 18.96 | 18.98 | 18.99 | 18.99 |
+| Text to image, performance, before | 12.74 | 12.84 | 12.77 | 12.72 | 12.66 | 12.66 |
+| after | 11.97 | 11.94 | 11.76 | 11.57 | 11.37 | 11.26 |
+| Text to image, exact, before | 24.06 | 24.17 | 24.36 | 24.48 | 24.71 | 24.81 |
+| after | 23.86 | 23.95 | 23.98 | 23.99 | 24.01 | 24.01 |
+
+The performance mode no longer loses with more VRAM. The exact mode is flat: 0.15 s between 3 and 5.5 GiB, under 1%. On this machine the weights arrive from RAM faster than the GPU uses them, so in exact mode more resident blocks save nothing.
+
+At 2048², strength 0.625, 5.5 GiB, the second image: 52.3 s before and 49.5 after in performance mode, 86.6 and 84.5 in exact mode. Most of it is the encode not repeated.
+
 ## Choices
 
-- **No step cache.** It skips step 7 of 8; with fewer steps each one weighs more. Not planned for image to image until its quality is measured.
+- **No step cache.** It skips step 7 of 8; with fewer steps each one weighs more. Measured, not planned ([below](#the-step-cache-measured-only)).
 - **The decode may be tiled** in the performance mode, as in text to image; the encode is always the full frame.
 - **Out of scope for 0.3:** inpainting, several input images, ControlNet, groups of images.
 
@@ -37,7 +62,7 @@ The only new computation is the VAE encoder. It runs after the prompt and before
 
 The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to the original's, with limits from 100 MiB to 8 GiB. At 1024² it takes 768 MiB and 0.4 s; at 2048², 3 GiB and 2.1 s, or 3.7 s with 1 GiB of it in host RAM.
 
-**Time**, 1024², the prompt already encoded, 5.5 GiB of VRAM and 8 of RAM:
+**Time**, 1024², the prompt already encoded, 5.5 GiB of VRAM and 8 of RAM (before the two changes above; [the times now](#more-vram-was-slower)):
 
 | Strength | Steps | Exact | Performance (ConvRot) | Performance against exact |
 |---|---|---|---|---|
@@ -48,6 +73,43 @@ The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to t
 | 1 | 8 | 23.8 s | 12.5 s | 31.0 dB |
 
 The dB are of one picture and one seed each. The fewer steps run, the closer the performance mode stays to the exact one. In this table the planner said up to 1 s more than the exact mode took, and 1 to 1.5 s more than performance. At 2048² in performance it said 42 s and the image took 52.
+
+### After the changes of December 12
+
+With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. The laptop has not run this code yet. Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
+
+### Every profile
+
+The performance mode with each profile forced (`--dit`, `--text`, `--decode`), 5.5 GiB of VRAM and 12 of RAM, against the original, the cat:
+
+| Transformer | Text encoder | 1024² at 0.5, first image | 1024² at 0.75 | 2048² at 0.6, exact decode | 2048² at 0.6, tiled decode |
+|---|---|---|---|---|---|
+| exact (bf16) | exact (bf16) | identical, 23.0 s | identical, 17.4 s | identical, 92.7 s | 44.3 dB, 87.3 s |
+| exact (bf16) | FP8 | 44.1 dB, 22.5 s | 40.2 dB, 17.2 s | 50.8 dB, 91.4 s | 43.7 dB, 83.9 s |
+| FP8 | exact (bf16) | 38.3 dB, 22.1 s | 31.5 dB, 18.2 s | 42.2 dB, 93.0 s | 40.5 dB, 87.2 s |
+| FP8 | FP8 | 38.5 dB, 21.1 s | 31.2 dB, 18.2 s | 42.1 dB, 91.6 s | 40.5 dB, 84.7 s |
+| ConvRot | exact (bf16) | 42.3 dB, 17.1 s | 41.5 dB, 8.4 s | 47.5 dB, 64.4 s | 42.9 dB, 59.0 s |
+| ConvRot | FP8 | 42.0 dB, 16.2 s | 38.8 dB, 8.3 s | 47.1 dB, 63.0 s | 42.8 dB, 55.9 s |
+
+The images at 0.75 find the prompt and the input image already encoded; the others are the first of their process, loads included. The exact profile is identical, and no picture has artifacts. An FP8 transformer saves no time here, where the weights fit the RAM: it is for machines where they do not. The lossless weights are not on the VAST, so they were not run in this table. ConvRot at 2048² still takes 6 to 10 s more than planned.
+
+Through the server's API (`/api/image`, `/api/plan`, `/api/generate`), both modes at 0.625 and 0.75: the exact images identical to the original, the performance ones on ConvRot at 41.5 dB, the encode planned at 0 s from each mode's second image on. An image the server no longer holds and a strength of 0 are refused.
+
+### The step cache, measured only
+
+The planner does not take it for image to image. ConvRot at 1024², with each step skipped in turn, against the exact mode: five input images, two seeds, the mean and the worst of ten; the prompt and the input image already encoded.
+
+| Steps run (strength) | ConvRot alone | Skip the next to last | The other steps, mean |
+|---|---|---|---|
+| 5 (0.625) | 40.5 dB (worst 33.2), SSIM 0.991, 7.3 s | 34.0 dB (worst 31.5), SSIM 0.971, 6.2 s | 2: 31.5, 3: 33.5, 5: 32.2 dB |
+| 6 (0.75) | 37.5 dB (worst 31.9), SSIM 0.984, 8.5 s | 32.9 dB (worst 30.7), SSIM 0.965, 7.3 s | 2: 28.2, 3: 31.7, 4: 32.8, 6: 31.4 dB |
+| 7 (0.875) | 34.2 dB (worst 22.6), SSIM 0.964, 9.7 s | 31.3 dB (worst 22.5), SSIM 0.947, 8.5 s | 2: 23.3, 3: 28.4, 4: 30.7, 5: 31.3, 7: 30.0 dB |
+| 8 (1) | 27.8 dB (worst 17.8), SSIM 0.930, 10.9 s | 26.8 dB (worst 17.7), SSIM 0.917, 9.7 s | 2: 20.2, 3: 23.5, 4: 25.7, 5: 26.6, 6: 26.9, 8: 26.1 dB |
+
+- **It saves 1.1 s** at any strength: 13% of an image at 0.75.
+- **The step to skip is the next to last**, the same step 7 of the schedule as in text to image, or the one before it, which is as good. The first ones cost the most: skipping the second changes the picture.
+- **The loss** is 1 dB at 8 steps, 3 at 7, 4.6 at 6 and 6.5 at 5: the fewer the steps, the more one weighs. But it starts from closer to the exact image: at 6 steps ConvRot with the skip (32.9 dB) is still closer than ConvRot alone at 8 (27.8 dB). By eye, at 6 and 8 steps the pictures keep their composition, text and detail.
+- **Recommended** for a later version, from 6 steps up, as one more choice of the performance mode. Below that, 1.1 s does not seem worth it.
 
 ### On the laptop
 

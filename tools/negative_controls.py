@@ -1248,6 +1248,25 @@ MUTATIONS = [
     ("P3-2 FP8 in both, dominated by ConvRot, still a candidate", "zimage_consumer/budget.py",
      "    best = min(_without_dominated(candidates), key=", "    best = min(candidates, key=",
      "tests.test_performance_profiles"),
+    ("I2I-7 an image of another size taken for the one encoded", "zimage_consumer/engine.py",
+     "(pixels_sha256(self.image), *self.image.size)", "pixels_sha256(self.image)", "tests.test_img2img"),
+    ("I2I-8 the encoded image kept without a limit", "zimage_consumer/runtime.py",
+     "        while len(self.memory) > self.ENTRIES:\n            self.memory.popitem(last=False)\n", "",
+     "tests.test_img2img"),
+    ("I2I-9 the encoded images' bytes not counted", "zimage_consumer/engine.py",
+     "            held += budget.encoded_image_bytes(request.width, request.height)\n", "            pass\n",
+     "tests.test_img2img"),
+    ("I2I-10 a new runtime planned with the old one's encoded image", "zimage_consumer/budget.py",
+     "image_encoded and not switch)", "image_encoded)", "tests.test_img2img"),
+    # The resident blocks arrive during the first step (docs/img2img.md), for text to image too.
+    ("I2I-11 a resident block waits for a streaming slot", "zimage_consumer/streaming.py",
+     "        return unit not in self.residents or bool(unit.decodes)\n", "        return True\n", "tests.test_img2img"),
+    ("I2I-12 a compressed resident keeps the slot it was decoded from", "zimage_consumer/streaming.py",
+     "                if own is not None and slot is not None:\n", "                if False:\n", "tests.test_img2img"),
+    ("I2I-13 a resident block waited for at every step", "zimage_consumer/runtime.py",
+     "                current[\"arriving\"].discard(unit)\n", "", "tests.test_img2img"),
+    ("I2I-14 the resident blocks' loads not in the plan", "zimage_consumer/budget.py",
+     "(\"resident\", kind) if first else", "\"resident\" if first else", "tests.test_img2img"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

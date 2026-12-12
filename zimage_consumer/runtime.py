@@ -225,6 +225,34 @@ class PromptCache:
             self.memory.popitem(last=False)
 
 
+class ImageCache:
+    """The VAE encoder's output (the posterior's mean and log-variance, before the seeded
+    sample) of the last input images, exact bytes, by the key ``ConsumerRuntime.input_image``
+    is given: the pixels' SHA-256 and the size."""
+
+    ENTRIES = 4  # as many input images as the server keeps
+
+    def __init__(self):
+        self.memory = collections.OrderedDict()
+
+    def __contains__(self, key):
+        return key in self.memory
+
+    @property
+    def nbytes(self):
+        return sum(tensor.nbytes for tensor in list(self.memory.values()))
+
+    def get(self, key):
+        if key in self.memory:
+            self.memory.move_to_end(key)
+        return self.memory.get(key)
+
+    def put(self, key, tensor):
+        self.memory[key] = tensor.to("cpu")  # keeps the layout (strides) too
+        while len(self.memory) > self.ENTRIES:
+            self.memory.popitem(last=False)
+
+
 class StreamedTextEncoder(torch.nn.Module):
     """Calls the Qwen3 model and returns hidden states indexed like the original's."""
 
@@ -541,6 +569,7 @@ class ConsumerRuntime:
         self.engine = self.text = self.dit = self.planned_decode = self.planned_encode = None
         self.pipeline = self.img2img_pipeline = self.transformer = self.text_encoder = self.vae = None
         self.text_units, self.dit_step_units, self.refiner_units = [], [], []
+        self.image_cache, self.image_key = ImageCache(), None
         try:
             torch.cuda.init()
             torch.empty(1, device="cuda")
@@ -788,9 +817,14 @@ class ConsumerRuntime:
             elif unit not in current["resident"]:
                 current["stream"].acquire(unit)
                 return
+            if unit in current.get("arriving", ()):  # its first use: the loader brings it
+                current["arriving"].discard(unit)
+                current["resident_buffers"][unit] = current["stream"].arrive(unit)
+                if not unit.quantized:
+                    unit.bind(current["resident_buffers"][unit])
             if current.get("timing_unit") is unit and current["step"] == current.get("timing_step", 1):
                 current["timing"][0].record()
-            if unit.quantized:
+            if unit.quantized:  # its FP8 bytes stay, dequantized at each use
                 unit.bind(current["resident_buffers"][unit], current["stream"].work)
 
         def post(module, args, output):
@@ -879,8 +913,7 @@ class ConsumerRuntime:
             refiner.allow_reuse = reuse
         if self.dit is None:
             self._begin_transformer(x, captions)
-            first = [u for u in self.dit["order"] if u not in self.dit["resident"]]
-            self.dit["stream"].extend(first)
+            self.dit["stream"].extend(self.dit["order"])  # the residents too: they arrive during this step
         else:
             # A group calls the transformer once per image and step, the images of a
             # step one after the other: the first call of each step plans its loads.
@@ -938,28 +971,19 @@ class ConsumerRuntime:
         for refiner in self.refiners:
             refiner.clear()
         streamed = [u for u in self.dit_step_units if u not in resident]
-        stream = scratch = None
+        stream = None
         try:
-            if any(u.decodes for u in units):
-                # Compressed weights: the residents are decoded from a streaming slot, not yet in use.
-                work = _work_buffer(units)
-                stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-                stream.work = work
-                scratch = stream.slots[0].buffer
             buffers = [self.engine.load_resident(self.dit_base)]
-            # Quantized residents keep their FP8 bytes and are dequantized at each use.
-            resident_buffers = {unit: self.engine.load_resident(unit, bind=not unit.quantized, scratch=scratch)
-                                for unit in self.dit_step_units if unit in resident}
-            if stream is None:
-                work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
-                stream = StreamPhase(self.engine, streamed + self.refiner_units, slots)
-                stream.work = work
+            work = _work_buffer(units)  # before the loader thread starts: it may run out of memory
+            stream = StreamPhase(self.engine, streamed + self.refiner_units, slots,
+                                 residents=[u for u in self.dit_step_units if u in resident])
+            stream.work = work
             # First step: noise refiners, then the context refiners, then the layers.
             order = self.dit_step_units[:2] + self.refiner_units + self.dit_step_units[2:]
             # One resident block is timed at step 1: pure compute, no weight transfer.
             timing_unit = next((u for u in self.dit_step_units if u in resident), None)
             self.dit = {"stream": stream, "resident": resident, "buffers": buffers, "streamed": streamed,
-                        "resident_buffers": resident_buffers,
+                        "resident_buffers": {}, "arriving": set(resident),
                         "order": order, "started": started, "step": 0, "tokens": tokens,
                         "timing_unit": timing_unit, "calls": 0, "participants": images,
                         "timing": (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))}
@@ -1029,10 +1053,32 @@ class ConsumerRuntime:
         self.dit = None
         self._empty_cache()
 
+    @contextmanager
+    def input_image(self, key):
+        """The image-to-image calls inside encode the input image ``key``: its pixels'
+        SHA-256 and size, which is all the encoder's output depends on."""
+        self.image_key = key
+        try:
+            yield
+        finally:
+            self.image_key = None
+
     def encode_exact(self, pixels):
         """The VAE encoder on ``pixels``, planned as the exact decode is (``decode.py``):
         the original's bits under any budget. It runs before the transformer, with the
-        VRAM to itself."""
+        VRAM to itself. The output of an image encoded before (``input_image``) is reused;
+        the pipeline draws the seeded sample from it as from a new one."""
+        key = self.image_key
+        kept = self.image_cache.get(key) if key is not None else None
+        if kept is not None:
+            self.plans.append({"phase": "vae_encode", "image_cache": "memory", "seconds": 0.0})
+            return kept.to(pixels.device)
+        result = self._encode_image(pixels)
+        if key is not None:
+            self.image_cache.put(key, result)
+        return result
+
+    def _encode_image(self, pixels):
         started = time.monotonic()
         buffer = self.engine.load_resident(self.vae_encoder_unit)
         record = {"phase": "vae_encode"}
@@ -1224,6 +1270,7 @@ class ConsumerRuntime:
             if planned is not None:
                 planned.host.clear()
         self.planned_decode = self.planned_encode = None
+        self.image_cache.memory.clear()
         self.pipeline = self.img2img_pipeline = self.transformer = self.text_encoder = self.vae = None
         self.text_units = self.dit_step_units = self.refiner_units = []
         torch.cuda.empty_cache()

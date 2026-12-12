@@ -14,7 +14,7 @@ And returns:
 
 - the configuration: blocks resident in VRAM, streaming slots of the transformer (1 to 3, see [Streaming slots](#streaming-slots)), size of the RAM cache and which units it holds;
 - the predicted VRAM and RAM peaks, including the part of the exact decode that goes to RAM;
-- the predicted time, split into encode, loading of the resident blocks, denoise (first step and steady-state step) and decode;
+- the predicted time, split into encode, load (the transformer's weights outside the blocks), denoise (first step, with the resident blocks' loads, and steady-state step) and decode;
 - if the request does not fit in the budget, the reason and the minimum needed.
 
 ```
@@ -43,6 +43,7 @@ The denoise is a chain: a thread reads the units from disk (or takes them from t
 - a copy into a slot waits until compute has finished with the previous unit of that slot;
 - a disk read waits until its pinned buffer has been copied;
 - the compute of a block waits for its copy;
+- at the first step the resident blocks arrive too, each into its own buffer, without waiting for a slot;
 - the Python thread runs ahead of the GPU, except where it waits for it: from the second step on, the context refiners compare their inputs bit for bit before reusing their output (a synchronization), and launching a block takes it about 2.6 ms.
 
 The last two rules came with the slot study below: without them the simulation let the reader run ahead whatever the number of slots, and predicted one slot 5–6% faster than it is.

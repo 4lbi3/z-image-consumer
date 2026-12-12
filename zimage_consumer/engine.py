@@ -24,6 +24,7 @@ with any recorded run, whatever metadata the PNG carries.
 """
 
 from collections import OrderedDict
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 import gc
@@ -118,6 +119,10 @@ class Request:
     def steps(self):
         """The denoising steps that run."""
         return STEPS if self.image is None else img2img.steps_of(self.strength, STEPS)
+
+    def image_key(self):
+        """What the VAE encoder's output depends on: the input image's pixels and size."""
+        return None if self.image is None else (pixels_sha256(self.image), *self.image.size)
 
     def public(self):
         """The request as data: of the input image, the SHA-256 of its pixels."""
@@ -664,13 +669,16 @@ class Engine:
         request = requests[0]
         fresh = self._fresh(request)
         machine, held, source = self._held()
+        options = self._plan_options(requests, fresh)
+        images = self._images_bytes(request, options["image_encoded"])
+        if images:  # the encoded input images, this one included
+            machine = replace(machine, base_rss=machine.base_rss + images)
         try:
             if max_group is not None:
                 return budget.plan_group(self.inventory, machine, request.width, request.height, request.vram_gib,
-                                         request.ram_gib, len(requests), max_group=max_group,
-                                         **self._plan_options(requests, fresh))
+                                         request.ram_gib, len(requests), max_group=max_group, **options)
             result = budget.plan(self.inventory, machine, request.width, request.height, request.vram_gib,
-                                 request.ram_gib, images=len(requests), **self._plan_options(requests, fresh))
+                                 request.ram_gib, images=len(requests), **options)
         except budget.Infeasible as refused:
             if not held or "ram_GiB" not in refused.needs:
                 raise
@@ -704,7 +712,8 @@ class Engine:
         runtime and its first image bring, the CUDA libraries and kernels they load
         included. The plan counts as held the process at start (``start_rss``), the
         ``credit`` (what runtimes brought, of that calibrated kind: ``_grow`` and
-        ``drop_runtime`` measure it), the RAM cache and the prompt cache. The RSS above
+        ``drop_runtime`` measure it), the RAM cache, the prompt cache and the encoded
+        input images. The RSS above
         them is memory earlier work left that the calibration does not have: ConvRot's
         graph after the warm-up, a tool run in the same process, anything that arrived
         while no runtime was being built or after a runtime's first image. It is added to
@@ -737,9 +746,17 @@ class Engine:
                 cache = int(self.runtime.engine.cache_bytes)
             except Exception:
                 cache = 0
-            prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
+            prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES + self._images_bytes()
         rss = int(_rss_gib() * 2**30)
         return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts
+
+    def _images_bytes(self, request=None, encoded=False):
+        """RAM of the runtime's encoded input images (``runtime.ImageCache``), now or, with
+        a ``request``, once it has run: its own image is added when not ``encoded`` yet."""
+        held = getattr(getattr(self.runtime, "image_cache", None), "nbytes", 0)
+        if request is not None and request.image is not None and not encoded:
+            held += budget.encoded_image_bytes(request.width, request.height)
+        return held
 
     def _grow(self, first_image=False):
         """The runtime's growth: what the process holds now above the RSS before its build,
@@ -763,7 +780,7 @@ class Engine:
             return
         release_host_memory()
         cache = int(getattr(getattr(self.runtime, "engine", None), "cache_bytes", 0) or 0)
-        prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES
+        prompts = len(self.encoded) * budget.PROMPT_CACHE_BYTES + self._images_bytes()
         growth = int(_rss_gib() * 2**30) - built["rss"] - cache - prompts
         if first_image and built.get("graph") and self._graph_loaded():
             growth -= budget.WARM_UP_RAM
@@ -872,8 +889,11 @@ class Engine:
         performance = requests[0].mode == "performance"
         prompt_cached = (not fresh and self.prompt_cache[0] > 0
                          and all(request.prompt in self.encoded for request in requests))
+        encoded_images = getattr(self.runtime, "image_cache", None)
+        image_encoded = (not fresh and requests[0].image is not None and encoded_images is not None
+                         and requests[0].image_key() in encoded_images)
         return {"mode": requests[0].mode, "img2img_steps": None if requests[0].image is None else requests[0].steps,
-                "prompt_cached": prompt_cached,
+                "prompt_cached": prompt_cached, "image_encoded": image_encoded,
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
@@ -1129,9 +1149,10 @@ class Engine:
         started = time.monotonic()
         plan, rss, load = self._build([request], progress)
         runtime = self.runtime
-        pipe, inputs, steps = runtime.pipeline, {}, request.steps
+        pipe, inputs, steps, known = runtime.pipeline, {}, request.steps, nullcontext()
         if request.image is not None:
             pipe, inputs = runtime.img2img_pipeline, {"image": request.image, "strength": request.strength}
+            known = runtime.input_image(request.image_key())
         marks = {"start": started, "loaded": time.monotonic()}
 
         def on_text(module, args, kwargs):
@@ -1155,7 +1176,7 @@ class Engine:
         handles = [pipe.text_encoder.register_forward_pre_hook(on_text, with_kwargs=True),
                    pipe.transformer.register_forward_pre_hook(on_transformer, with_kwargs=True)]
         try:
-            with torch.inference_mode():
+            with torch.inference_mode(), known:
                 output = pipe(prompt=request.prompt, height=request.height, width=request.width,
                               num_inference_steps=STEPS, guidance_scale=GUIDANCE, generator=generator(request.seed),
                               callback_on_step_end=on_step_end, callback_on_step_end_tensor_inputs=["latents"],

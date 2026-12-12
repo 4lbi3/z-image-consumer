@@ -1,0 +1,1646 @@
+[
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 10.99,
+  "phases": {
+   "encode": 1.56,
+   "denoise": 7.83,
+   "decode": 0.83
+  },
+  "all": [
+   11.07,
+   10.99,
+   10.96
+  ],
+  "planned": 11.67,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.17
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 10.49,
+  "phases": {
+   "encode": 1.76,
+   "denoise": 7.08,
+   "decode": 0.95
+  },
+  "all": [
+   10.5,
+   10.49,
+   10.49
+  ],
+  "planned": 11.74,
+  "gpu_peak_GiB": 2.53,
+  "process_rss_peak_GiB": 7.19
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 11,
+  "seconds": 10.59,
+  "phases": {
+   "encode": 1.95,
+   "denoise": 7.0,
+   "decode": 0.98
+  },
+  "all": [
+   10.59,
+   10.6,
+   10.57
+  ],
+  "planned": 11.87,
+  "gpu_peak_GiB": 3.06,
+  "process_rss_peak_GiB": 7.19
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 14,
+  "seconds": 10.72,
+  "phases": {
+   "encode": 2.12,
+   "denoise": 6.89,
+   "decode": 1.09
+  },
+  "all": [
+   10.72,
+   10.71,
+   10.72
+  ],
+  "planned": 12.02,
+  "gpu_peak_GiB": 3.57,
+  "process_rss_peak_GiB": 7.21
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 17,
+  "seconds": 10.89,
+  "phases": {
+   "encode": 2.32,
+   "denoise": 6.8,
+   "decode": 1.18
+  },
+  "all": [
+   10.87,
+   10.9,
+   10.89
+  ],
+  "planned": 12.14,
+  "gpu_peak_GiB": 4.09,
+  "process_rss_peak_GiB": 7.21
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 20,
+  "seconds": 11.01,
+  "phases": {
+   "encode": 2.49,
+   "denoise": 6.65,
+   "decode": 1.34
+  },
+  "all": [
+   11.01,
+   11.01,
+   11.01
+  ],
+  "planned": 12.3,
+  "gpu_peak_GiB": 4.6,
+  "process_rss_peak_GiB": 7.2
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 2,
+  "seconds": 19.34,
+  "phases": {
+   "encode": 2.26,
+   "denoise": 15.64,
+   "decode": 1.12
+  },
+  "all": [
+   19.32,
+   19.34,
+   19.34
+  ],
+  "planned": 20.48,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.36
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 3,
+  "seconds": 19.48,
+  "phases": {
+   "encode": 2.38,
+   "denoise": 15.66,
+   "decode": 1.13
+  },
+  "all": [
+   19.47,
+   19.49,
+   19.48
+  ],
+  "planned": 20.58,
+  "gpu_peak_GiB": 2.61,
+  "process_rss_peak_GiB": 7.35
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 19.73,
+  "phases": {
+   "encode": 2.62,
+   "denoise": 15.66,
+   "decode": 1.15
+  },
+  "all": [
+   19.73,
+   19.72,
+   19.73
+  ],
+  "planned": 20.77,
+  "gpu_peak_GiB": 3.29,
+  "process_rss_peak_GiB": 7.36
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 6,
+  "seconds": 19.85,
+  "phases": {
+   "encode": 2.73,
+   "denoise": 15.65,
+   "decode": 1.16
+  },
+  "all": [
+   19.87,
+   19.85,
+   19.85
+  ],
+  "planned": 20.87,
+  "gpu_peak_GiB": 3.62,
+  "process_rss_peak_GiB": 7.37
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 20.1,
+  "phases": {
+   "encode": 2.97,
+   "denoise": 15.41,
+   "decode": 1.41
+  },
+  "all": [
+   20.1,
+   20.1,
+   20.09
+  ],
+  "planned": 21.07,
+  "gpu_peak_GiB": 4.31,
+  "process_rss_peak_GiB": 7.37
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 9,
+  "seconds": 20.2,
+  "phases": {
+   "encode": 3.09,
+   "denoise": 15.39,
+   "decode": 1.42
+  },
+  "all": [
+   20.2,
+   20.2,
+   20.21
+  ],
+  "planned": 21.14,
+  "gpu_peak_GiB": 4.64,
+  "process_rss_peak_GiB": 7.38
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 4,
+  "seconds": 12.74,
+  "phases": {
+   "encode": 2.25,
+   "denoise": 7.49,
+   "decode": 1.74
+  },
+  "all": [
+   12.74,
+   12.74,
+   12.73
+  ],
+  "planned": 13.58,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.16
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 7,
+  "seconds": 12.84,
+  "phases": {
+   "encode": 2.44,
+   "denoise": 7.37,
+   "decode": 1.86
+  },
+  "all": [
+   12.82,
+   12.85,
+   12.84
+  ],
+  "planned": 13.73,
+  "gpu_peak_GiB": 2.45,
+  "process_rss_peak_GiB": 7.17
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 10,
+  "seconds": 12.77,
+  "phases": {
+   "encode": 2.46,
+   "denoise": 7.37,
+   "decode": 1.88
+  },
+  "all": [
+   12.76,
+   12.77,
+   12.78
+  ],
+  "planned": 13.71,
+  "gpu_peak_GiB": 2.96,
+  "process_rss_peak_GiB": 7.23
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 13,
+  "seconds": 12.72,
+  "phases": {
+   "encode": 2.49,
+   "denoise": 7.36,
+   "decode": 1.9
+  },
+  "all": [
+   12.74,
+   12.72,
+   12.72
+  ],
+  "planned": 13.69,
+  "gpu_peak_GiB": 3.49,
+  "process_rss_peak_GiB": 7.28
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 16,
+  "seconds": 12.66,
+  "phases": {
+   "encode": 2.51,
+   "denoise": 7.36,
+   "decode": 1.91
+  },
+  "all": [
+   12.67,
+   12.66,
+   12.66
+  ],
+  "planned": 13.68,
+  "gpu_peak_GiB": 4.0,
+  "process_rss_peak_GiB": 7.33
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 19,
+  "seconds": 12.66,
+  "phases": {
+   "encode": 2.59,
+   "denoise": 7.34,
+   "decode": 1.92
+  },
+  "all": [
+   12.66,
+   12.66,
+   12.65
+  ],
+  "planned": 13.74,
+  "gpu_peak_GiB": 4.52,
+  "process_rss_peak_GiB": 7.19
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 2,
+  "seconds": 24.06,
+  "phases": {
+   "encode": 1.49,
+   "denoise": 21.21,
+   "decode": 1.08
+  },
+  "all": [
+   24.06,
+   24.48,
+   24.06
+  ],
+  "planned": 25.01,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.47
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 3,
+  "seconds": 24.17,
+  "phases": {
+   "encode": 1.61,
+   "denoise": 21.19,
+   "decode": 1.09
+  },
+  "all": [
+   24.17,
+   24.17,
+   24.18
+  ],
+  "planned": 25.07,
+  "gpu_peak_GiB": 2.61,
+  "process_rss_peak_GiB": 7.48
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 24.36,
+  "phases": {
+   "encode": 1.85,
+   "denoise": 21.08,
+   "decode": 1.16
+  },
+  "all": [
+   24.36,
+   24.37,
+   24.36
+  ],
+  "planned": 25.22,
+  "gpu_peak_GiB": 3.29,
+  "process_rss_peak_GiB": 7.49
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 6,
+  "seconds": 24.48,
+  "phases": {
+   "encode": 1.97,
+   "denoise": 21.06,
+   "decode": 1.17
+  },
+  "all": [
+   24.48,
+   24.47,
+   24.48
+  ],
+  "planned": 25.32,
+  "gpu_peak_GiB": 3.62,
+  "process_rss_peak_GiB": 7.49
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 24.71,
+  "phases": {
+   "encode": 2.2,
+   "denoise": 20.9,
+   "decode": 1.33
+  },
+  "all": [
+   24.71,
+   24.72,
+   24.71
+  ],
+  "planned": 25.52,
+  "gpu_peak_GiB": 4.31,
+  "process_rss_peak_GiB": 7.5
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 9,
+  "seconds": 24.81,
+  "phases": {
+   "encode": 2.32,
+   "denoise": 20.87,
+   "decode": 1.34
+  },
+  "all": [
+   24.81,
+   24.83,
+   24.81
+  ],
+  "planned": 25.58,
+  "gpu_peak_GiB": 4.64,
+  "process_rss_peak_GiB": 7.5
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 4.0,
+  "ram_gib": 12.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "resident_blocks": 0,
+  "seconds": 53.14,
+  "phases": {
+   "encode": 2.46,
+   "denoise": 43.89,
+   "decode": 5.79
+  },
+  "all": [
+   53.14
+  ],
+  "planned": 44.01,
+  "gpu_peak_GiB": 3.18,
+  "process_rss_peak_GiB": 11.21
+ },
+ {
+  "code": "before",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 12.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "resident_blocks": 6,
+  "seconds": 52.29,
+  "phases": {
+   "encode": 2.83,
+   "denoise": 41.44,
+   "decode": 6.61
+  },
+  "all": [
+   52.29
+  ],
+  "planned": 42.0,
+  "gpu_peak_GiB": 4.3,
+  "process_rss_peak_GiB": 11.23
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 4.0,
+  "ram_gib": 14.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 0,
+  "seconds": 105.66,
+  "phases": {
+   "encode": 3.86,
+   "denoise": 69.17,
+   "decode": 32.28
+  },
+  "all": [
+   105.66
+  ],
+  "planned": 104.97,
+  "gpu_peak_GiB": 4.16,
+  "process_rss_peak_GiB": 12.48
+ },
+ {
+  "code": "before",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 14.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 4,
+  "seconds": 86.57,
+  "phases": {
+   "encode": 3.26,
+   "denoise": 69.09,
+   "decode": 13.85
+  },
+  "all": [
+   86.57
+  ],
+  "planned": 84.96,
+  "gpu_peak_GiB": 4.73,
+  "process_rss_peak_GiB": 13.48
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 10.07,
+  "phases": {
+   "encode": 0.96,
+   "denoise": 7.79,
+   "decode": 0.83
+  },
+  "all": [
+   10.18,
+   10.07,
+   10.07
+  ],
+  "planned": 11.13,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.16
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 9.79,
+  "phases": {
+   "encode": 0.96,
+   "denoise": 7.39,
+   "decode": 0.96
+  },
+  "all": [
+   9.79,
+   9.78,
+   9.79
+  ],
+  "planned": 11.13,
+  "gpu_peak_GiB": 2.53,
+  "process_rss_peak_GiB": 7.17
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 11,
+  "seconds": 9.78,
+  "phases": {
+   "encode": 0.96,
+   "denoise": 7.39,
+   "decode": 0.97
+  },
+  "all": [
+   9.78,
+   9.79,
+   9.77
+  ],
+  "planned": 11.12,
+  "gpu_peak_GiB": 3.06,
+  "process_rss_peak_GiB": 7.18
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 14,
+  "seconds": 9.76,
+  "phases": {
+   "encode": 0.96,
+   "denoise": 7.27,
+   "decode": 1.1
+  },
+  "all": [
+   9.76,
+   9.77,
+   9.75
+  ],
+  "planned": 11.12,
+  "gpu_peak_GiB": 3.57,
+  "process_rss_peak_GiB": 7.2
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 17,
+  "seconds": 9.77,
+  "phases": {
+   "encode": 0.97,
+   "denoise": 7.21,
+   "decode": 1.18
+  },
+  "all": [
+   9.77,
+   9.76,
+   9.77
+  ],
+  "planned": 11.12,
+  "gpu_peak_GiB": 4.09,
+  "process_rss_peak_GiB": 7.21
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 20,
+  "seconds": 9.75,
+  "phases": {
+   "encode": 0.97,
+   "denoise": 6.98,
+   "decode": 1.42
+  },
+  "all": [
+   9.75,
+   9.77,
+   9.74
+  ],
+  "planned": 11.12,
+  "gpu_peak_GiB": 4.6,
+  "process_rss_peak_GiB": 7.2
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 2,
+  "seconds": 18.85,
+  "phases": {
+   "encode": 1.68,
+   "denoise": 15.74,
+   "decode": 1.12
+  },
+  "all": [
+   18.83,
+   18.85,
+   18.86
+  ],
+  "planned": 19.86,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.34
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 3,
+  "seconds": 18.95,
+  "phases": {
+   "encode": 1.69,
+   "denoise": 15.83,
+   "decode": 1.14
+  },
+  "all": [
+   18.92,
+   18.96,
+   18.95
+  ],
+  "planned": 19.86,
+  "gpu_peak_GiB": 2.61,
+  "process_rss_peak_GiB": 7.36
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 18.96,
+  "phases": {
+   "encode": 1.68,
+   "denoise": 15.83,
+   "decode": 1.16
+  },
+  "all": [
+   18.97,
+   18.96,
+   18.96
+  ],
+  "planned": 19.86,
+  "gpu_peak_GiB": 3.29,
+  "process_rss_peak_GiB": 7.37
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 6,
+  "seconds": 18.98,
+  "phases": {
+   "encode": 1.69,
+   "denoise": 15.82,
+   "decode": 1.16
+  },
+  "all": [
+   18.98,
+   18.98,
+   18.97
+  ],
+  "planned": 19.86,
+  "gpu_peak_GiB": 3.62,
+  "process_rss_peak_GiB": 7.38
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 18.99,
+  "phases": {
+   "encode": 1.69,
+   "denoise": 15.59,
+   "decode": 1.41
+  },
+  "all": [
+   18.98,
+   18.99,
+   19.0
+  ],
+  "planned": 19.86,
+  "gpu_peak_GiB": 4.31,
+  "process_rss_peak_GiB": 7.37
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": true,
+  "steps": 6,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 9,
+  "seconds": 18.99,
+  "phases": {
+   "encode": 1.69,
+   "denoise": 15.59,
+   "decode": 1.42
+  },
+  "all": [
+   18.99,
+   19.0,
+   18.99
+  ],
+  "planned": 19.85,
+  "gpu_peak_GiB": 4.64,
+  "process_rss_peak_GiB": 7.37
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 4,
+  "seconds": 11.97,
+  "phases": {
+   "encode": 2.0,
+   "denoise": 7.54,
+   "decode": 1.74
+  },
+  "all": [
+   11.96,
+   11.97,
+   11.99
+  ],
+  "planned": 13.45,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.15
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 7,
+  "seconds": 11.94,
+  "phases": {
+   "encode": 2.01,
+   "denoise": 7.43,
+   "decode": 1.86
+  },
+  "all": [
+   11.94,
+   11.94,
+   11.93
+  ],
+  "planned": 13.45,
+  "gpu_peak_GiB": 2.45,
+  "process_rss_peak_GiB": 7.17
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 10,
+  "seconds": 11.76,
+  "phases": {
+   "encode": 1.84,
+   "denoise": 7.43,
+   "decode": 1.87
+  },
+  "all": [
+   11.76,
+   11.75,
+   11.78
+  ],
+  "planned": 13.27,
+  "gpu_peak_GiB": 2.96,
+  "process_rss_peak_GiB": 7.23
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 13,
+  "seconds": 11.57,
+  "phases": {
+   "encode": 1.68,
+   "denoise": 7.42,
+   "decode": 1.89
+  },
+  "all": [
+   11.57,
+   11.57,
+   11.56
+  ],
+  "planned": 13.1,
+  "gpu_peak_GiB": 3.49,
+  "process_rss_peak_GiB": 7.28
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 16,
+  "seconds": 11.37,
+  "phases": {
+   "encode": 1.52,
+   "denoise": 7.42,
+   "decode": 1.91
+  },
+  "all": [
+   11.38,
+   11.37,
+   11.37
+  ],
+  "planned": 12.94,
+  "gpu_peak_GiB": 4.0,
+  "process_rss_peak_GiB": 7.33
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "exact",
+   "step_cache": [
+    7
+   ]
+  },
+  "resident_blocks": 19,
+  "seconds": 11.26,
+  "phases": {
+   "encode": 1.42,
+   "denoise": 7.43,
+   "decode": 1.92
+  },
+  "all": [
+   11.26,
+   11.26,
+   11.26
+  ],
+  "planned": 12.87,
+  "gpu_peak_GiB": 4.52,
+  "process_rss_peak_GiB": 7.19
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 3,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 2,
+  "seconds": 23.86,
+  "phases": {
+   "encode": 1.25,
+   "denoise": 21.27,
+   "decode": 1.08
+  },
+  "all": [
+   23.8,
+   23.86,
+   23.92
+  ],
+  "planned": 24.99,
+  "gpu_peak_GiB": 2.35,
+  "process_rss_peak_GiB": 7.47
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 3.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 3,
+  "seconds": 23.95,
+  "phases": {
+   "encode": 1.25,
+   "denoise": 21.35,
+   "decode": 1.09
+  },
+  "all": [
+   23.95,
+   23.94,
+   23.95
+  ],
+  "planned": 24.99,
+  "gpu_peak_GiB": 2.61,
+  "process_rss_peak_GiB": 7.48
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 4,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 5,
+  "seconds": 23.98,
+  "phases": {
+   "encode": 1.26,
+   "denoise": 21.3,
+   "decode": 1.16
+  },
+  "all": [
+   23.98,
+   23.98,
+   23.98
+  ],
+  "planned": 24.99,
+  "gpu_peak_GiB": 3.29,
+  "process_rss_peak_GiB": 7.49
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 4.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 6,
+  "seconds": 23.99,
+  "phases": {
+   "encode": 1.26,
+   "denoise": 21.3,
+   "decode": 1.17
+  },
+  "all": [
+   23.99,
+   23.99,
+   24.0
+  ],
+  "planned": 24.99,
+  "gpu_peak_GiB": 3.62,
+  "process_rss_peak_GiB": 7.5
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 8,
+  "seconds": 24.01,
+  "phases": {
+   "encode": 1.26,
+   "denoise": 21.16,
+   "decode": 1.33
+  },
+  "all": [
+   24.0,
+   24.01,
+   24.01
+  ],
+  "planned": 24.99,
+  "gpu_peak_GiB": 4.31,
+  "process_rss_peak_GiB": 7.51
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 8.0,
+  "size": 1024,
+  "image": false,
+  "steps": 8,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 9,
+  "seconds": 24.01,
+  "phases": {
+   "encode": 1.26,
+   "denoise": 21.16,
+   "decode": 1.34
+  },
+  "all": [
+   24.02,
+   24.01,
+   24.01
+  ],
+  "planned": 24.98,
+  "gpu_peak_GiB": 4.64,
+  "process_rss_peak_GiB": 7.5
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 4.0,
+  "ram_gib": 12.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "resident_blocks": 0,
+  "seconds": 51.03,
+  "phases": {
+   "encode": 0.59,
+   "denoise": 43.92,
+   "decode": 5.81
+  },
+  "all": [
+   51.03
+  ],
+  "planned": 42.07,
+  "gpu_peak_GiB": 2.9,
+  "process_rss_peak_GiB": 11.15
+ },
+ {
+  "code": "after",
+  "mode": "performance",
+  "vram_gib": 5.5,
+  "ram_gib": 12.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "resident_blocks": 6,
+  "seconds": 49.5,
+  "phases": {
+   "encode": 0.6,
+   "denoise": 41.51,
+   "decode": 6.6
+  },
+  "all": [
+   49.5
+  ],
+  "planned": 39.82,
+  "gpu_peak_GiB": 3.99,
+  "process_rss_peak_GiB": 11.22
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 4.0,
+  "ram_gib": 14.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 0,
+  "seconds": 103.88,
+  "phases": {
+   "encode": 2.01,
+   "denoise": 69.21,
+   "decode": 32.3
+  },
+  "all": [
+   103.88
+  ],
+  "planned": 103.03,
+  "gpu_peak_GiB": 4.16,
+  "process_rss_peak_GiB": 12.49
+ },
+ {
+  "code": "after",
+  "mode": "exact",
+  "vram_gib": 5.5,
+  "ram_gib": 14.0,
+  "size": 2048,
+  "image": true,
+  "steps": 5,
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "resident_blocks": 4,
+  "seconds": 84.5,
+  "phases": {
+   "encode": 0.92,
+   "denoise": 69.21,
+   "decode": 13.99
+  },
+  "all": [
+   84.5
+  ],
+  "planned": 82.74,
+  "gpu_peak_GiB": 4.85,
+  "process_rss_peak_GiB": 13.46
+ }
+]
