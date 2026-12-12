@@ -1,0 +1,47 @@
+{
+ "cat-1024-s42-2048x2048-0.6-s42": {
+  "request": {
+   "prompt": "a bronze statue of a cat in a garden",
+   "width": 2048,
+   "height": 2048,
+   "seed": 42,
+   "vram_gib": 5.5,
+   "ram_gib": 8.0,
+   "mode": "performance",
+   "strength": 0.6,
+   "image_sha256": "994c9dc5d08d4899deb3bcff0424b0bd3c715eaf258436549de1bf391605f014"
+  },
+  "profile": {
+   "dit": "convrot",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "exact": false,
+  "pixels_sha256": "052e698337469bbd75231ea3f8321297c2aa292fc2f15b39790cd92b10a32490",
+  "seconds": {
+   "load": 0.7,
+   "encode": 6.47,
+   "denoise": 50.72,
+   "decode": 6.61,
+   "total": 65.64
+  },
+  "predicted_seconds": 71.95,
+  "memory": {
+   "gpu_peak_GiB": 3.45,
+   "gpu_peak_metric": "torch.cuda.max_memory_reserved",
+   "measured_from": "before the runtime",
+   "torch_max_allocated_GiB": 3.09,
+   "torch_max_reserved_GiB": 3.45,
+   "ram_cache_GiB": 5.08,
+   "process_rss_GiB": 7.37,
+   "process_rss_peak_GiB": 7.41,
+   "process_rss_start_GiB": 1.17,
+   "process_private_peak_GiB": 6.21,
+   "rss_metric": "working set"
+  },
+  "steps": 5,
+  "guidance_scale": 0.0,
+  "created": "2026-12-12T06:36:17",
+  "wall_seconds": 65.98
+ }
+}

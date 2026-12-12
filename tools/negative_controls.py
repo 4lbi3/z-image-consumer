@@ -1235,6 +1235,8 @@ MUTATIONS = [
      "tests.test_img2img"),
     ("I2I-5 the input image's encode not in the plan", "zimage_consumer/budget.py",
      "    if image_encode is not None:", "    if False:", "tests.test_img2img"),
+    ("I2I-6 a change to ConvRot's weights charged to one image", "zimage_consumer/budget.py",
+     "SWITCH_SHARE = 0.25\n", "SWITCH_SHARE = 1\n", "tests.test_img2img"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

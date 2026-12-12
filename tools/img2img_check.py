@@ -4,7 +4,8 @@
     python tools/img2img_check.py ours --images DIR --reference runs/img2img-reference --vram 5.5 --ram 9
 
 ``reference`` runs the unmodified diffusers ``ZImageImg2ImgPipeline`` (block-level group
-offload, as tools/capture.py) on every case; ``ours`` runs the same cases through
+offload, as tools/capture.py; ``--runtime disk``: the blocks read from disk, tools/oracle.py,
+where the RAM cannot hold the weights) on every case; ``ours`` runs the same cases through
 ``Engine.generate`` and compares the pixels: exit code 1 when an image of the exact mode
 differs. ``--images`` holds the inputs of ``CASES``, such as the images of
 benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``)."""
@@ -51,7 +52,8 @@ def main():
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="the output of the reference run, to compare with")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--cases", default="", help="only the cases whose name contains this")
+    parser.add_argument("--runtime", default="group", choices=["group", "disk"], help="reference: where the weights wait")
+    parser.add_argument("--cases", default="", help="only the cases whose name contains one of these (commas between)")
     parser.add_argument("--machine", type=Path, default=Path("profile.json"))
     parser.add_argument("--convrot-dir", type=Path, help="the directory that holds transformer/")
     parser.add_argument("--fp8-dir", type=Path)
@@ -64,9 +66,14 @@ def main():
 
     if args.which == "reference":
         from diffusers import ZImageImg2ImgPipeline
-        pipe = ZImageImg2ImgPipeline.from_pretrained(str(args.snapshot), torch_dtype=torch.bfloat16)
-        pipe.enable_group_offload(onload_device=torch.device("cuda"), offload_type="block_level",
-                                  num_blocks_per_group=1, use_stream=True)
+        if args.runtime == "disk":
+            import oracle
+            pipe = oracle.load(args.snapshot, args.snapshot.with_name(args.snapshot.name + "-offload"))
+            pipe = ZImageImg2ImgPipeline(**pipe.components)
+        else:
+            pipe = ZImageImg2ImgPipeline.from_pretrained(str(args.snapshot), torch_dtype=torch.bfloat16)
+            pipe.enable_group_offload(onload_device=torch.device("cuda"), offload_type="block_level",
+                                      num_blocks_per_group=1, use_stream=True)
     else:
         engine = Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, convrot_dir=args.convrot_dir)
         if args.mode == "performance":
@@ -74,7 +81,7 @@ def main():
     results, differ = {}, 0
     for case in CASES:
         name = name_of(case)
-        if args.cases not in name:
+        if not any(part in name for part in args.cases.split(",")):
             continue
         item, prompt, width, height, strength, seed = case
         image = img2img.prepare(img2img.open_image(args.images / item / "image.png"), width, height)

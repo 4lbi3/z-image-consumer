@@ -1,0 +1,18 @@
+{
+ "cat-1024-s42-1024x1024-0.5-s42": {
+  "pixels_sha256": "888080edd678c78c188cadfcb6b7f094485cd62cadf7fe6bff93983118fbcc37",
+  "wall_seconds": 153.91
+ },
+ "cat-1024-s42-1024x1024-0.75-s42": {
+  "pixels_sha256": "95c7136d88b462c4353e57786070d60dc84a10e8bc28100530944be62c3e4b1a",
+  "wall_seconds": 171.45
+ },
+ "portrait-512-s42-512x512-0.6-s42": {
+  "pixels_sha256": "d0a7d257bd9a5ee76840e7197aa5205d640282b1faedd4a63c7a55e1a98a9b71",
+  "wall_seconds": 137.88
+ },
+ "landscape-wide-s42-1344x768-0.6-s7": {
+  "pixels_sha256": "d7fd0c93abf98467892b4bde1fbdf28242e06b9c4633e439fd12707b57397df6",
+  "wall_seconds": 145.03
+ }
+}

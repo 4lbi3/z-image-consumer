@@ -118,6 +118,12 @@ COMPILED_RESERVE_MIB_PER_TOKEN = 0.06
 # from the inductor's cache on disk): the ranking charges this share of it to the image
 # that pays it; the predicted time counts all of it.
 COMPILE_SHARE = 0.25
+# So does a change from other weights to ConvRot's: the images after it find them loaded.
+# Counted in full, an image of few steps (image to image) never paid for it, and neither
+# did any of the images after it: the performance mode stayed on the exact weights, 21 s
+# an image instead of 14 (docs/img2img.md). The way back counts in full, so that images of
+# different sizes do not change the weights to and fro.
+SWITCH_SHARE = 0.25
 # The one graph of ConvRot's compiled blocks: its token dimension is dynamic
 # (compiled.CompiledBlocks, ``dynamic=True``), so every size and caption length runs it.
 # 0.2.0 before its prompt fix compiled one graph per token count, keyed by that count;
@@ -817,11 +823,13 @@ def gives_up(profile):
 
 def score(result):
     """Performance mode's ranking: the time, made dearer by the loss of the profile. A
-    compile counts for ``COMPILE_SHARE`` of its seconds: later images reuse it."""
+    compile counts for ``COMPILE_SHARE`` of its seconds, a change to ConvRot's weights
+    for ``SWITCH_SHARE``: later images reuse them."""
     loss = loss_of(result["profile"])
     relative, absolute = LOSS_PRICE
     compile_s = result["seconds"].get("compile", 0.0)
-    return (result["seconds"]["total"] - (1 - COMPILE_SHARE) * compile_s) * (1 + relative * loss) + absolute * loss
+    later = (1 - COMPILE_SHARE) * compile_s + (1 - SWITCH_SHARE) * result.get("switch_s", 0.0)
+    return (result["seconds"]["total"] - later) * (1 + relative * loss) + absolute * loss
 
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
@@ -928,6 +936,12 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                     if switch:
                         result["seconds"]["rebuild"] = machine.rebuild_s
                         _add_seconds(result, machine.rebuild_s)
+                        if dit == "convrot":  # against the same image with these weights already loaded
+                            settled = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
+                                                    prompt_cached, caption_tokens, False, None, prompt_cache_entries,
+                                                    slots, staging, images, steps, img2img_steps)
+                            result["switch_s"] = max(0.0, round(result["seconds"]["total"]
+                                                                - settled["seconds"]["total"], 2))
                     if dit == "convrot":
                         keys = compile_keys(width, height, caption_tokens) - set(compiled or ())
                         cost = sum(machine.compile_cached_s if key in (compiled_cached or ()) else machine.compile_s

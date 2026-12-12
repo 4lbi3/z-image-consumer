@@ -110,6 +110,15 @@ class Plan(unittest.TestCase):
         self.assertTrue(any(a.get("step_cache") for a in self.plan(None, **options)["alternatives"]))
         self.assertFalse(any(a.get("step_cache") for a in self.plan(5, **options)["alternatives"]))
 
+    def test_after_an_exact_image_the_performance_mode_moves_to_convrot_and_stays(self):
+        options = {"mode": "performance", "convrot": synthetic.convrot(), "compiled": budget.compile_keys(1024, 1024)}
+        exact, fast = ({"dit": dit, "text": "bf16"} for dit in ("bf16", "convrot"))
+        for steps in (4, 5, 6, 7, 8):
+            moved, after = (self.plan(steps, loaded=loaded, **options) for loaded in (exact, fast))
+            self.assertEqual([moved["profile"]["dit"], after["profile"]["dit"]], ["convrot", "convrot"], steps)
+            # the time shown counts the whole change; only the choice spreads it
+            self.assertGreaterEqual(moved["seconds"]["total"], after["seconds"]["total"] + synthetic.laptop().rebuild_s)
+
 
 class Page(unittest.TestCase):
     def setUp(self):

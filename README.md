@@ -38,7 +38,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **No silent loss of quality.** The exact mode never trades bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **Models that download themselves.** The page's Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Tested against its own past bugs.** About 790 tests run on the CPU, and 367 negative controls (360 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
+- **Tested against its own past bugs.** About 790 tests run on the CPU, and 368 negative controls (361 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
 
 ## What it does
 
