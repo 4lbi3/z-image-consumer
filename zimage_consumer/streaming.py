@@ -389,15 +389,14 @@ class Engine:
         self.reader.read(unit, buffer, self.stats)
         return buffer, index
 
-    def load_resident(self, unit, work=None, bind=True, scratch=None):
+    def load_resident(self, unit, work=None, bind=True):
         """Copy a unit into its own GPU buffer, ordered before later work, and bind it.
 
-        A compressed unit is decoded from ``scratch`` (a GPU buffer of at least
-        ``unit.packed_bytes``, free on the copy stream), or from a temporary one."""
+        A compressed unit is decoded from a temporary one."""
         buffer = torch.empty(unit.device_bytes, dtype=torch.uint8, device="cuda")
-        temporary = None
-        if unit.decodes and (scratch is None or scratch.numel() < unit.packed_bytes):
-            scratch = temporary = torch.empty(unit.packed_bytes, dtype=torch.uint8, device="cuda")
+        scratch = None
+        if unit.decodes:
+            scratch = torch.empty(unit.packed_bytes, dtype=torch.uint8, device="cuda")
         # The copy stream must not write the new buffer before the compute stream allocated it.
         allocated = torch.cuda.Event()
         allocated.record(torch.cuda.current_stream())
@@ -405,13 +404,13 @@ class Engine:
             host, index = self.fetch(unit)
             with torch.cuda.stream(self.copy_stream):
                 self.copy_stream.wait_event(allocated)
-                copy_unit(unit, host, buffer, scratch if unit.decodes else None)
+                copy_unit(unit, host, buffer, scratch)
                 event = torch.cuda.Event()
                 event.record(self.copy_stream)
             if index is not None:
                 self.host.events[index] = event
-        if temporary is not None:
-            temporary.record_stream(self.copy_stream)  # freed only once the decodes are done
+        if scratch is not None:
+            scratch.record_stream(self.copy_stream)  # freed only once the decodes are done
         torch.cuda.current_stream().wait_event(event)
         self.stats.h2d_bytes += unit.weight_bytes
         if bind:
@@ -442,10 +441,15 @@ class StreamPhase:
     forward pre-hook) waits for the unit and binds it; ``release`` (forward hook)
     hands its slot back once the compute stream is done with it. A unit acquired
     out of the planned order is loaded synchronously instead.
+
+    ``residents`` are the units that stay on the GPU for the phase. The loader brings each
+    one, once, at its turn in the plan, into a buffer of its own; ``arrive`` waits for it
+    at its first use. So their loads too run beside the computation, instead of before it.
     """
 
-    def __init__(self, engine, units, slot_count):
+    def __init__(self, engine, units, slot_count, residents=()):
         self.engine = engine
+        self.residents = {unit: Slot(unit.device_bytes) for unit in residents}
         slot_bytes = max(unit.slot_bytes for unit in units)
         self.slots = [Slot(slot_bytes) for _ in range(slot_count)]
         self.free = collections.deque(self.slots)
@@ -465,14 +469,18 @@ class StreamPhase:
             self.plan.extend(units)
             self.condition.notify_all()
 
+    def _needs_slot(self, unit):
+        """A resident goes to its own buffer; a compressed one is decoded from a slot."""
+        return unit not in self.residents or bool(unit.decodes)
+
     def _next_job(self):
         with self.condition:
-            while not self.stopping and not (self.plan and self.free):
+            while not self.stopping and not (self.plan and (self.free or not self._needs_slot(self.plan[0]))):
                 self.condition.wait()
             if self.stopping:
                 return None, None
             self.inflight = self.plan.popleft()
-            return self.inflight, self.free.popleft()
+            return self.inflight, self.free.popleft() if self._needs_slot(self.inflight) else None
 
     def _run(self):
         engine = self.engine
@@ -490,11 +498,17 @@ class StreamPhase:
             unit, slot = self._next_job()
             if unit is None:
                 return
+            own = self.residents.get(unit)
             with engine.lock:
                 host, index = engine.fetch(unit)
                 with torch.cuda.stream(engine.copy_stream):
-                    engine.copy_stream.wait_event(slot.free_event)
-                    copy_unit(unit, host, slot.buffer)
+                    for used in (own, slot):
+                        if used is not None:
+                            engine.copy_stream.wait_event(used.free_event)
+                    if own is None:
+                        copy_unit(unit, host, slot.buffer)
+                    else:
+                        copy_unit(unit, host, own.buffer, None if slot is None else slot.buffer)
                     event = torch.cuda.Event()
                     event.record(engine.copy_stream)
                 if index is not None:
@@ -502,11 +516,22 @@ class StreamPhase:
             engine.stats.h2d_bytes += unit.weight_bytes
             engine.stats.units_streamed += 1
             with self.condition:
-                self.loaded.append((unit, slot, event))
+                if own is not None and slot is not None:
+                    self.free.append(slot)  # what follows on the copy stream runs after the decode
+                self.loaded.append((unit, own or slot, event))
                 self.inflight = None
                 self.condition.notify_all()
 
-    def acquire(self, unit):
+    def arrive(self, unit):
+        """Wait for a resident at its first use; returns its buffer."""
+        slot, event = self._take(unit)
+        if slot is None:
+            raise RuntimeError(f"{unit.name}: a resident block outside the plan")
+        torch.cuda.current_stream().wait_event(event)
+        return slot.buffer
+
+    def _take(self, unit):
+        """The loaded ``unit``'s (slot, event), waited for; (None, None) when it is not planned."""
         started = time.perf_counter()
         with self.condition:
             while True:
@@ -525,6 +550,10 @@ class StreamPhase:
                         f"plan_head={[u.name for u in list(self.plan)[:5]]} free={len(self.free)} "
                         f"active={[u.name for u in self.active]}")
         self.engine.stats.wait_seconds += time.perf_counter() - started
+        return slot, event
+
+    def acquire(self, unit):
+        slot, event = self._take(unit)
         if slot is None:  # not planned: load it now into a temporary buffer
             buffer = self.engine.load_resident(unit, self.work)
             self.engine.stats.units_synchronous += 1
@@ -557,6 +586,7 @@ class StreamPhase:
         torch.cuda.synchronize()
         for unit in list(self.active):
             self.release(unit)
+        self.residents.clear()
         self.slots.clear()
         self.free.clear()
         self.loaded.clear()

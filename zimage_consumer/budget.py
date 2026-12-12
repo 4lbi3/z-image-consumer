@@ -535,6 +535,8 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
     cost: the loader stops after filling them, the disk idles until the GPU catches up.
     ``launch``: seconds the Python thread takes to launch one unit's kernels; with one
     slot the loader waits that long after every streamed unit before its next read.
+    ``where`` may be a pair, ``("resident", "cache")`` or ``("resident", "disk")``: a resident
+    block at the first step, which the loader brings into its own buffer: no slot to wait for.
     A fifth element, ``decode``: seconds of the GPU decode of a compressed unit, on the
     copy stream after its copy; the computation it runs beside is delayed by
     ``machine.decode_contention`` of the time they overlap."""
@@ -556,15 +558,20 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
                 compute_free += seconds
                 cpu += launch
             else:
-                slot = streamed % slots
-                streamed += 1
-                ready = disk_free = max(disk_free, slot_released[slot])  # the loader takes a free slot
+                own = isinstance(where, tuple)
+                if own:
+                    where = where[1]
+                    ready = disk_free
+                else:
+                    slot = streamed % slots
+                    streamed += 1
+                    ready = disk_free = max(disk_free, slot_released[slot])  # the loader takes a free slot
                 if where == "disk":
                     buffer = disk_reads % staging
                     disk_reads += 1
                     start = max(disk_free, staging_free[buffer])
                     ready = disk_free = start + nbytes / machine.disk_Bps
-                copy_start = max(copy_free, slot_free[slot], ready)
+                copy_start = max(copy_free, 0.0 if own else slot_free[slot], ready)
                 copy_free = copy_start + nbytes / machine.h2d_Bps
                 if where == "disk":
                     staging_free[buffer] = copy_free
@@ -576,8 +583,9 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
                 start = max(compute_free, copy_free)
                 compute_free = start + seconds
                 busy = busy[-4:] + [(start, compute_free)]
-                slot_free[slot] = compute_free
-                cpu = slot_released[slot] = max(cpu, ready) + launch  # acquired once loaded, released once launched
+                cpu = max(cpu, ready) + launch  # acquired once loaded, released once launched
+                if not own:
+                    slot_free[slot], slot_released[slot] = compute_free, cpu
             if len(unit) > 3 and unit[3]:
                 cpu = max(cpu, compute_free)
         ends.append(compute_free)
@@ -696,7 +704,7 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                                 + step_cache_reserve(t, step_cache) + compiled_reserve(t, inventory.compiled))
     cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
-    cache_bytes = sum(u.host_bytes for u in cached)
+    cache_bytes, names = sum(u.host_bytes for u in cached), {u.name for u in cached}
     vae_limit = max(0, cap - inventory.vae.device_bytes - _latent_bytes(width, height))
     if vae_tiling == "exact":
         decodes = [(width * height, decode_plan(inventory, width, height, vae_limit))]
@@ -727,8 +735,8 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
                    "text_slots": text_slots(cap - text_group_reserve(images),
                                             max(u.slot for u in inventory.text), _text_work(inventory)),
                    "resident_blocks": layout["resident"], "available_MiB": layout["available"] // MiB,
-                   "cached_dit_blocks": sum(u in cached for u in inventory.dit),
-                   "cached_text_layers": sum(u in cached for u in inventory.text),
+                   "cached_dit_blocks": sum(u.name in names for u in inventory.dit),
+                   "cached_text_layers": sum(u.name in names for u in inventory.text),
                    "ram_cache_MiB": cache_bytes // MiB},
         "memory": {"vram_peak_MiB": (machine.context_bytes + cap) // MiB,
                    "ram_peak_MiB": (base + cache_bytes + decode_host
@@ -1125,8 +1133,8 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
                   machine.lossless_seconds(u)) for u in inventory.text]
         text = simulate(units, SLOTS, machine, staging=staging)[-1] + images * machine.text_extra_s
 
-    # Transformer: resident blocks loaded first, then 8 steps; the first also runs the
-    # context refiners (caption tokens only). A group runs each block for every image
+    # Transformer: the resident blocks arrive during the first step, each before its first
+    # use; the first step also runs the context refiners (caption tokens only). A group runs each block for every image
     # while its weights are on the GPU: the compute of a unit is the group's, its bytes
     # are read once.
     count = len(inventory.dit)
@@ -1134,7 +1142,7 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     # ConvRot: the modulated blocks run compiled (the noise refiners see the image tokens
     # only, as the main layers' share of them); the context refiners stay eager.
     block = machine.convrot_block_seconds(tokens) if inventory.compiled else machine.block_seconds(tokens)
-    load = _sequential_loads([u for u in inventory.dit if u.name in resident] + [inventory.base], names, machine)
+    load = _sequential_loads([inventory.base], names, machine)  # the resident blocks arrive during the first step
 
     noise = len(inventory.refiners)  # the noise refiners come first, one per context refiner
 
@@ -1147,7 +1155,9 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
                 refiner = machine.block_seconds(_round_up(caption_tokens, 32))
                 units += [(where(r), r.host_bytes, images * (refiner + machine.dequant_seconds(r)), False,
                            machine.lossless_seconds(r)) for r in inventory.refiners]
-            kind = "resident" if item.name in resident else where(item)
+            kind = where(item)
+            if item.name in resident:
+                kind = ("resident", kind) if first else "resident"
             # From the second step on, the context refiners (after the noise refiners)
             # check their inputs bitwise before reusing their output: the Python thread
             # waits for the GPU there (in a group, once per image, the GPU drained each time
@@ -1166,7 +1176,7 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     names = warm
     steady = simulate(step_units(False), layout["slots"], machine, steps=4, staging=staging, launch=launch)
     step = steady[-1] - steady[-2] + images * machine.step_extra_s
-    denoise = first + ((img2img_steps or STEPS) - 1) * step  # the resident loads come before the first step
+    denoise = first + ((img2img_steps or STEPS) - 1) * step
     for skipped in step_cache:
         # A skipped step runs the noise refiners only; the step after it starts with
         # nothing prefetched beyond them, as a step after an idle pipeline.

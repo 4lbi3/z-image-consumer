@@ -1247,6 +1247,15 @@ MUTATIONS = [
      "tests.test_img2img"),
     ("I2I-10 a new runtime planned with the old one's encoded image", "zimage_consumer/budget.py",
      "image_encoded and not switch)", "image_encoded)", "tests.test_img2img"),
+    # The resident blocks arrive during the first step (docs/img2img.md), for text to image too.
+    ("I2I-11 a resident block waits for a streaming slot", "zimage_consumer/streaming.py",
+     "        return unit not in self.residents or bool(unit.decodes)\n", "        return True\n", "tests.test_img2img"),
+    ("I2I-12 a compressed resident keeps the slot it was decoded from", "zimage_consumer/streaming.py",
+     "                if own is not None and slot is not None:\n", "                if False:\n", "tests.test_img2img"),
+    ("I2I-13 a resident block waited for at every step", "zimage_consumer/runtime.py",
+     "                current[\"arriving\"].discard(unit)\n", "", "tests.test_img2img"),
+    ("I2I-14 the resident blocks' loads not in the plan", "zimage_consumer/budget.py",
+     "(\"resident\", kind) if first else", "\"resident\" if first else", "tests.test_img2img"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

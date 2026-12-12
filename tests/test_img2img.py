@@ -3,12 +3,14 @@ from the page and, with a GPU, the planned VAE encode against diffusers' encoder
 
 import base64
 from collections import OrderedDict
+from dataclasses import replace
 import io
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from PIL import Image
 import torch
@@ -198,6 +200,117 @@ class EncodedImages(unittest.TestCase):
         self.assertFalse(engine._plan_options([request(image=picture())], False)["image_encoded"])
         self.assertEqual((engine._images_bytes(), engine._images_bytes(asked, True)), (entry, entry))
         self.assertEqual(engine._images_bytes(request(image=picture()), False), 2 * entry)
+
+
+class ResidentsArrive(unittest.TestCase):
+    """The blocks that stay in VRAM are loaded during the first step, beside the computation,
+    for text to image too (streaming.StreamPhase.residents)."""
+
+    def setUp(self):
+        from contextlib import nullcontext
+        from zimage_consumer import streaming
+        self.copies = copies = []
+
+        class Slot:
+            def __init__(self, nbytes):
+                self.buffer, self.free_event = object(), None
+
+        def copy_unit(unit, host, device, packed=None):
+            copies.append((unit.name, device, packed))
+        for patch in (mock.patch.object(streaming, "Slot", Slot), mock.patch.object(streaming, "copy_unit", copy_unit),
+                      mock.patch.object(torch.cuda, "Event", mock.Mock),
+                      mock.patch.object(torch.cuda, "stream", lambda stream: nullcontext()),
+                      mock.patch.object(torch.cuda, "current_stream", mock.Mock()),
+                      mock.patch.object(torch.cuda, "synchronize", lambda: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.phase = streaming.StreamPhase
+
+    def units(self, count, decodes=()):
+        made = [mock.Mock(decodes=list(decodes), device_bytes=16, slot_bytes=24, weight_bytes=16) for _ in range(count)]
+        for index, unit in enumerate(made):
+            unit.name = f"dit.layers.{index}"
+        return made
+
+    def start(self, units, residents, slots=1):
+        engine = mock.Mock(lock=threading.Lock())
+        engine.fetch = lambda unit: (None, None)
+        engine.stats = mock.Mock(h2d_bytes=0, units_streamed=0, wait_seconds=0.0)
+        stream = self.phase(engine, [u for u in units if u not in residents], slots, residents=residents)
+        self.addCleanup(stream.close)
+        return stream
+
+    def loaded(self, stream, count):
+        with stream.condition:
+            self.assertTrue(stream.condition.wait_for(lambda: len(self.copies) >= count and stream.inflight is None, 5))
+        return [name for name, _, _ in self.copies]
+
+    def test_a_resident_waits_for_no_slot_and_keeps_its_buffer(self):
+        one, two, three, four = units = self.units(4)
+        stream = self.start(units, residents=[one, three])
+        own = stream.residents[one].buffer, stream.residents[three].buffer
+        stream.extend(units)
+        self.assertEqual(self.loaded(stream, 3), [u.name for u in (one, two, three)])  # two holds the one slot
+        self.assertEqual(stream.arrive(one), own[0])
+        stream.acquire(two)
+        self.assertEqual(stream.arrive(three), own[1])
+        stream.release(two)
+        self.loaded(stream, 4)
+        stream.acquire(four)
+        self.assertEqual([device for _, device, _ in self.copies],
+                         [own[0], stream.slots[0].buffer, own[1], stream.slots[0].buffer])
+        with self.assertRaises(RuntimeError):  # it arrives once
+            stream.arrive(one)
+
+    def test_a_compressed_resident_is_decoded_from_a_slot_and_gives_it_back(self):
+        one, two, three = units = self.units(3, decodes=["a tensor"])
+        stream = self.start(units, residents=[one, two])
+        stream.extend(units)
+        self.loaded(stream, 3)
+        slot = stream.slots[0].buffer
+        self.assertEqual([(device, packed) for _, device, packed in self.copies],
+                         [(stream.residents[one].buffer, slot), (stream.residents[two].buffer, slot), (slot, None)])
+
+    def test_the_blocks_hook_waits_for_it_once(self):
+        from zimage_consumer.runtime import ConsumerRuntime
+        runtime = ConsumerRuntime.__new__(ConsumerRuntime)
+        unit = self.units(1)[0]
+        unit.module, unit.quantized = torch.nn.Identity(), False
+        current = {"resident": {unit}, "arriving": {unit}, "resident_buffers": {}, "step": 0, "stream": mock.Mock()}
+        runtime._hook(unit, lambda: current)
+        for _ in range(3):  # three steps
+            unit.module(torch.zeros(1))
+        current["stream"].arrive.assert_called_once_with(unit)
+        unit.bind.assert_called_once_with(current["stream"].arrive.return_value)
+        current["stream"].acquire.assert_not_called()
+
+    def test_the_first_step_is_planned_with_the_loads(self):
+        machine = replace(synthetic.laptop(), disk_Bps=0.5e9)  # no computation hides these reads
+        result = budget.plan(synthetic.inventory(), machine, 512, 512, 5.5, 6.0, first_image=True)
+        self.assertGreater(result["layout"]["resident_blocks"], 4)
+        size = sum(u.host_bytes for u in synthetic.inventory().dit)
+        self.assertGreater(result["seconds"]["first_step"], 0.95 * size / machine.disk_Bps)
+
+    def test_the_first_step_hides_the_loads(self):
+        machine = synthetic.laptop()
+        size = int(0.05 * machine.disk_Bps)  # read in half a block's computation
+        blocks = [(("resident", "disk") if index % 2 else "disk", size, 0.1) for index in range(10)]
+        here = [("resident" if index % 2 else "disk", size, 0.1) for index in range(10)]
+        arriving, before = (budget.simulate(units, 1, machine)[-1] for units in (blocks, here))
+        self.assertLess(arriving, before + 0.1)  # loaded first, the five took 0.25 s
+
+    def test_more_vram_is_never_planned_slower(self):
+        for mode in ("exact", "performance"):
+            for steps in (None, 4, 6):
+                options = {"mode": mode, "img2img_steps": steps}
+                if mode == "performance":
+                    options.update(convrot=synthetic.convrot(), loaded={"dit": "convrot", "text": "bf16"},
+                                   compiled=budget.compile_keys(1024, 1024))
+                for ram in (8.0, 16.0):
+                    seconds = [budget.plan(synthetic.inventory(), synthetic.laptop(), 1024, 1024, vram, ram,
+                                           **options)["seconds"]["total"] for vram in (3.5, 4.0, 4.5, 5.0, 5.5)]
+                    for index, value in enumerate(seconds):
+                        self.assertLess(value, min(seconds[:index + 1]) + 0.3, (mode, steps, ram, seconds))
 
 
 class Page(unittest.TestCase):
