@@ -120,6 +120,86 @@ class Plan(unittest.TestCase):
             self.assertGreaterEqual(moved["seconds"]["total"], after["seconds"]["total"] + synthetic.laptop().rebuild_s)
 
 
+    def test_an_image_encoded_before_costs_no_time_and_no_encoder_memory(self):
+        kept, new = self.plan(4, image_encoded=True), self.plan(4)
+        text = self.plan(None)
+        self.assertLess(kept["seconds"]["encode"], new["seconds"]["encode"])
+        self.assertEqual(kept["seconds"]["encode"], text["seconds"]["encode"])
+        self.assertEqual(kept["memory"]["decode_host_MiB"], text["memory"]["decode_host_MiB"])
+        # a runtime built again for other weights has encoded nothing
+        options = {"mode": "performance", "convrot": synthetic.convrot(), "allowed": {"dit": {"convrot"}, "text": {"bf16"}},
+                   "loaded": {"dit": "bf16", "text": "bf16"}}
+        moved, never = (self.plan(4, image_encoded=value, **options)["seconds"]["encode"] for value in (True, False))
+        self.assertEqual(moved, never)
+
+
+class EncodedImages(unittest.TestCase):
+    """The encoder's output kept per input image (runtime.ImageCache)."""
+
+    def runtime(self):
+        from zimage_consumer.runtime import ConsumerRuntime, ImageCache
+        runtime = ConsumerRuntime.__new__(ConsumerRuntime)
+        runtime.image_cache, runtime.image_key, runtime.plans, runtime.encoded = ImageCache(), None, [], 0
+
+        def encode(pixels):
+            runtime.encoded += 1
+            return torch.cat([pixels, -pixels], dim=1)
+        runtime._encode_image = encode
+        return runtime
+
+    def test_the_same_tensor_comes_back_and_another_image_is_encoded(self):
+        runtime = self.runtime()
+        one, two = (torch.rand(1, 3, 8, 8).to(memory_format=torch.channels_last) for _ in range(2))
+        with runtime.input_image("one"):
+            first = runtime.encode_exact(one)
+        with runtime.input_image("one"):
+            again = runtime.encode_exact(one)
+        self.assertEqual(runtime.encoded, 1)
+        self.assertTrue(torch.equal(first, again))
+        self.assertEqual(first.stride(), again.stride())
+        with runtime.input_image("two"):
+            self.assertTrue(torch.equal(runtime.encode_exact(two), torch.cat([two, -two], dim=1)))
+        runtime.encode_exact(one)  # outside an image with a key nothing is kept or reused
+        self.assertEqual((runtime.encoded, len(runtime.image_cache.memory)), (3, 2))
+
+    def test_only_the_last_few_are_kept_and_their_bytes_counted(self):
+        runtime = self.runtime()
+        kept = runtime.image_cache
+        for key in range(kept.ENTRIES + 2):
+            with runtime.input_image(key):
+                runtime.encode_exact(torch.rand(1, 3, 8, 8))
+            with runtime.input_image(0):  # used: stays
+                runtime.encode_exact(torch.rand(1, 3, 8, 8))
+        self.assertEqual(sorted(kept.memory), [0, 3, 4, 5])
+        self.assertEqual(kept.nbytes, kept.ENTRIES * 2 * 3 * 64 * 4)
+
+    def test_the_key_is_the_pixels_and_the_size(self):
+        image = picture((256, 512))
+        turned = Image.frombytes("RGB", (512, 256), image.tobytes())
+        self.assertEqual(request(height=512, image=image).image_key(), request(height=512, image=image.copy(), seed=9,
+                                                                               strength=0.25).image_key())
+        self.assertNotEqual(request(height=512, image=image).image_key(), request(width=512, image=turned).image_key())
+        self.assertIsNone(Request(**GOOD).image_key())
+
+    def test_the_engine_plans_with_it_and_counts_its_bytes(self):
+        from zimage_consumer.runtime import ImageCache
+        engine = Engine.__new__(Engine)
+        engine.prompt_cache, engine.encoded, engine.cached_now, engine.loaded = (16, None), {}, set(), {}
+        engine.fp8 = engine.lossless = engine.convrot = None
+        engine.caption_tokens = lambda prompt: 32
+        engine.runtime = type("Runtime", (), {"image_cache": ImageCache()})()
+        asked = request()
+        entry = budget.encoded_image_bytes(256, 256)
+        self.assertFalse(engine._plan_options([asked], False)["image_encoded"])
+        self.assertEqual(engine._images_bytes(asked, False), entry)
+        engine.runtime.image_cache.put(asked.image_key(), torch.zeros(1, 32, 32, 32, dtype=torch.bfloat16))
+        self.assertTrue(engine._plan_options([asked], False)["image_encoded"])
+        self.assertFalse(engine._plan_options([asked], True)["image_encoded"])  # a new runtime has none
+        self.assertFalse(engine._plan_options([request(image=picture())], False)["image_encoded"])
+        self.assertEqual((engine._images_bytes(), engine._images_bytes(asked, True)), (entry, entry))
+        self.assertEqual(engine._images_bytes(request(image=picture()), False), 2 * entry)
+
+
 class Page(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

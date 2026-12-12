@@ -15,7 +15,7 @@ import torch
 
 from zimage_consumer import streaming
 from zimage_consumer.engine import Request, Result
-from zimage_consumer.runtime import ConsumerRuntime
+from zimage_consumer.runtime import ConsumerRuntime, ImageCache
 from zimage_consumer.server import App
 
 
@@ -55,6 +55,7 @@ class LoaderStop(unittest.TestCase):
         runtime.engine.host.buffers = []
         runtime.planned_decode = runtime.planned_encode = None
         runtime.plans = []
+        runtime.image_cache = ImageCache()
         return runtime
 
     def test_close_in_the_middle_of_the_text_encoder_stops_the_loader(self):

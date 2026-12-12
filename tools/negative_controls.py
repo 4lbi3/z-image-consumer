@@ -1237,6 +1237,16 @@ MUTATIONS = [
      "    if image_encode is not None:", "    if False:", "tests.test_img2img"),
     ("I2I-6 a change to ConvRot's weights charged to one image", "zimage_consumer/budget.py",
      "SWITCH_SHARE = 0.25\n", "SWITCH_SHARE = 1\n", "tests.test_img2img"),
+    ("I2I-7 an image of another size taken for the one encoded", "zimage_consumer/engine.py",
+     "(pixels_sha256(self.image), *self.image.size)", "pixels_sha256(self.image)", "tests.test_img2img"),
+    ("I2I-8 the encoded image kept without a limit", "zimage_consumer/runtime.py",
+     "        while len(self.memory) > self.ENTRIES:\n            self.memory.popitem(last=False)\n", "",
+     "tests.test_img2img"),
+    ("I2I-9 the encoded images' bytes not counted", "zimage_consumer/engine.py",
+     "            held += budget.encoded_image_bytes(request.width, request.height)\n", "            pass\n",
+     "tests.test_img2img"),
+    ("I2I-10 a new runtime planned with the old one's encoded image", "zimage_consumer/budget.py",
+     "image_encoded and not switch)", "image_encoded)", "tests.test_img2img"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).
