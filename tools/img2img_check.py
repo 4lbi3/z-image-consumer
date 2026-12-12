@@ -3,7 +3,7 @@
     python tools/img2img_check.py reference --images DIR --out runs/img2img-reference
     python tools/img2img_check.py ours --images DIR --reference runs/img2img-reference --vram 5.5 --ram 9
     python tools/img2img_check.py encoder --images DIR --out runs/img2img-encoder
-    python tools/img2img_check.py limits --images DIR --ram 8 --out runs/img2img-limits
+    python tools/img2img_check.py limits --images DIR --ram 14 --out runs/img2img-limits
 
 ``reference`` runs the unmodified diffusers ``ZImageImg2ImgPipeline`` (block-level group
 offload, as tools/capture.py; ``--runtime disk``: the blocks read from disk, tools/oracle.py,
@@ -66,16 +66,15 @@ def encoder(args):
             for limit in LIMITS:
                 torch.cuda.empty_cache()
                 torch.cuda.synchronize()
-                base, started = torch.cuda.memory_allocated(), time.monotonic()
-                torch.cuda.reset_peak_memory_stats()
+                started = time.monotonic()
                 planned = PlannedEncode(module)
                 made = planned(pixels, limit << 20)
                 torch.cuda.synchronize()
-                seconds, peak = time.monotonic() - started, torch.cuda.max_memory_allocated() - base
-                report = planned.report()
+                seconds, report = time.monotonic() - started, planned.report()
                 rows.append({"width": width, "height": height, "limit_MiB": limit, "original_sha256": expected,
                              "planned_sha256": digest(made), "seconds": round(seconds, 2),
-                             "device_peak_MiB": peak >> 20, "host_peak_MiB": budget.decode_host_bytes(report) >> 20})
+                             "device_peak_MiB": report["device_peak_bytes"] >> 20,
+                             "host_peak_MiB": budget.decode_host_bytes(report) >> 20})
                 rows[-1]["same"] = rows[-1]["planned_sha256"] == expected
                 del made, planned
                 print(json.dumps(rows[-1]), flush=True)
@@ -90,7 +89,10 @@ def limits(args):
     ConsumerRuntime.take_report = lambda runtime: reports.append(take(runtime)) or reports[-1]
     engine.allowed = {role: {"bf16"} for role in engine.allowed}
     long = "a cat wearing a red scarf " * 90  # cut at 512 tokens, the longest prompt
-    for width, height, vram, mode in ((2032, 1712, 4, "exact"), (2032, 1712, 4, "performance"),
+    # At 2032x1712 the encode fits 2612 MiB; with 1 less, 849 go to host RAM. 3.12 and 3.136 GiB
+    # are the two sides of it on the VAST, where the prompt's 2.5 MiB used to decide.
+    for width, height, vram, mode in ((2032, 1712, 3.12, "exact"), (2032, 1712, 3.136, "exact"),
+                                      (2032, 1712, 3.12, "performance"), (2032, 1712, 4, "performance"),
                                       (2048, 2048, 4, "exact"), (2048, 2048, 3, "exact"), (1024, 1024, 3, "exact")):
         budget.LOSS["tiles"] = -1000 if mode == "performance" else 1000
         image = img2img.prepare(img2img.open_image(args.images / "cat-1024-s42" / "image.png"), width, height)
@@ -99,17 +101,19 @@ def limits(args):
         result = engine.generate(Request(long, width, height, 42, vram, args.ram, mode, image, 1 / 8))
         phases = {p["phase"]: p for p in reports[-1]["phases"]}
         plan, config = result.plan, engine.inventory.vae_config
-        cap, host = plan["layout"]["allocator_cap_MiB"] << 20, lambda p: p["host_peak_MiB"] + p["scratch_peak_MiB"]
+        cap = budget.allocator_cap(vram, engine.machine.context_bytes)
         limit = budget.vae_limit(cap, budget._encoder_bytes(config), budget._pixel_bytes(width, height)) >> 20
         encode = budget._encode_plan(config, width, height, limit)
         rows.append({"width": width, "height": height, "vram_gib": vram, "mode": mode, "profile": plan["profile"],
                      "encode": {"limit_MiB": [limit, phases["vae_encode"]["device_limit_MiB"]],
                                 "host_MiB": [(encode["host_peak_bytes"] >> 20) + (encode["scratch_peak_bytes"] >> 20),
-                                             host(phases["vae_encode"])]},
+                                             phases["vae_encode"]["host_peak_MiB"]
+                                             + phases["vae_encode"]["scratch_peak_MiB"]]},
                      "decode": {"limit_MiB": [budget.vae_limit(cap, engine.inventory.vae.device_bytes,
                                                                budget._latent_bytes(width, height)) >> 20,
                                               phases["vae"]["device_limit_MiB"]],
-                                "host_MiB": [host(plan["decode_plan"]), host(phases["vae"])]},
+                                "host_MiB": [plan["decode_plan"]["host_peak_bytes"] + plan["decode_plan"]["scratch_peak_bytes"],
+                                             phases["vae"]["host_peak_MiB"] + phases["vae"]["scratch_peak_MiB"]]},
                      "ram_peak_GiB": [round(plan["memory"]["ram_peak_MiB"] / 1024, 2), result.memory["process_rss_peak_GiB"]],
                      "gpu_peak_GiB": [vram, result.memory["gpu_peak_GiB"]]})
         # The tiled decode is planned with every tile held, so the run may have more VRAM and spill less.

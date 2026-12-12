@@ -1,0 +1,282 @@
+[
+ {
+  "width": 2032,
+  "height": 1712,
+  "vram_gib": 3.12,
+  "mode": "exact",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "encode": {
+   "limit_MiB": [
+    2597,
+    2597
+   ],
+   "host_MiB": [
+    849,
+    849
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    2586,
+    2586
+   ],
+   "host_MiB": [
+    7643,
+    7643
+   ]
+  },
+  "ram_peak_GiB": [
+   13.59,
+   12.84
+  ],
+  "gpu_peak_GiB": [
+   3.12,
+   3.5
+  ],
+  "same": true
+ },
+ {
+  "width": 2032,
+  "height": 1712,
+  "vram_gib": 3.136,
+  "mode": "exact",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "encode": {
+   "limit_MiB": [
+    2613,
+    2613
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    2603,
+    2603
+   ],
+   "host_MiB": [
+    7643,
+    7643
+   ]
+  },
+  "ram_peak_GiB": [
+   13.59,
+   12.89
+  ],
+  "gpu_peak_GiB": [
+   3.136,
+   3.48
+  ],
+  "same": true
+ },
+ {
+  "width": 2032,
+  "height": 1712,
+  "vram_gib": 3.12,
+  "mode": "performance",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "encode": {
+   "limit_MiB": [
+    2597,
+    2597
+   ],
+   "host_MiB": [
+    849,
+    849
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    2586,
+    2559
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "ram_peak_GiB": [
+   13.56,
+   7.64
+  ],
+  "gpu_peak_GiB": [
+   3.12,
+   2.44
+  ],
+  "same": true
+ },
+ {
+  "width": 2032,
+  "height": 1712,
+  "vram_gib": 4,
+  "mode": "performance",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "tiles"
+  },
+  "encode": {
+   "limit_MiB": [
+    3498,
+    3498
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    3487,
+    3460
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "ram_peak_GiB": [
+   13.58,
+   8.05
+  ],
+  "gpu_peak_GiB": [
+   4,
+   3.4
+  ],
+  "same": true
+ },
+ {
+  "width": 2048,
+  "height": 2048,
+  "vram_gib": 4,
+  "mode": "exact",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "encode": {
+   "limit_MiB": [
+    3494,
+    3494
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    3487,
+    3487
+   ],
+   "host_MiB": [
+    9216,
+    9216
+   ]
+  },
+  "ram_peak_GiB": [
+   13.59,
+   12.64
+  ],
+  "gpu_peak_GiB": [
+   4,
+   4.16
+  ],
+  "same": true
+ },
+ {
+  "width": 2048,
+  "height": 2048,
+  "vram_gib": 3,
+  "mode": "exact",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "encode": {
+   "limit_MiB": [
+    2470,
+    2470
+   ],
+   "host_MiB": [
+    1024,
+    1024
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    2463,
+    2463
+   ],
+   "host_MiB": [
+    9216,
+    9216
+   ]
+  },
+  "ram_peak_GiB": [
+   13.59,
+   12.64
+  ],
+  "gpu_peak_GiB": [
+   3,
+   4.18
+  ],
+  "same": true
+ },
+ {
+  "width": 1024,
+  "height": 1024,
+  "vram_gib": 3,
+  "mode": "exact",
+  "profile": {
+   "dit": "bf16",
+   "text": "bf16",
+   "decode": "exact"
+  },
+  "encode": {
+   "limit_MiB": [
+    2488,
+    2488
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "decode": {
+   "limit_MiB": [
+    2464,
+    2464
+   ],
+   "host_MiB": [
+    0,
+    0
+   ]
+  },
+  "ram_peak_GiB": [
+   13.52,
+   7.24
+  ],
+  "gpu_peak_GiB": [
+   3,
+   2.37
+  ],
+  "same": true
+ }
+]

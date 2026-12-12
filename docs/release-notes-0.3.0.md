@@ -5,7 +5,9 @@ December 2026. What changed since [0.2.0](release-notes-0.2.0.md). No new downlo
 ## What is new
 
 - **Image to image.** The result starts from an image of yours instead of pure noise, and a strength says how much may change. On the page: *Start from an image…*, drop or paste one, or *Start from this image* under a result. On the command line: `generate "…" --image photo.jpg --strength 0.75`. The reference is diffusers' `ZImageImg2ImgPipeline`, and the exact mode gives its bits on the same GPU ([img2img.md](img2img.md)).
-- **More VRAM no longer makes an image slower** (the exact mode takes the same time within 1%). The blocks that stay in VRAM now arrive during the first step, while the GPU computes, instead of before it. On a desktop RTX 3060 it is faster at every budget from 3 to 5.5 GiB, text to image too: at 5.5 GiB, 1.4 s less in performance mode and 0.8 in exact mode ([numbers](img2img.md#more-vram-was-slower)). On the laptop text to image takes about the same as before ([numbers](img2img.md#on-the-laptop)).
+- **More VRAM no longer makes a 1024² image slower** (from 3 to 5.5 GiB the exact mode takes the same time within 1%; at 2048² more VRAM is faster). The blocks that stay in VRAM now arrive during the first step, while the GPU computes, instead of before it. On a desktop RTX 3060 it is faster at every budget from 3 to 5.5 GiB, text to image too: at 5.5 GiB, 1.4 s less in performance mode and 0.8 in exact mode ([numbers](img2img.md#more-vram-was-slower)). On the laptop text to image takes about the same as before ([numbers](img2img.md#on-the-laptop)).
+- **The input image**: JPEG, PNG, WebP, BMP or GIF (up to 64 MB from the page). One above 8.4 megapixels is reduced as it is read. The size proposed is the nearest to its proportions, up to one megapixel ([details](img2img.md#the-input-image)).
+- **A result's settings ask for its image.** *Use these settings* on an image to image result expects the image it started from, and says so when another one is chosen, or none.
 - **An input image is encoded once.** Its encoding is kept in RAM for the last four images, so another prompt, seed or strength on the same image skips the encoder: the same bits, 0.34 s less at 1024² and 2.2 s at 2048² on the desktop card. On the laptop the first image on an input takes 14.5 s at 1024² and strength 0.5, and a new prompt on it 12.8 s at strength 0.75, in performance mode at 5.5 GiB of VRAM and 8 of RAM.
 
 ## What changed in the performance mode
@@ -22,7 +24,10 @@ December 2026. What changed since [0.2.0](release-notes-0.2.0.md). No new downlo
 Those of [0.2.0](release-notes-0.2.0.md#known-limits) still hold. New ones:
 
 - **One input image, one image at a time.** No inpainting, no ControlNet, no groups: several seeds run one after the other.
-- **The input image is not in the PNG.** The PNG records the strength and the SHA-256 of the input's pixels after the crop and the resize. The server keeps the last four input images in memory only: after a restart the page asks for the image again.
+- **A large input image may wait.** While an image is being made, the server reads another input image only if it fits the RAM that image's plan leaves. Otherwise it is read when the image is done. WebP needs the most: five times the RAM of its pixels, where most JPEGs need once or twice.
+- **Queued images keep their input image.** The server holds the last four in RAM, and beside them those of the jobs still in the queue, 32 MiB each at most. The plan counts them.
+- **Formats not read**: HEIC, AVIF, TIFF and raw files. Above 50 megapixels only a JPEG is read, up to 178. 16-bit grayscale is reduced to 8 bits.
+- **The input image is not in the PNG.** The PNG records the strength and the SHA-256 of the input's pixels after the crop and the resize. The server keeps input images in memory only: after a restart the page asks for the image again.
 - **The strength has eight stops.** With 8 steps, only the multiples of 1/8 differ.
 - **The step cache is not used** for image to image. It was measured: it would save 1.1 s ([img2img.md](img2img.md#the-step-cache-measured-only)).
 - **ConvRot at 2048²** takes 6 to 10 s longer than planned on the VAST.

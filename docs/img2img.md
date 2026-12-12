@@ -5,7 +5,7 @@ Since version 0.3. The result starts from an input image instead of pure noise. 
 ## What it does
 
 - **The reference** is diffusers' `ZImageImg2ImgPipeline`, unmodified, with the settings of text to image: 8 steps, guidance 0, a CUDA generator seeded per image. The exact mode gives its bits on the same GPU.
-- **The input image** is turned upright, put over white if it is transparent, cropped at the center to the proportions of the size asked for, and resized (Lanczos). The size proposed for it keeps its proportions, up to one megapixel. This happens before the pipeline, in [`img2img.py`](../zimage_consumer/img2img.py): an image already of the right size reaches the pipeline as it is.
+- **The input image** is turned upright, put over white if it is transparent, cropped at the center to the proportions of the size asked for, and resized (Lanczos). This happens before the pipeline, in [`img2img.py`](../zimage_consumer/img2img.py): an image already of the right size reaches the pipeline as it is.
 - **The strength** says how much may change. diffusers drops the first steps of the schedule, so with 8 steps only eight strengths differ, the multiples of 1/8: at 0.625, 5 steps run. A value in between runs as the next multiple above, with the same schedule (0.6 is 0.625). At 1 all the steps run from pure noise, and the input image no longer counts. The page's slider has these eight stops.
 
   The original changes little at low strength with these 8 steps. In the cases below, 0.25 and 0.5 keep the picture almost as it is, 0.75 adds what the prompt asks for (a scarf) and keeps the scene, 0.875 changes the scene too (a summer lake turns to winter) and keeps the composition. A photograph did not become a watercolor below 1. The default is 0.75 (diffusers' is 0.6).
@@ -15,7 +15,16 @@ Since version 0.3. The result starts from an input image instead of pure noise. 
 uv run python -m zimage_consumer generate "a watercolor painting" --image photo.jpg --strength 0.875
 ```
 
-On the page: **Start from an image…** (or drop or paste one), or **Start from this image** under a result. The server keeps the last four input images in memory only; the PNG records the strength and the SHA-256 of the input pixels, not the image.
+On the page: **Start from an image…** (or drop or paste one), or **Start from this image** under a result. While the image chosen is on its way to the server, Generate waits for it: no image starts from the one before it.
+
+## The input image
+
+- **Formats**: JPEG, PNG, WebP, BMP and GIF (the first frame); the page takes files up to 64 MB. HEIC, AVIF, TIFF and raw files are refused. One channel of 16 bits is reduced to 8.
+- **Large pictures.** Above 8.4 megapixels (2 × 2048 × 2048) a picture is reduced to that as it is read: enough for every result of a picture up to 2:1. Above 50 megapixels it is refused before its pixels are read, except a JPEG, whose decoder can reduce it by itself: those are read up to 178 megapixels.
+- **The size proposed** is the picture's own, up to one megapixel (1024 × 1024), with both sides from 256 to 2048 in steps of 16. Of the sizes around it on that grid, the page and the command line take the one nearest its proportions, so the crop is small: a 4000×600 panorama gets 2048×304. A picture longer than 8:1 is always cropped, because no size has its proportions.
+- **Where it stays.** The server keeps the last four input images, in memory only, and the PNG records the strength and the SHA-256 of the input pixels, not the image. A queued job keeps its own until it has run, then only the digest. While it arrives, the file goes through a temporary file of the system, deleted when it has been read: nothing of it waits in RAM.
+- **Within the RAM budget.** Reading a picture takes RAM: 183 MiB for a progressive JPEG of 48 megapixels, for example. The server reads one at a time, and while an image is being made only within what that image's plan leaves free. A picture that needs more waits until the image is done, and Generate on the page waits with it. The next image is then planned with what the picture took.
+- **The settings of an earlier result** (*Use these settings*) bring back its size and strength, and expect the input image it started from, known by the digest. With another image chosen, or none, the server refuses and the page says which of the two it is, with a button to go on anyway. Through the API it is `made_from`: `[SHA-256, width, height]`.
 
 ## The encode
 
@@ -23,7 +32,7 @@ The only new computation is the VAE encoder. It runs after the prompt and before
 
 **The layout counts.** diffusers makes the pixels from a numpy image (height × width × channels), and PyTorch keeps that layout, `channels_last`, through the whole encoder. cuDNN then runs other kernels than for a contiguous tensor. Our first version made the tensors contiguous, as in the decoder: every convolution was right and the last bits were not the original's. The encode now keeps the original's layout, which also needs less memory: no workspace for transposed copies.
 
-**Once per input image.** The encoder's output depends only on the pixels and the size, not on the prompt, the seed or the strength: the seed's sample is drawn after it. The runtime keeps it in host RAM for the last four images (`runtime.ImageCache`; 1 MiB each at 1024², 4 at 2048²), under the SHA-256 of the pixels and the size, until the runtime closes. The next image from the same input does not load or run the encoder, and the planner knows it: no encode time, no encoder memory. Same bits with and without it: 24 of 24 pairs, both modes, three images, several seeds and strengths. It saves 0.34 s at 1024² and 2.2 s at 2048².
+**Once per input image.** The encoder's output depends only on the pixels and the size, not on the prompt, the seed or the strength: the seed's sample is drawn after it. The runtime keeps it in host RAM for the last four images (`runtime.ImageCache`; 1 MiB each at 1024², 4 at 2048²), under the SHA-256 of the pixels and the size, until the runtime closes. The next image from the same input does not load or run the encoder, and the planner knows it: no encode time, no encoder memory. Same bits with and without it, also when the encoding kept comes from another seed's image: 24 of 24, both modes, three images, several seeds and strengths ([data](evidence/img2img/vast-review/encoded.json)). It saves 0.34 s at 1024² and 2.2 s at 2048².
 
 ## More VRAM was slower
 
@@ -44,7 +53,7 @@ On the VAST, 1024², 8 GiB of RAM, a new prompt for every image, the median of 3
 | Text to image, exact, before | 24.06 | 24.17 | 24.36 | 24.48 | 24.71 | 24.81 |
 | after | 23.86 | 23.95 | 23.98 | 23.99 | 24.01 | 24.01 |
 
-On the laptop only image to image got faster ([below](#on-the-laptop)). The performance mode no longer loses with more VRAM. The exact mode is flat: 0.15 s between 3 and 5.5 GiB, under 1%. On this machine the weights arrive from RAM faster than the GPU uses them, so in exact mode more resident blocks save nothing.
+On the laptop only image to image got faster ([below](#on-the-laptop)). The performance mode no longer loses with more VRAM. At 1024² the exact mode is flat: 0.15 s between 3 and 5.5 GiB, under 1%. At 2048² it is not, because there the VAE does not fit a small budget: 103.9 s at 4 GiB, 84.5 at 5.5 (one image each). On this machine the weights arrive from RAM faster than the GPU uses them, so in exact mode more resident blocks save nothing.
 
 At 2048², strength 0.625, 5.5 GiB, the second image: 52.3 s before and 49.5 after in performance mode, 86.6 and 84.5 in exact mode. Most of it is the encode not repeated.
 
@@ -60,7 +69,7 @@ At 2048², strength 0.625, 5.5 GiB, the second image: 52.3 s before and 49.5 aft
 
 **Exact mode: 23 of 23 runs identical to the original**, over 11 cases (1024², 512², 1344×768, 1184×880 and 2048², strengths from 0.25 to 1): 17 at 5.5 GiB of VRAM, 5 at 3 GiB (1024²) and one at 4 GiB (2048²).
 
-The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to the original's, with limits from 100 MiB to 8 GiB. At 1024² it takes 768 MiB and 0.4 s; at 2048², 3 GiB and 2.1 s, or 3.7 s with 1 GiB of it in host RAM.
+The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to the original's, seven sizes with limits from 100 MiB to 8 GiB ([every case](evidence/img2img/vast-review/encoder.json)). At 1024² it takes 768 MiB and 0.3 s; at 2048², 3 GiB and 1.7 s, or 2.7 s with 1 GiB of it in host RAM. With very little VRAM it is slow: 12 s at 1024² with 100 MiB.
 
 **Time**, 1024², the prompt already encoded, 5.5 GiB of VRAM and 8 of RAM (before the two changes above; [the times now](#more-vram-was-slower)):
 
@@ -77,6 +86,12 @@ The dB are of one picture and one seed each. The fewer steps run, the closer the
 ### After the changes of December 12
 
 With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. With the lossless transformer, on another RTX 3060, 14 of 14: six strengths at 1024² and one image at 512², at 5.5 and 3 GiB. On that machine too a new text to image prompt at 5.5 GiB went from 12.7 to 11.1 s in performance mode, and from 24.8 to 24.0 in exact mode. The laptop's check is [below](#on-the-laptop). Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
+
+### After the external review
+
+The fixes of the review changed how the VRAM of the encode and the decode is counted, so on December 12 the original ran again and both transformers of the exact mode were compared with it: **36 of 36 identical**. With the bf16 transformer and with the lossless one: the 11 cases at 5.5 GiB of VRAM, and at 3 GiB the six strengths at 1024² and the image at 512².
+
+The planner and the run now take the limit of the VAE from one rule. In seven images at 2032×1712, 2048² and 1024², with a prompt of 512 tokens, the VRAM limit and the host RAM of the encode were the planner's every time, and those of the exact decode too; the tiled decode took no more host RAM than planned. Two of them are the two sides of the budget where 849 MiB of the encode move to host RAM. Evidence: [evidence/img2img/vast-review](evidence/img2img/vast-review/).
 
 ### Every profile
 

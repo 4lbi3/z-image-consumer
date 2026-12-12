@@ -5,7 +5,7 @@
 <table>
 <tr><td width="25%"><img src="docs/images/gallery-20261208-052148-42.jpg" width="100%" alt="A hummingbird beside a red trumpet flower"></td><td width="25%"><img src="docs/images/gallery-20261208-052210-42.jpg" width="100%" alt="A Mediterranean hillside street at golden hour"></td><td width="25%"><img src="docs/images/gallery-20261208-052231-42.jpg" width="100%" alt="A small robot barista making latte art"></td><td width="25%"><img src="docs/images/gallery-20261208-052253-42.jpg" width="100%" alt="A misty pine forest with a cabin by a lake"></td></tr>
 </table>
-<sub>Made on a laptop with an RTX 3060 Laptop GPU (6 GB), in the performance mode (ConvRot, step 7 reused, FP8 text encoder), 1024², with a budget of 4 GiB of VRAM and 6 GiB of RAM: 14.8–15.1 s each, from the request to the PNG. The planner no longer chooses the FP8 text encoder beside ConvRot: the original one takes about 1 s more and stays closer to the exact image ([27.0 against 24.4 dB](docs/performance.md#beside-convrot)). More in the <a href="#gallery">gallery</a>.</sub>
+<sub>Made on a laptop with an RTX 3060 Laptop GPU (6 GB), in the performance mode (ConvRot, step 7 reused, FP8 text encoder), 1024², with a budget of 4 GiB of VRAM and 6 GiB of RAM: 14.8–15.1 s each, from the request to the PNG. In the laptop budgets checked since, the planner keeps the original text encoder beside ConvRot: about 1 s more, and closer to the exact image ([27.0 against 24.4 dB](docs/performance.md#beside-convrot)). More in the <a href="#gallery">gallery</a>.</sub>
 
 [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)'s transformer alone is 12.3 GB in bf16: it does not fit a 6 GB card, and leaves no room on a 12 GB one. z-image-consumer streams it from the SSD, block by block, while the GPU computes, and lets you choose what you want from it:
 
@@ -39,7 +39,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **No silent loss of quality.** The exact mode never trades bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **Models that download themselves.** The page's Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Tested against its own past bugs.** About 815 tests run on the CPU, and 379 negative controls (372 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
+- **Tested against its own past bugs.** About 845 tests run on the CPU, and 415 negative controls (408 on Windows) each bring back a past bug to show its test catches it. 0.2.0 went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in its [known limits](docs/release-notes-0.2.0.md#known-limits). The external review of 0.3.0's first candidate found two P1 and seven P2, fixed in this version.
 
 ## What it does
 
@@ -64,7 +64,7 @@ PNG in the running server (the first image of a process also builds the runtime,
 seconds). The PNGs record all of it. The planner's estimate was within 5% of each time but the
 fox's, the first image of its process (39 s planned, 44 s taken). The copies here are reduced JPEGs.
 The performance mode of 0.2.0 (ConvRot, step 7 reused, FP8 text encoder) made the four images at the
-[top](#z-image-consumer), 14.8–15.1 s each at 1024² and 4 / 6 GiB; today's planner keeps the original text encoder there, for about 1 s more; the FP8 images below come
+[top](#z-image-consumer), 14.8–15.1 s each at 1024² and 4 / 6 GiB; at that budget today's planner keeps the original text encoder, for about 1 s more; the FP8 images below come
 from 0.1.0's performance mode, which 0.2.0 still uses when ConvRot is not installed.
 
 <table>
