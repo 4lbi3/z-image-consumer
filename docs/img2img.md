@@ -49,4 +49,19 @@ The encoder alone, from 512² to 2048²: 35 of 35 planned encodes identical to t
 
 The dB are of one picture and one seed each. The fewer steps run, the closer the performance mode stays to the exact one. In this table the planner said up to 1 s more than the exact mode took, and 1 to 1.5 s more than performance. At 2048² in performance it said 42 s and the image took 52.
 
-Not checked yet: the laptop.
+### On the laptop
+
+RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)). **Exact mode: 4 of 4 images identical to the original.**
+
+| Image | Strength | Original, from disk | Exact | Performance (ConvRot) | Performance against exact |
+|---|---|---|---|---|---|
+| 1024² | 0.5 | 154 s | 20.7 s, the first image | 14.7 s, the first image | 42.6 dB |
+| 1024² | 0.75 | 171 s | 20.6 s | 11.8 s | 40.5 dB |
+| 512² | 0.6 | 138 s | 13.8 s | 7.7 s | 41.0 dB |
+| 1344×768 | 0.6 | 145 s | 19.3 s | 12.5 s | 39.5 dB |
+
+Every row but the second encodes a new prompt. 2048² at 0.6 took 66 s in performance mode (one image, its first); the original was not run at that size, so its pixels are not compared here.
+
+From the page, at its own budget (4 GiB of VRAM, 7.5 of RAM), 1024² at 0.75 took 31.9 s in exact mode (the server's first image, 27 planned), and 14.4 s in performance mode with a new prompt each time.
+
+That check found a fault of the planner: after an exact image, the performance mode stayed on the exact weights at 0.75, at 21 s an image, because one image of six steps did not pay for the change of weights. Now the choice counts a quarter of that cost ([performance.md](performance.md#how-the-planner-chooses)). Checked on the VAST with a new prompt each time: 25.9 s in exact mode, then 19.6 s in performance mode with the change, then 10.9 s. At low strength, where ConvRot saves little, the mode may still keep the exact weights.
