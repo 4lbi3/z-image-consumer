@@ -1,6 +1,6 @@
 # Image to image
 
-Version 0.3, in progress on `experimental`. The result starts from an input image instead of pure noise. The same two modes, the same budgets, no new download: the VAE encoder is already in the snapshot.
+Since version 0.3. The result starts from an input image instead of pure noise. The same two modes, the same budgets, no new download: the VAE encoder is already in the snapshot.
 
 ## What it does
 
@@ -44,7 +44,7 @@ On the VAST, 1024², 8 GiB of RAM, a new prompt for every image, the median of 3
 | Text to image, exact, before | 24.06 | 24.17 | 24.36 | 24.48 | 24.71 | 24.81 |
 | after | 23.86 | 23.95 | 23.98 | 23.99 | 24.01 | 24.01 |
 
-The performance mode no longer loses with more VRAM. The exact mode is flat: 0.15 s between 3 and 5.5 GiB, under 1%. On this machine the weights arrive from RAM faster than the GPU uses them, so in exact mode more resident blocks save nothing.
+On the laptop only image to image got faster ([below](#on-the-laptop)). The performance mode no longer loses with more VRAM. The exact mode is flat: 0.15 s between 3 and 5.5 GiB, under 1%. On this machine the weights arrive from RAM faster than the GPU uses them, so in exact mode more resident blocks save nothing.
 
 At 2048², strength 0.625, 5.5 GiB, the second image: 52.3 s before and 49.5 after in performance mode, 86.6 and 84.5 in exact mode. Most of it is the encode not repeated.
 
@@ -76,7 +76,7 @@ The dB are of one picture and one seed each. The fewer steps run, the closer the
 
 ### After the changes of December 12
 
-With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. With the lossless transformer, on another RTX 3060, 14 of 14: six strengths at 1024² and one image at 512², at 5.5 and 3 GiB. On that machine too a new text to image prompt at 5.5 GiB went from 12.7 to 11.1 s in performance mode, and from 24.8 to 24.0 in exact mode. The laptop has not run this code yet. Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
+With the encoding kept and the resident blocks arriving during the first step, the exact mode is identical to the original in 17 of 17 runs again: the 11 cases at 5.5 GiB of VRAM, and 1024² at 3 GiB from 0.25 to 1. With the lossless transformer, on another RTX 3060, 14 of 14: six strengths at 1024² and one image at 512², at 5.5 and 3 GiB. On that machine too a new text to image prompt at 5.5 GiB went from 12.7 to 11.1 s in performance mode, and from 24.8 to 24.0 in exact mode. The laptop's check is [below](#on-the-laptop). Evidence: [evidence/img2img/vast-speed](evidence/img2img/vast-speed/), made by `tools/img2img_speed.py` and `tools/img2img_check.py`.
 
 ### Every profile
 
@@ -113,17 +113,25 @@ The planner does not take it for image to image. ConvRot at 1024², with each st
 
 ### On the laptop
 
-RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)), earlier that day and without control of its starting temperature. Each of our images started with the GPU at 60 °C (`--start-temp 60`); it warms to 68–78 °C while it runs. NVIDIA's *CUDA - Sysmem Fallback Policy* was set to *Prefer No Sysmem Fallback*. **Exact mode: 4 of 4 images identical to the original.**
+RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)), earlier that day and without control of its starting temperature. Each of our images started with the GPU at 60 °C (`--start-temp 60`); it warms to 67–78 °C while it runs. NVIDIA's *CUDA - Sysmem Fallback Policy* was set to *Prefer No Sysmem Fallback*. **Exact mode: 4 of 4 images identical to the original.**
 
 | Image | Strength | Original, from disk | Exact | Performance (ConvRot) | Performance against exact |
 |---|---|---|---|---|---|
-| 1024² | 0.5 | 154 s | 20.6 s, the first image | 15.1 s, the first image | 42.6 dB |
-| 1024² | 0.75 | 171 s | 20.9 s | 12.5 s | 40.5 dB |
-| 512² | 0.6 | 138 s | 13.3 s | 7.7 s | 41.0 dB |
-| 1344×768 | 0.6 | 145 s | 20.1 s | 13.1 s | 39.5 dB |
+| 1024² | 0.5 | 154 s | 21.8 s, the first image | 14.5 s, the first image | 42.6 dB |
+| 1024² | 0.75 | 171 s | 19.9 s | 10.8 s | 40.5 dB |
+| 512² | 0.6 | 138 s | 12.6 s | 7.3 s | 41.0 dB |
+| 1344×768 | 0.6 | 145 s | 19.6 s | 11.8 s | 39.5 dB |
 
-Every row but the second encodes a new prompt. The images peaked at 7.5 of the 8 GiB of RAM at most, and took 5 to 20% less than planned. 2048² at 0.6 took 66 s in performance mode (one image, its first, before the starting temperature was controlled); the original was not run at that size, so its pixels are not compared here.
+Every row but the second encodes a new prompt; the second finds its input image encoded too. The images peaked at 7.6 of the 8 GiB of RAM at most, and took 6 to 22% less than planned.
 
-From the page, at its own budget (4 GiB of VRAM, 7.5 of RAM), 1024² at 0.75 took 31.9 s in exact mode (the server's first image, 27 planned), and 14.4 s in performance mode with a new prompt each time.
+**What the changes of December 12 gave here.** The same images were made that morning with the code before them, also from 60 °C; their pixels are the same in both modes. One run each:
 
-That check found a fault of the planner: after an exact image, the performance mode stayed on the exact weights at 0.75, at 21 s an image, because one image of six steps did not pay for the change of weights. Now the choice counts a quarter of that cost ([performance.md](performance.md#how-the-planner-chooses)). Checked on the VAST with a new prompt each time: 25.9 s in exact mode, then 19.6 s in performance mode with the change, then 10.9 s. On the laptop, each from 60 °C: 26.6 s, then 20.0 s with the change, then 14.1 and 13.9 s. At low strength, where ConvRot saves little, the mode may still keep the exact weights.
+- image to image in performance mode: 0.3 to 1.8 s less. With the input image already encoded, 12.5 s became 10.8, and a new prompt on it 14.0 became 12.8 (the mean of two);
+- image to image in exact mode: from 1 s less to 1.2 more;
+- text to image: no clear gain. In performance mode at 4 / 6 GiB, 17.2 and 16.5 s became 17.2 and 15.8; in exact mode at 5.5 / 8, 34.2 and 28.9 became 33.9 and 29.8.
+
+2048² at 0.6 took 66 s in performance mode (one image, its first, before those changes and before the starting temperature was controlled); the original was not run at that size, so its pixels are not compared here.
+
+From the page, before those changes, at its own budget (4 GiB of VRAM, 7.5 of RAM), 1024² at 0.75 took 31.9 s in exact mode (the server's first image, 27 planned), and 14.4 s in performance mode with a new prompt each time.
+
+That check found a fault of the planner: after an exact image, the performance mode stayed on the exact weights at 0.75, at 21 s an image, because one image of six steps did not pay for the change of weights. Now the choice counts a quarter of that cost ([performance.md](performance.md#how-the-planner-chooses)). Checked on the VAST with a new prompt each time: 25.9 s in exact mode, then 19.6 s in performance mode with the change, then 10.9 s. On the laptop, each from 60 °C: 26.8 s, then 19.0 s with the change, then 12.9 and 12.6 s. At low strength, where ConvRot saves little, the mode may still keep the exact weights.

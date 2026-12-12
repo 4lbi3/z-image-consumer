@@ -1,6 +1,6 @@
 [project]
 name = "z-image-consumer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Z-Image-Turbo on consumer GPUs (6 GB VRAM) with lossless weight streaming"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -19,13 +19,13 @@
   "exact": true,
   "pixels_sha256": "4dc9f392c3c5a37fd64036ff4922485e9bf6d676f0b8d1a39a9e081a9adbbf5e",
   "seconds": {
-   "load": 0.72,
-   "encode": 5.24,
-   "denoise": 18.81,
-   "decode": 1.19,
-   "total": 26.47
+   "load": 0.7,
+   "encode": 4.45,
+   "denoise": 19.86,
+   "decode": 1.14,
+   "total": 26.64
   },
-  "predicted_seconds": 29.93,
+  "predicted_seconds": 29.91,
   "memory": {
    "gpu_peak_GiB": 3.76,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
@@ -33,16 +33,16 @@
    "torch_max_allocated_GiB": 3.67,
    "torch_max_reserved_GiB": 3.76,
    "ram_cache_GiB": 5.07,
-   "process_rss_GiB": 7.24,
-   "process_rss_peak_GiB": 7.24,
+   "process_rss_GiB": 7.25,
+   "process_rss_peak_GiB": 7.25,
    "process_rss_start_GiB": 1.16,
    "process_private_peak_GiB": 6.51,
    "rss_metric": "working set"
   },
   "steps": 6,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:19:00",
-  "wall_seconds": 26.62,
+  "created": "2026-12-12T16:26:30",
+  "wall_seconds": 26.83,
   "gpu_celsius": [
    60,
    77
@@ -69,32 +69,32 @@
   "pixels_sha256": "dfab5956501aea0f739ef02301c66295f152e10d08035d417ab4a793a7fcf9cc",
   "seconds": {
    "load": 0.69,
-   "encode": 5.5,
-   "denoise": 8.91,
+   "encode": 4.28,
+   "denoise": 9.78,
    "decode": 1.27,
-   "total": 19.66
+   "total": 18.69
   },
-  "predicted_seconds": 22.47,
+  "predicted_seconds": 22.42,
   "memory": {
    "gpu_peak_GiB": 3.74,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.61,
    "torch_max_reserved_GiB": 3.74,
-   "ram_cache_GiB": 5.02,
-   "process_rss_GiB": 7.12,
-   "process_rss_peak_GiB": 7.12,
-   "process_rss_start_GiB": 1.64,
+   "ram_cache_GiB": 4.85,
+   "process_rss_GiB": 7.05,
+   "process_rss_peak_GiB": 7.05,
+   "process_rss_start_GiB": 1.78,
    "process_private_peak_GiB": 6.66,
    "rss_metric": "working set"
   },
   "steps": 6,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:19:36",
-  "wall_seconds": 19.95,
+  "created": "2026-12-12T16:27:07",
+  "wall_seconds": 18.97,
   "gpu_celsius": [
    60,
-   72
+   71
   ]
  },
  "switch-2": {
@@ -118,32 +118,32 @@
   "pixels_sha256": "019b96ae9439dbf725f2b46bb5e5db6433ab0e479b14fa8cd1a74e93611db5d7",
   "seconds": {
    "load": 0.0,
-   "encode": 3.38,
-   "denoise": 8.33,
-   "decode": 1.19,
-   "total": 13.94
+   "encode": 1.75,
+   "denoise": 8.92,
+   "decode": 1.2,
+   "total": 12.72
   },
-  "predicted_seconds": 15.48,
+  "predicted_seconds": 14.58,
   "memory": {
    "gpu_peak_GiB": 3.74,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.61,
    "torch_max_reserved_GiB": 3.74,
-   "ram_cache_GiB": 5.02,
-   "process_rss_GiB": 7.21,
-   "process_rss_peak_GiB": 7.27,
-   "process_rss_start_GiB": 7.25,
+   "ram_cache_GiB": 4.85,
+   "process_rss_GiB": 7.16,
+   "process_rss_peak_GiB": 7.23,
+   "process_rss_start_GiB": 7.22,
    "process_private_peak_GiB": 6.72,
    "rss_metric": "working set"
   },
   "steps": 6,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:20:05",
-  "wall_seconds": 14.09,
+  "created": "2026-12-12T16:27:34",
+  "wall_seconds": 12.89,
   "gpu_celsius": [
    60,
-   71
+   75
   ]
  },
  "switch-3": {
@@ -167,32 +167,32 @@
   "pixels_sha256": "536f71f2e6bf3cf957f13430c804b85514f038baa7ea86805e40117b11736a2c",
   "seconds": {
    "load": 0.0,
-   "encode": 3.38,
-   "denoise": 8.34,
+   "encode": 1.69,
+   "denoise": 8.81,
    "decode": 1.19,
-   "total": 13.77
+   "total": 12.5
   },
-  "predicted_seconds": 15.48,
+  "predicted_seconds": 14.58,
   "memory": {
    "gpu_peak_GiB": 3.74,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.61,
    "torch_max_reserved_GiB": 3.74,
-   "ram_cache_GiB": 5.02,
-   "process_rss_GiB": 7.2,
-   "process_rss_peak_GiB": 7.28,
-   "process_rss_start_GiB": 7.25,
-   "process_private_peak_GiB": 6.72,
+   "ram_cache_GiB": 4.85,
+   "process_rss_GiB": 7.17,
+   "process_rss_peak_GiB": 7.24,
+   "process_rss_start_GiB": 7.22,
+   "process_private_peak_GiB": 6.71,
    "rss_metric": "working set"
   },
   "steps": 6,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:21:04",
-  "wall_seconds": 13.91,
+  "created": "2026-12-12T16:28:05",
+  "wall_seconds": 12.64,
   "gpu_celsius": [
    60,
-   72
+   75
   ]
  },
  "t2i-performance-1": {
@@ -217,32 +217,32 @@
   "pixels_sha256": "45db92194e9a0281143d08ef7df8d18e0737aa00fe506966c5cc982d3467b499",
   "seconds": {
    "load": 0.0,
-   "encode": 3.39,
-   "denoise": 10.84,
+   "encode": 3.08,
+   "denoise": 11.38,
    "decode": 1.05,
    "total": 17.01
   },
-  "predicted_seconds": 18.76,
+  "predicted_seconds": 19.04,
   "memory": {
    "gpu_peak_GiB": 2.36,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 2.1,
    "torch_max_reserved_GiB": 2.36,
-   "ram_cache_GiB": 3.05,
-   "process_rss_GiB": 5.16,
-   "process_rss_peak_GiB": 5.21,
-   "process_rss_start_GiB": 4.24,
-   "process_private_peak_GiB": 5.31,
+   "ram_cache_GiB": 2.86,
+   "process_rss_GiB": 5.19,
+   "process_rss_peak_GiB": 5.19,
+   "process_rss_start_GiB": 4.01,
+   "process_private_peak_GiB": 5.3,
    "rss_metric": "working set"
   },
   "steps": 8,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:21:56",
-  "wall_seconds": 17.16,
+  "created": "2026-12-12T16:28:39",
+  "wall_seconds": 17.17,
   "gpu_celsius": [
    60,
-   69
+   72
   ]
  },
  "t2i-performance-2": {
@@ -267,32 +267,32 @@
   "pixels_sha256": "1fc6798ebf4d429e2bd3bc9f1a148977c44ec6bee22a7d4794b053fba79b7c9f",
   "seconds": {
    "load": 0.0,
-   "encode": 3.42,
-   "denoise": 10.48,
-   "decode": 1.06,
-   "total": 16.34
+   "encode": 3.06,
+   "denoise": 10.55,
+   "decode": 1.05,
+   "total": 15.64
   },
-  "predicted_seconds": 17.8,
+  "predicted_seconds": 17.85,
   "memory": {
    "gpu_peak_GiB": 2.36,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 2.1,
    "torch_max_reserved_GiB": 2.36,
-   "ram_cache_GiB": 3.05,
-   "process_rss_GiB": 5.25,
-   "process_rss_peak_GiB": 5.29,
-   "process_rss_start_GiB": 5.27,
+   "ram_cache_GiB": 2.86,
+   "process_rss_GiB": 5.17,
+   "process_rss_peak_GiB": 5.24,
+   "process_rss_start_GiB": 5.24,
    "process_private_peak_GiB": 5.3,
    "rss_metric": "working set"
   },
   "steps": 8,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:22:27",
-  "wall_seconds": 16.52,
+  "created": "2026-12-12T16:29:20",
+  "wall_seconds": 15.78,
   "gpu_celsius": [
    60,
-   72
+   75
   ]
  },
  "t2i-exact-hanfu": {
@@ -313,33 +313,33 @@
   "exact": true,
   "pixels_sha256": "1f2f553fe7cf69128a5dd052f19d19cbc65e2040adac5d201efe77f14222778a",
   "seconds": {
-   "load": 0.72,
-   "encode": 4.61,
-   "denoise": 25.56,
-   "decode": 1.19,
-   "total": 34.02
+   "load": 0.69,
+   "encode": 3.67,
+   "denoise": 26.69,
+   "decode": 1.11,
+   "total": 33.75
   },
-  "predicted_seconds": 37.88,
+  "predicted_seconds": 37.81,
   "memory": {
    "gpu_peak_GiB": 3.79,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.68,
    "torch_max_reserved_GiB": 3.79,
-   "ram_cache_GiB": 4.88,
-   "process_rss_GiB": 7.01,
-   "process_rss_peak_GiB": 7.05,
-   "process_rss_start_GiB": 1.73,
+   "ram_cache_GiB": 4.73,
+   "process_rss_GiB": 7.11,
+   "process_rss_peak_GiB": 7.13,
+   "process_rss_start_GiB": 1.87,
    "process_private_peak_GiB": 6.78,
    "rss_metric": "working set"
   },
   "steps": 8,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:23:47",
-  "wall_seconds": 34.17,
+  "created": "2026-12-12T16:30:39",
+  "wall_seconds": 33.91,
   "gpu_celsius": [
-   59,
-   78
+   60,
+   75
   ],
   "same_as_hanfu-1024-s42": true
  },
@@ -362,29 +362,29 @@
   "pixels_sha256": "99471412e827d717ac2552d8acd213ae590990319610ec42bca4c1309b8313cc",
   "seconds": {
    "load": 0.0,
-   "encode": 2.41,
-   "denoise": 24.75,
-   "decode": 1.11,
-   "total": 28.88
+   "encode": 2.36,
+   "denoise": 25.8,
+   "decode": 1.02,
+   "total": 29.78
   },
-  "predicted_seconds": 30.14,
+  "predicted_seconds": 30.13,
   "memory": {
    "gpu_peak_GiB": 3.76,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.67,
    "torch_max_reserved_GiB": 3.76,
-   "ram_cache_GiB": 4.88,
+   "ram_cache_GiB": 4.73,
    "process_rss_GiB": 7.15,
-   "process_rss_peak_GiB": 7.19,
-   "process_rss_start_GiB": 7.19,
-   "process_private_peak_GiB": 6.79,
+   "process_rss_peak_GiB": 7.17,
+   "process_rss_start_GiB": 7.17,
+   "process_private_peak_GiB": 6.57,
    "rss_metric": "working set"
   },
   "steps": 8,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T13:24:34",
-  "wall_seconds": 28.88,
+  "created": "2026-12-12T16:31:34",
+  "wall_seconds": 29.78,
   "gpu_celsius": [
    60,
    78

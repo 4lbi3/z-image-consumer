@@ -21,7 +21,7 @@
 
 **Everything can be checked.** Every PNG records its request, what ran, the time and the SHA-256 of its pixels, to compare with a run of the original. The figures below come with their measurements and logs in [docs/evidence](docs/evidence/).
 
-> Version 0.2.0, December 2026: ConvRot's int8 transformer and the step cache make the performance mode about twice as fast as 0.1.0's, a model manager downloads per mode, and lossless DF11 weights and groups of images (command line) join the exact mode. What changed: [release notes](docs/release-notes-0.2.0.md); what it does not do yet: [known limits](docs/release-notes-0.2.0.md#known-limits).
+> Version 0.3.0, December 2026: **image to image**, in both modes. Start from an image of yours and choose how much may change; the exact mode gives the bits of diffusers' own image to image pipeline ([docs](docs/img2img.md)). What changed: [release notes](docs/release-notes-0.3.0.md) ([0.2.0](docs/release-notes-0.2.0.md)); what it does not do yet: [known limits](docs/release-notes-0.3.0.md#known-limits).
 
 ## Highlights, in detail
 
@@ -32,6 +32,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
   - a 1024² image takes about 15 s on the laptop with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact, and 12–13 s on a desktop RTX 3060. In a long run on the laptop it slowed to about 19 s, a slowdown not yet isolated that fits a hot GPU's lower clocks;
   - the image stays a close variant of the exact one: 27.0 dB on average over 14 images at 1024² on the laptop, at 15.5 s each (median); 25.5 dB over an earlier set of 8, where FP8 weights get 23.7 dB ([performance](docs/performance.md#beside-convrot));
   - one compiled graph serves every size and every prompt up to 512 tokens. It is compiled once, while the performance mode installs (about 47 s on the laptop); after that no image compiles. The server warms it up as it starts (about 4 s), so the first image takes 18.0 s against 15.1 s for the next ones ([warm-up](docs/evidence/warm-up/README.md)).
+- **Image to image.** Start from a photo or from a result, and choose how much may change. In exact mode, 4 of 4 images on the laptop are diffusers' own image to image pipeline's bit for bit. At 1024², with 6 of the 8 steps, a new prompt on the same image takes about 13 s on the laptop in performance mode; in exact mode an image takes about 20 s once its prompt is encoded. Both with 5.5 GiB of VRAM and 8 of RAM ([image to image](docs/img2img.md)).
 - **You set the budget; the planner keeps to it.** Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks ([budget](docs/budget.md)):
   - **time:** how close it comes depends on the run ([performance](docs/performance.md#how-close-the-planned-time-comes)). With prompts of 15 to 500 tokens, warm images took a median 4% less than planned on the VAST (58 images) and 18% more on the laptop (41 images, in runs that slowed down as they went);
   - **RAM:** every image of the sequences measured after the release's held-memory changes (the laptop and the VAST at 5.5 / 8 and 4 / 6 GiB, the server's four 1024² images at 4 / 6) peaked within its budget, as the process's working set on Windows ([what the figures measure](docs/performance.md#host-ram-what-the-figures-measure), [ram-peak](docs/evidence/ram-peak/README.md)).
@@ -179,6 +180,7 @@ uv run python -m zimage_consumer serve --open
 The page opens at http://127.0.0.1:7860 (`--port` for another), and only this computer can
 reach it. In the page:
 - write a prompt, choose the mode and the size;
+- to start from an image, press **Start from an image…**, or drop or paste one, and set how much may change;
 - check the estimated time above **Generate**: the planner's, before anything runs;
 - press **Generate** (or Ctrl+Enter).
 
@@ -224,6 +226,7 @@ calibrated profile ([docs/ui.md](docs/ui.md#looking-at-the-page-without-a-gpu)).
 uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn"
 uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 1344x768 --seed 1 2 3 --vram 4 --ram 8
 uv run python -m zimage_consumer generate --prompt-file prompt.txt --mode performance
+uv run python -m zimage_consumer generate "a fox in fresh snow at night" --image photo.jpg --strength 0.75
 uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --size 2048x2048 --plan-only
 ```
 
@@ -235,6 +238,7 @@ uv run python -m zimage_consumer generate "a red fox in fresh snow at dawn" --si
 | `--mode` | `exact` (default) or `performance` |
 | `--plan-only` | Print the plan (configuration, memory, time) and stop |
 | `--prompt-file` | Read the prompt from a UTF-8 file. Use it for prompts in non-Latin scripts on Windows |
+| `--image`, `--strength` | Image to image: start from this image; the strength, above 0 and at most 1, is how much may change (0.75 if not given) |
 
 The PNGs go to `outputs/`. Each PNG records its request, the profile that ran and the SHA-256 of its pixels. If a request does not fit the budgets, the program says what it needs. More in [docs/ui.md](docs/ui.md).
 
@@ -382,7 +386,7 @@ uv run python tools/ui_screenshots.py --outputs outputs
 | [docs/exact.md](docs/exact.md) | Exact mode under every budget |
 | [docs/budget.md](docs/budget.md) | VRAM/RAM budget planner and time model |
 | [docs/decode.md](docs/decode.md) | The planned exact VAE decode |
-| [docs/img2img.md](docs/img2img.md) | Image to image (0.3, in progress) |
+| [docs/img2img.md](docs/img2img.md) | Image to image: how it works, its times and its checks against the original |
 | [docs/compression.md](docs/compression.md) | Compressed weights, decoded on the GPU into the same bytes (DF11, exact) |
 | [docs/performance.md](docs/performance.md) | Performance mode: ConvRot's int8 transformer run through `torch.compile`, the step cache, FP8 weights and the tiled decode, chosen by the planner |
 | [docs/ui.md](docs/ui.md) | Command line and web UI |
@@ -405,7 +409,7 @@ uv run python tools/ui_screenshots.py --outputs outputs
 3. Performance mode: **done**.
 4. User interface, local reference on the laptop, release 0.1.0: **done**.
 5. Release 0.2.0: streaming slots chosen by the planner, groups of images, DF11 lossless weights, ConvRot's int8 transformer, the step cache and the model manager: **done** ([release notes](docs/release-notes-0.2.0.md)).
-6. Release 0.3.0: image to image: **in progress** on `experimental` ([docs/img2img.md](docs/img2img.md)).
+6. Release 0.3.0: image to image: **done** ([release notes](docs/release-notes-0.3.0.md), [docs/img2img.md](docs/img2img.md)).
 
 On `main`, 0.2.0 is one commit. Its full history, with the reasons for its choices commit by commit, is in the branch [`archive/0.2`](https://github.com/4lbi3/z-image-consumer/tree/archive/0.2).
 

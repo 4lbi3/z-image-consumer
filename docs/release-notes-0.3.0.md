@@ -5,8 +5,8 @@ December 2026. What changed since [0.2.0](release-notes-0.2.0.md). No new downlo
 ## What is new
 
 - **Image to image.** The result starts from an image of yours instead of pure noise, and a strength says how much may change. On the page: *Start from an image…*, drop or paste one, or *Start from this image* under a result. On the command line: `generate "…" --image photo.jpg --strength 0.75`. The reference is diffusers' `ZImageImg2ImgPipeline`, and the exact mode gives its bits on the same GPU ([img2img.md](img2img.md)).
-- **Faster at every VRAM budget, text to image too.** The blocks that stay in VRAM now arrive during the first step, while the GPU computes, instead of before it. A larger VRAM budget could make an image slower; it no longer does on the machine where it was measured ([numbers](img2img.md#more-vram-was-slower)).
-- **An input image is encoded once.** Its encoding is kept in RAM for the last four images, so another prompt, seed or strength on the same image skips the encoder: the same bits, 0.34 s less at 1024² and 2.2 s at 2048².
+- **More VRAM no longer makes an image slower** (the exact mode takes the same time within 1%). The blocks that stay in VRAM now arrive during the first step, while the GPU computes, instead of before it. On a desktop RTX 3060 it is faster at every budget from 3 to 5.5 GiB, text to image too: at 5.5 GiB, 1.4 s less in performance mode and 0.8 in exact mode ([numbers](img2img.md#more-vram-was-slower)). On the laptop text to image takes about the same as before ([numbers](img2img.md#on-the-laptop)).
+- **An input image is encoded once.** Its encoding is kept in RAM for the last four images, so another prompt, seed or strength on the same image skips the encoder: the same bits, 0.34 s less at 1024² and 2.2 s at 2048² on the desktop card. On the laptop the first image on an input takes 14.5 s at 1024² and strength 0.5, and a new prompt on it 12.8 s at strength 0.75, in performance mode at 5.5 GiB of VRAM and 8 of RAM.
 
 ## What changed in the performance mode
 
