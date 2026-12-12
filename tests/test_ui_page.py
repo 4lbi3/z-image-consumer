@@ -153,7 +153,7 @@ class Submission(unittest.TestCase):
     it touches anything. Read from the script's text here; run by Node in ``PageScript``."""
 
     def test_one_rule_for_both_ways(self):
-        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;",
+        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && imageAsked === null;",
                       function("planCurrent"))
         self.assertIn("return planCurrent() && plan.ok;", function("canGenerate"))
         self.assertRegex(function("generate"),
@@ -376,6 +376,37 @@ class PageScript(unittest.TestCase):
                 if case["newSeed"]:  # a new seed for each image
                     seeds = [p["seed"] for p in case["posts"]]
                     self.assertEqual(len(set(seeds)), len(seeds), seeds)
+
+    def test_generate_waits_for_the_input_image_chosen_last(self):
+        # External review of 0.3.0, P1-1: a photo picked and Generate pressed at once sent the
+        # image before it, an older upload that ended last replaced the newer one, and the
+        # start's check of a lost image removed one just chosen. P2-2: "Use these settings" of a
+        # result made from A kept B. Every way the input image changes (IMAGE_ROWS) x the order
+        # of the answers x both ways of generating, tried at every step: every request sent is
+        # the one the plan on screen answered, of the image chosen last, or none is sent.
+        seen = self.scenario("images")
+        self.assertEqual(len(seen["cases"]), 3 * len(seen["wants"]))
+        for case in seen["cases"]:
+            want = dict(seen["wants"][case["row"]])
+            none = want.pop("none")
+            with self.subTest(row=case["row"], timing=case["timing"]):
+                for post in case["during"] + case["sent"]:
+                    self.assertEqual(post["wrong"], [], post)
+                self.assertEqual(case["button"], seen["buttons"][case["row"]])
+                if not want.pop("sent", True):
+                    self.assertEqual(case["sent"], [])
+                    self.assertIn("started from an", case["estimate"])
+                    continue
+                self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"], case["steps"])
+                for post in case["sent"]:
+                    self.assertEqual({key: post.get(key) for key in want}, want)
+                    self.assertEqual([key for key in none if key in post], [])
+        toasts = {case["row"]: case["toast"] for case in seen["cases"]}
+        self.assertEqual(toasts["an upload that fails"], "cannot read the input image")
+        self.assertIn("64 MB", toasts["a file too large"])
+        self.assertIn("no longer on the server", toasts["an image the server lost"])
+        # A button about the image only when the image is why the settings were refused.
+        self.assertEqual(seen["other"], {"estimate": "no answer", "button": False})
 
     def test_generate_does_not_wait_for_the_comparison(self):
         # External review 7, P2-11: the rule covers what can change the request or its

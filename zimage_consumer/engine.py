@@ -1138,6 +1138,8 @@ class Engine:
         request.check()
         if request.from_image and request.image is None:
             raise ValueError("the request's input image is missing")
+        if request.image is not None:  # a copy: whatever the caller does with its own meanwhile, one image runs and is recorded
+            request = replace(request, image=request.image.copy()).check()
         progress = progress or (lambda event: None)
         with self.lock:
             self.busy = True

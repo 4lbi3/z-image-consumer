@@ -198,6 +198,24 @@ class ConvRotPlanning(Base):
         self.assertIn(f"compile {round(self.machine.compile_s + self.machine.compile_start_s)}", text)
 
 
+class Dominance(unittest.TestCase):
+    def test_only_the_same_decode_and_steps_are_compared(self):
+        # External review of 0.3.0, P2-5: FP8 in both with every step and the full decode was
+        # dropped for a ConvRot candidate that was faster by its tiles or its skipped step.
+        def candidate(dit, total, decode="exact", steps=()):
+            return {"profile": {"dit": dit, "text": "fp8", "decode": decode, "step_cache": list(steps)},
+                    "seconds": {"total": total}}
+        fp8 = candidate("fp8", 10.0)
+        for faster, dropped in ((candidate("convrot", 9.0), True), (candidate("convrot", 11.0), False),
+                                (candidate("convrot", 9.0, "tiles"), False), (candidate("convrot", 9.0, steps=(7,)), False),
+                                (candidate("bf16", 9.0), False)):
+            with self.subTest(faster=faster):
+                self.assertEqual(budget._without_dominated([fp8, faster]), [faster] if dropped else [fp8, faster])
+        tiled = candidate("fp8", 10.0, "tiles", (7,))
+        same = candidate("convrot", 9.0, "tiles", (7,))
+        self.assertEqual(budget._without_dominated([fp8, tiled, same]), [fp8, same])
+
+
 class Groups(Base):
     def test_a_group_never_has_the_step_cache(self):
         result = self.plan(images=2, compiled=budget.compile_keys(1024, 1024))

@@ -37,6 +37,7 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this._text = ""; this.children = []; this.append(...nodes); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   querySelector(selector) {
     const name = selector.replace(/^\./, "");
     return this.children.find((c) => typeof c !== "string" && c.classList.contains(name)) || null;
@@ -48,6 +49,7 @@ class Element {
 // One page: its elements, storage, server and script, made again by load().
 let elements, storage, session, documentListeners, windowListeners, context, events;
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
+let lostImages, deaf, uploads;  // the input images the server no longer has; see fetch; the ids asked for
 let refuseWrites = false;  // the browser refuses every write to its storage (full, or blocked)
 
 function newPage() {
@@ -70,7 +72,8 @@ function newPage() {
   }
   documentListeners = {};
   storage = new Map(); session = new Map();
-  held = { plan: false, defaults: false, compare: false, info: false };
+  held = { plan: false, defaults: false, compare: false, info: false, image: false, check: false };
+  lostImages = new Set(); deaf = false; uploads = [];
   pending = [];  // [{kind, body, release}] held answers, oldest first
   posts = [];  // the bodies of /api/generate, with how they were sent and what was wrong
   requests = [];  // every /api/plan body of the page's own plans
@@ -96,7 +99,7 @@ function newPage() {
   // The page's timers run FAST times faster, the harness's waits too (settle): their order is
   // the same, the tables take a fifth of the time.
   context = vm.createContext({
-    document, localStorage, sessionStorage, fetch, EventSource, console, performance,
+    document, localStorage, sessionStorage, fetch, EventSource, console, performance, Blob, AbortController,
     setTimeout: (fn, ms, ...args) => setTimeout(fn, (ms || 0) / FAST, ...args), clearTimeout,
     setInterval: (fn, ms, ...args) => setInterval(fn, (ms || 0) / FAST, ...args), clearInterval,
     navigator: {}, location: { reload() { reloaded++; } },
@@ -105,7 +108,7 @@ function newPage() {
 }
 
 // ---- the fake server -------------------------------------------------------------------
-const INPUTS = ["prompt", "width", "height", "mode", "vram_gib", "ram_gib"];
+const INPUTS = ["prompt", "width", "height", "mode", "vram_gib", "ram_gib", "image", "strength", "made_from"];
 
 // What is wrong with sending `body` now: Generate's rule, checked from outside the page. The
 // plan on screen must answer exactly these inputs, fit, and nothing that can change the
@@ -114,16 +117,17 @@ const INPUTS = ["prompt", "width", "height", "mode", "vram_gib", "ram_gib"];
 function wrong(body) {
   const shown = run("plan");
   const problems = [];
-  const own = pending.filter((p) => p.kind !== "compare");
+  const own = pending.filter((p) => !["compare", "check"].includes(p.kind) && !(p.signal && p.signal.aborted));
   if (own.length) problems.push(`${own.length} answer(s) still on their way`);
   const timer = run("planTimer");  // Node's own record of the timer: fired or cleared, it is destroyed
   if (timer && !timer._destroyed) problems.push("a plan still to be asked");
   if (!shown) problems.push("no plan");
   else {
     if (!shown.ok) problems.push("the plan refused it");
-    for (const k of INPUTS) if (shown.asked[k] !== body[k]) problems.push(`${k}: sent ${body[k]}, planned ${shown.asked[k]}`);
+    for (const k of INPUTS) if (String(shown.asked[k]) !== String(body[k])) problems.push(`${k}: sent ${body[k]}, planned ${shown.asked[k]}`);
   }
   for (const [key, value] of Object.entries(typed)) {
+    if (key === "strength" && !body.image) continue;  // not sent without an image
     if (value === INVALID) problems.push(`${key}: sent ${body[key]}, while the ${key} typed is not valid`);
     else if (body[key] !== value) problems.push(`${key}: sent ${body[key]}, typed ${value}`);
   }
@@ -142,9 +146,45 @@ function typedValue(id, text) {
 }
 
 function respond(data) { return { ok: true, statusText: "OK", json: async () => data }; }
-function failure(error) { return { ok: false, statusText: "Error", json: async () => ({ error }) }; }
+function failure(error, more = {}) { return { ok: false, statusText: "Error", json: async () => ({ error, ...more }) }; }
+
+// The input images: a file the user picks has the name of the image it is, which is also the id
+// the server gives it; its pixels' digest, as a result's metadata has it, is `sha NAME`.
+function picture(name, width = 512, height = 768, size = 1000) {
+  const file = new Blob([name], { type: "image/png" });
+  return Object.defineProperties(file, { answer: { value: { image: name, width, height } }, size: { value: size } });
+}
+// What the server says of `made_from` before it plans (server.App._check_source).
+function otherSource(body) {
+  if (body.made_from && body.made_from[0] !== `sha ${body.image}`)
+    return failure(body.image ? "started from another image" : "started from an image", { other_source: true });
+  return body.image && lostImages.has(body.image) ? failure("the input image is no longer on the server", { other_source: false }) : null;
+}
 function fetch(path, options = {}) {
-  const body = options.body ? JSON.parse(options.body) : undefined;
+  const file = options.body instanceof Blob;
+  if (options.body && options.headers["Content-Type"] !== (file ? "application/octet-stream" : "application/json"))
+    return Promise.reject(new Error(`${path}: sent as ${options.headers["Content-Type"]}`));
+  const body = file ? options.body : options.body ? JSON.parse(options.body) : undefined;
+  if (path === "/api/image") {
+    const answer = file ? body.answer : { image: body.file, width: 1024, height: 1024 };
+    uploads.push(answer.image);
+    if (!held.image) return Promise.resolve(respond(answer));
+    // Aborted, a request fails at once; `deaf`: its answer was already on its way, and comes.
+    return new Promise((resolve, reject) => {
+      const waiting = { kind: "image", body, signal: options.signal,
+                        release: (error) => resolve(error ? failure(error) : respond(answer)) };
+      pending.push(waiting);
+      if (!deaf) options.signal.addEventListener("abort", () => {
+        if (pending.includes(waiting)) pending.splice(pending.indexOf(waiting), 1);
+        reject(new Error("aborted"));
+      });
+    });
+  }
+  if (path.startsWith("/api/image/")) {  // does the server still have it?
+    const answer = { ok: !lostImages.has(path.slice("/api/image/".length)) };
+    if (!held.check) return Promise.resolve(answer);
+    return new Promise((resolve) => pending.push({ kind: "check", release: () => resolve(answer) }));
+  }
   if (path === "/api/info") {
     if (!held.info) return Promise.resolve(respond(serverInfo));
     return new Promise((resolve) => pending.push({ kind: "info", body, release: () => resolve(respond(serverInfo)) }));
@@ -166,7 +206,7 @@ function fetch(path, options = {}) {
     if (kind === "plan") requests.push(body);
     if (kind === "defaults") reads++;
     const free = { ...defaults };  // the free memory when it was asked
-    const answer = () => respond(kind === "defaults" ? free : { ...planFor(body), asked: body });
+    const answer = () => kind === "defaults" ? respond(free) : otherSource(body) || respond({ ...planFor(body), asked: body });
     if (!held[kind]) return Promise.resolve(answer());
     // release(error): the answer fails with that error.
     return new Promise((resolve) => pending.push({ kind, body, release: (error) => resolve(error ? failure(error) : answer()) }));
@@ -221,9 +261,29 @@ const page = {
   restore() {
     const button = find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Use these settings");
     const r = historyItems.find((h) => h.file === run("selected")).metadata.request;
-    typed = { prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram_gib: r.vram_gib, ram_gib: r.ram_gib };
+    const image = r.image_sha256 ? { image: run("settings.image") ?? undefined, strength: r.strength } : { image: undefined };
+    typed = { ...image, prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram_gib: r.vram_gib, ram_gib: r.ram_gib };
     button.onclick();
   },
+  // An input image: picked, pasted or dropped, a result taken as one, removed. The size follows it.
+  choose(file, how = "pick") {
+    if (file.size <= 64 * 2 ** 20) { typed.image = file.answer.image; delete typed.width; delete typed.height; }
+    if (how === "pick") {
+      let input = null;
+      const document = run("document"), create = document.createElement;
+      document.createElement = (tag) => { const node = create(tag); if (tag === "input") { input = node; node.click = () => {}; } return node; };
+      elements.get("pickImage").onclick();
+      document.createElement = create;
+      input.files = [file]; input.onchange();
+    } else if (how === "paste") for (const fn of documentListeners.paste) fn({ clipboardData: { files: [file] }, preventDefault() {} });
+    else for (const fn of documentListeners.drop) fn({ dataTransfer: { files: [file] }, preventDefault() {} });
+  },
+  startFrom() {
+    typed.image = run("selected"); delete typed.width; delete typed.height;
+    find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Start from this image").onclick();
+  },
+  remove() { typed.image = undefined; elements.get("dropImage").onclick(); },
+  get estimateButton() { return find(elements.get("estimate"), (n) => n.tagName === "button"); },
   // A browser sends no click to a disabled button: Ctrl+Enter has only generate()'s own guard.
   click() { way = "button"; const b = elements.get("generate"); if (!b.disabled) b.onclick(); },
   ctrlEnter() { way = "keys"; for (const fn of documentListeners.keydown || []) fn({ key: "Enter", ctrlKey: true, metaKey: false, preventDefault() {} }); },
@@ -388,6 +448,110 @@ const INPUT_ROWS = [
   { name: "the VRAM slider while Balanced reads the free memory", start: CUSTOM,
     act: () => { page.preset("balanced"); page.slide("vram", "2.5"); }, want: { vram_gib: 2.5, ram_gib: 4, preset: "custom" } },
 ];
+
+// The input image (external review of 0.3.0, P1-1 and P2-2): whatever is chosen, removed or put
+// back while one is loading, Generate sends nothing but what the plan on screen answered for
+// the last choice. `start`: the settings saved; `shots`: the history; `act`: what the user
+// does, `tick()` letting every answer held so far in; `fail`: the uploads that fail; `want`:
+// the request sent at the end, or none (sent: false); `button`: the one offered instead.
+const WITH_A = { ...CUSTOM, image: "A", strength: 4 };
+const OF_A = { ...FOX, width: 640, height: 512, image_sha256: "sha A", strength: 0.25 };  // a result made from A
+const FROM_A = ["sha A", 640, 512];
+const IMAGE_ROWS = [
+  { name: "another image", start: WITH_A, act: () => page.choose(picture("B")),
+    want: { image: "B", width: 512, height: 768, strength: 0.5 } },
+  { name: "the first image", start: CUSTOM, act: () => page.choose(picture("B")), want: { image: "B", width: 512, height: 768 } },
+  { name: "an image pasted", start: WITH_A, act: () => page.choose(picture("B"), "paste"), want: { image: "B" } },
+  { name: "an image dropped", start: WITH_A, act: () => page.choose(picture("B"), "drop"), want: { image: "B" } },
+  { name: "a result as the input", start: WITH_A, shots: [shot(LIGHTHOUSE)], act: () => page.startFrom(), want: { image: "zic-1.png" } },
+  { name: "two images, their uploads crossed", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.choose(picture("C", 256, 256)); }, want: { image: "C", width: 256, height: 256 } },
+  { name: "the same image twice", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.choose(picture("B")); }, want: { image: "B", width: 512, height: 768 } },
+  { name: "removed while another loads", start: WITH_A, act: () => { page.choose(picture("B")); page.remove(); }, want: { image: undefined } },
+  { name: "an upload that fails", start: WITH_A, fail: ["B"],
+    act: () => page.choose(picture("B")), want: { image: "A", width: 1024, height: 1024 } },
+  { name: "a failed upload, then another", start: WITH_A, fail: ["B"],
+    act: async (tick) => { page.choose(picture("B")); await tick(); page.choose(picture("C")); }, want: { image: "C" } },
+  { name: "a file too large", start: WITH_A, act: () => page.choose(picture("B", 512, 768, 65 * 2 ** 20)), want: { image: "A" } },
+  { name: "a width typed while it loads", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.fill("width", "768"); page.leave("width"); }, want: { image: "B", width: 768, height: 1024 } },
+  { name: "a width typed while it loads, its field not left", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.fill("width", "768"); }, want: { image: "B", width: 768, height: 1024 } },
+  { name: "the prompt typed while it loads", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.type("a grey wolf at dusk"); }, want: { image: "B", prompt: "a grey wolf at dusk" } },
+  { name: "a text result's settings while it loads", start: WITH_A, shots: [shot(LIGHTHOUSE)],
+    act: () => { page.choose(picture("B")); page.restore(); }, want: { ...LIGHTHOUSE, image: undefined } },
+  { name: "the settings of a result from the image on screen, while another loads", start: WITH_A, shots: [shot(OF_A)],
+    act: () => { page.choose(picture("B")); page.restore(); }, want: { image: "A", made_from: FROM_A, width: 640, height: 512, strength: 0.25 } },
+  { name: "the settings of a result from the image on screen", start: WITH_A, shots: [shot(OF_A)], act: () => page.restore(),
+    want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
+  { name: "the settings of a result from another image", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: () => page.restore(), want: { sent: false }, button: "Use the image chosen" },
+  { name: "the settings of a result from an image, with none", start: CUSTOM, shots: [shot(OF_A)],
+    act: () => page.restore(), want: { sent: false }, button: "Go on without an image" },
+  { name: "then that image chosen", start: CUSTOM, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.choose(picture("A")); },
+    want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
+  { name: "then that image chosen at once, before the refusal", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: () => { page.restore(); page.choose(picture("A")); }, want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
+  { name: "then a third image chosen", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.choose(picture("C")); }, want: { sent: false }, button: "Use the image chosen" },
+  { name: "then the user goes on with the image chosen", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.estimateButton.onclick(); }, want: { image: "B", made_from: undefined, width: 640 } },
+  { name: "then the user goes on without one", start: CUSTOM, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.estimateButton.onclick(); }, want: { image: undefined, made_from: undefined } },
+  { name: "then the image removed", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.remove(); }, want: { image: undefined, made_from: undefined } },
+  { name: "the settings accepted, then another image: a new start", start: WITH_A, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.choose(picture("B")); },
+    want: { image: "B", made_from: undefined, width: 512, height: 768 } },
+  { name: "the settings accepted, then two images crossed", start: WITH_A, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.choose(picture("B")); page.choose(picture("C")); },
+    want: { image: "C", made_from: undefined, width: 512, height: 768 } },
+  { name: "an image the server lost", start: { ...WITH_A, image: "X" }, act: () => {}, want: { image: undefined } },
+  { name: "an image chosen while the start looks for one the server lost", start: { ...WITH_A, image: "X" }, check: true,
+    act: () => page.choose(picture("B")), want: { image: "B" } },
+  { name: "an image chosen and loaded before the start's answer", start: { ...WITH_A, image: "X" }, check: true,
+    act: async () => {
+      page.choose(picture("B")); await settle();
+      const upload = pending.find((q) => q.kind === "image");
+      pending.splice(pending.indexOf(upload), 1); upload.release(); await settle();
+    }, want: { image: "B" } },
+];
+
+async function imageCase(row, timing) {
+  newPage();
+  historyItems = row.shots || [];
+  storage.set("zic.settings", JSON.stringify(row.start));
+  serverInfo = info(); defaults = serverInfo.defaults; planFor = fitting; MINIMUM = { vram: 2.03, ram: 3.2 };
+  lostImages.add("X");
+  held.check = Boolean(row.check);
+  run(source);
+  await settle();
+  held.plan = held.image = true; deaf = timing === "deaf";
+  const steps = [];
+  const attempt = (label) => { steps.push(page.snapshot(label)); page.tryGenerate(); };
+  const tick = async () => {
+    await settle();
+    for (let round = 0; round < 20 && pending.length; round++) {
+      const q = timing === "crossed" ? pending.pop() : pending.shift();
+      const fails = q.kind === "image" && (row.fail || []).includes(q.body.answer && q.body.answer.image);
+      if (fails) typed.image = row.start.image;  // the image before stays
+      q.release(fails ? "cannot read the input image" : undefined);
+      await settle(); attempt(`answer ${round + 1}`);
+    }
+  };
+  const acting = row.act(tick); attempt("input"); await acting;
+  await settle(); attempt("asked");
+  const loading = page.estimate;
+  await tick();
+  const before = posts.length;
+  page.click(); page.ctrlEnter();
+  const button = page.estimateButton;
+  return { row: row.name, timing, steps, loading, uploads, sent: posts.slice(before), during: posts.slice(0, before),
+           button: button && button.textContent, estimate: page.estimate, toast: elements.get("toast").textContent };
+}
 
 // One input, its answers held. "late": released oldest first. "crossed": the prompt typed
 // again at once, the first input's plan answered within the pause before the new one is
@@ -739,6 +903,20 @@ const scenarios = {
     const cases = [];
     for (const row of INPUT_ROWS) for (const timing of ["late", "crossed", "reloaded"]) cases.push(await inputCase(row, timing));
     return { cases, wants: Object.fromEntries(INPUT_ROWS.map((r) => [r.name, r.want])), more: MORE_FREE };
+  },
+  // Every row of IMAGE_ROWS, its answers oldest first, newest first, or an upload's answer
+  // coming although it was given up.
+  async images() {
+    const cases = [];
+    for (const row of IMAGE_ROWS) for (const timing of ["late", "crossed", "deaf"]) cases.push(await imageCase(row, timing));
+    // A plan that fails for another reason offers nothing about the image.
+    await load(WITH_A, undefined, [shot(OF_A)]);
+    held.plan = true;
+    page.restore(); await settle();
+    pending.shift().release("no answer"); await settle();
+    const other = { estimate: page.estimate, button: Boolean(page.estimateButton) };
+    return { cases, other, wants: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, { ...r.want, none: Object.keys(r.want).filter((k) => r.want[k] === undefined) }])),
+             buttons: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, r.button || null])) };
   },
   // A task of Models over, or the engine refreshed: planned again; an unchanged poll is not.
   async models() {

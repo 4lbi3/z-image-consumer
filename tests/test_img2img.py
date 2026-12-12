@@ -1,13 +1,13 @@
-"""Image to image (docs/img2img.md): the input image, the strength, the plan, the request
-from the page and, with a GPU, the planned VAE encode against diffusers' encoder."""
+"""Image to image (docs/img2img.md): the input image, the strength, the plan and, with a GPU,
+the planned VAE encode against diffusers' encoder. The server's side: test_input_images.py."""
 
-import base64
 from collections import OrderedDict
+from contextlib import nullcontext
 from dataclasses import replace
 import io
 from pathlib import Path
+import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -15,8 +15,8 @@ from unittest import mock
 from PIL import Image
 import torch
 
-from zimage_consumer import budget, img2img, server
-from zimage_consumer.engine import Engine, Request
+from zimage_consumer import budget, img2img
+from zimage_consumer.engine import Cancelled, Engine, Request, pixels_sha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import synthetic  # noqa: E402
@@ -26,6 +26,44 @@ GOOD = {"prompt": "a cat", "width": 256, "height": 256, "seed": 1, "vram_gib": 5
 
 def picture(size=(256, 256), mode="RGB"):
     return Image.effect_noise(size, 60).convert(mode)
+
+
+def file_of(image, kind, **options):
+    file = io.BytesIO()
+    image.save(file, kind, **options)
+    return file
+
+
+# A picture opened in a process of its own: the RAM asked for its pixels, and the RSS's peak.
+MEASURE = """
+import sys, tempfile, threading, time
+import psutil
+from PIL import Image
+from contextlib import nullcontext
+from zimage_consumer import img2img
+size, kind, options = eval(sys.argv[1])
+def file(size):
+    made = tempfile.TemporaryFile()
+    kept = {k: v for k, v in options.items() if k not in ("turned", "mode")}
+    if options.get("turned"):
+        kept["exif"] = Image.Exif()
+        kept["exif"][274] = 6
+    Image.effect_noise((size[0] // 8, size[1] // 8), 60).resize(size).convert(options.get("mode", "RGB")).save(made, kind, **kept)
+    return made
+img2img.open_image(file((256, 256)))  # the decoder's library
+source, asked, process = file(size), [], psutil.Process()
+base, peak, over = process.memory_info().rss, [0], threading.Event()
+def watch():
+    while not over.is_set():
+        peak[0] = max(peak[0], process.memory_info().rss)
+        time.sleep(0.0005)
+thread = threading.Thread(target=watch)
+thread.start()
+image = img2img.open_image(source, lambda need, keeps=0: asked.append(need) or nullcontext())
+over.set()
+thread.join()
+print(asked[1], peak[0] - base)
+"""
 
 
 def request(**change):
@@ -61,12 +99,77 @@ class Input(unittest.TestCase):
         for size in ((1024, 1024), (4000, 3000), (3000, 4000), (640, 480), (50, 50), (9000, 300), (1000, 1000)):
             width, height = img2img.fit_size(*size)
             Request(**{**GOOD, "width": width, "height": height}).check()
-        self.assertEqual(img2img.fit_size(4000, 3000), (1184, 880))
+        self.assertEqual(img2img.fit_size(4000, 3000), (1168, 880))
         self.assertEqual(img2img.fit_size(640, 480), (640, 480))
+
+    def test_the_proposed_size_keeps_the_proportions_and_the_megapixel(self):
+        # External review of 0.3.0, P2-6: 4000x600 gave 2048x400, 5024x3008 gave 1328x800.
+        self.assertEqual(img2img.fit_size(4000, 600), (2048, 304))
+        self.assertEqual(img2img.fit_size(600, 4000), (304, 2048))
+        for width in range(300, 9000, 347):
+            for height in range(300, 9000, 413):
+                w, h = img2img.fit_size(width, height)
+                with self.subTest(size=(width, height), proposed=(w, h)):
+                    self.assertTrue(w % 16 == h % 16 == 0 and 256 <= min(w, h) and max(w, h) <= 2048)
+                    self.assertLessEqual(w * h, 1024 * 1024)
+                    if max(width / height, height / width) <= 8:  # what the two limits allow
+                        # the crop: at most half a step of the grid on each side
+                        kept = min(w / h * height / width, width / height * h / w)
+                        self.assertGreater(kept, 1 - 16 / min(w, h))
 
     def test_what_is_not_an_image_is_a_value_error(self):
         with self.assertRaises(ValueError):
             img2img.open_image(io.BytesIO(b"not an image"))
+        whole = file_of(picture(), "PNG").getvalue()
+        with self.assertRaises(ValueError):
+            img2img.open_image(io.BytesIO(whole[:len(whole) // 2]))
+
+    def test_only_the_formats_named(self):
+        for kind in ("JPEG", "PNG", "WEBP", "BMP", "GIF"):
+            made = img2img.open_image(file_of(picture((64, 48)), kind))
+            self.assertEqual((made.mode, made.size), ("RGB", (64, 48)), kind)
+        for kind in ("TIFF", "PPM", "ICO"):
+            with self.assertRaises(ValueError, msg=kind):
+                img2img.open_image(file_of(picture((64, 48)), kind))
+
+    def test_upright_and_16_bits(self):
+        turned = Image.Exif()
+        turned[274] = 6
+        self.assertEqual(img2img.open_image(file_of(picture((64, 48)), "JPEG", exif=turned)).size, (48, 64))
+        grey = img2img.open_image(file_of(Image.new("I;16", (8, 8), 0x4000), "PNG"))
+        self.assertEqual(grey.getpixel((0, 0)), (64, 64, 64))  # Pillow's own conversion: white
+
+    def test_a_large_picture_is_reduced_and_a_huge_one_refused_unread(self):
+        asked = []
+
+        def room(need, keeps=0):
+            asked.append((need, keeps))
+            return nullcontext()
+        made = img2img.open_image(file_of(Image.new("RGB", (4000, 3000), "red"), "PNG"), room)
+        self.assertEqual(made.size, (3344, 2508))
+        self.assertLessEqual(made.width * made.height, img2img.KEPT_PIXELS)
+        self.assertEqual(asked[1][1], 4 * 3344 * 2508)
+        # 48 megapixels: a JPEG's decoder reads it at half the size
+        made = img2img.open_image(file_of(Image.new("L", (8000, 6000)), "JPEG"), room)
+        self.assertEqual((made.size, asked[3][0] < 128 << 20), ((3344, 2508), True))
+        asked.clear()
+        with self.assertRaisesRegex(ValueError, "60 megapixels"):
+            img2img.open_image(file_of(Image.new("1", (10000, 6000)), "PNG"), room)
+        self.assertEqual(len(asked), 1)  # the header only
+
+    def test_it_takes_no_more_ram_than_it_asked_for(self):
+        # External review of 0.3.0, P1-2: what the server lets in beside an image being made.
+        for name, size, kind, options in (
+                ("a photo turned", (4000, 3000), "JPEG", {"turned": True}), ("a screenshot", (4000, 3000), "PNG", {}),
+                ("transparent", (2500, 2000), "PNG", {"mode": "RGBA"}), ("WebP", (3000, 2000), "WEBP", {}),
+                ("progressive", (8000, 6000), "JPEG", {"progressive": True}),
+                ("progressive, 4:4:4", (3000, 2000), "JPEG", {"progressive": True, "subsampling": 0})):
+            with self.subTest(name):
+                done = subprocess.run([sys.executable, "-c", MEASURE, repr((size, kind, options))], capture_output=True,
+                                      text=True, timeout=300, cwd=Path(__file__).resolve().parents[1])
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                asked, taken = map(int, done.stdout.split())
+                self.assertLess(taken, asked + (8 << 20))
 
 
 class Requests(unittest.TestCase):
@@ -74,7 +177,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(request(strength=0.5).check().steps, 4)
         self.assertEqual(Request(**GOOD).check().steps, 8)
         for change in ({"strength": 0}, {"strength": 1.1}, {"strength": float("nan")}, {"strength": "0.5"},
-                       {"strength": True}, {"image": picture((128, 256))}, {"image": picture(mode="L")},
+                       {"strength": True}, {"strength": 1e-18}, {"image": picture((128, 256))}, {"image": picture(mode="L")},
                        {"image": "a path"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 request(**change).check()
@@ -84,6 +187,66 @@ class Requests(unittest.TestCase):
         self.assertNotIn("image", data)
         self.assertEqual((data["strength"], len(data["image_sha256"])), (0.5, 64))
         self.assertEqual(Request(**GOOD).public(), GOOD)
+
+    def test_a_result_keeps_the_digest_not_the_pixels(self):
+        made = request(strength=0.5).check()
+        kept = made.released()
+        self.assertIsNone(kept.image)
+        self.assertEqual((kept.public(), kept.image_key(), kept.steps), (made.public(), made.image_key(), 4))
+        # What a request says of itself is not the sender's to write.
+        self.assertIsNone(Request.from_dict({**GOOD, "image_sha256": "0" * 64}).image_sha256)
+
+    def test_the_callers_image_changed_meanwhile_changes_nothing(self):
+        # External review of 0.3.0, P2-3: the PNG said what the caller's image had become. And
+        # the encoded image is kept under the digest: other pixels would be under it.
+        mine = request()
+        before, pixels = pixels_sha256(mine.image), mine.image.tobytes()
+        engine = Engine.__new__(Engine)
+        engine.lock, engine.busy, ran = threading.RLock(), False, []
+
+        def generate(asked, progress, cancel):
+            mine.image.paste("red", (0, 0, 256, 256))
+            ran.append((asked.image.tobytes(), asked.image_key()[0]))
+            return asked.released()
+        engine._generate = generate
+        result = engine.generate(mine)
+        self.assertEqual(ran, [(pixels, before)])
+        self.assertEqual(result.public()["image_sha256"], before)
+        with self.assertRaises(ValueError):
+            engine.generate(result)  # its pixels are gone
+
+    def test_a_cancel_is_seen_after_the_only_step_too(self):
+        # External review of 0.3.0, P3: at strength 0.125 nothing ever asked for it.
+        for strength, stops_at in ((0.125, [1]), (0.25, [1]), (1, [1])):
+            engine, events = Engine.__new__(Engine), []
+            engine._cancelled = lambda runtime: events.append("stopped")
+            runtime = mock.MagicMock()
+
+            def pipe(callback_on_step_end, **options):
+                for step in range(img2img.steps_of(strength, 8)):
+                    callback_on_step_end(pipe, step, 0, {})
+                self.fail("decoded")
+            pipe.text_encoder = pipe.transformer = mock.Mock()
+            runtime.img2img_pipeline = pipe
+            engine.runtime, engine._build = runtime, lambda requests, progress: ({}, mock.Mock(), 0.0)
+            with mock.patch("zimage_consumer.engine.generator"), self.assertRaises(Cancelled):
+                engine._generate(request(strength=strength).check(), events.append, lambda: True)
+            self.assertEqual([e["step"] for e in events[:-1]], stops_at)
+            self.assertEqual(events[-1], "stopped")
+
+    def test_the_result_is_without_the_pixels(self):
+        engine, runtime = Engine.__new__(Engine), mock.MagicMock()
+        engine.encoded, engine.prompt_cache, engine._grow = OrderedDict(), (16, None), lambda **options: None
+        runtime.img2img_pipeline.return_value.images = [picture()]
+        plan = {"profile": {"dit": "bf16"}, "exact": True}
+        engine.runtime, engine._build = runtime, lambda requests, progress: (plan, mock.Mock(), 0.0)
+        asked = request().check()
+        with mock.patch.multiple("zimage_consumer.engine", generator=mock.DEFAULT, _memory_report=mock.DEFAULT), \
+                mock.patch.object(torch.cuda, "synchronize"):
+            result = engine._generate(asked, lambda event: None, None)
+        self.assertIs(runtime.img2img_pipeline.call_args.kwargs["image"], asked.image)
+        self.assertIsNone(result.request.image)
+        self.assertEqual(result.request.public(), asked.public())
 
     def test_one_image_at_a_time(self):
         engine = Engine.__new__(Engine)
@@ -96,8 +259,8 @@ class Requests(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def plan(self, steps, size=1024, **options):
-        return budget.plan(synthetic.inventory(), synthetic.laptop(), size, size, 5.5, 12.0, img2img_steps=steps,
+    def plan(self, steps, size=1024, ram=12.0, **options):
+        return budget.plan(synthetic.inventory(), synthetic.laptop(), size, size, 5.5, ram, img2img_steps=steps,
                            **options)
 
     def test_fewer_steps_take_less_and_the_encode_is_counted(self):
@@ -133,6 +296,85 @@ class Plan(unittest.TestCase):
                    "loaded": {"dit": "bf16", "text": "bf16"}}
         moved, never = (self.plan(4, image_encoded=value, **options)["seconds"]["encode"] for value in (True, False))
         self.assertEqual(moved, never)
+
+
+    def test_the_images_held_go_with_their_runtime(self):
+        # External review of 0.3.0, P2-4: after four inputs in performance mode, an exact image
+        # was refused for the RAM of a cache its own runtime would not have.
+        entry = budget.encoded_image_bytes(1024, 1024)
+        held = 400 * budget.MiB
+        def peak(steps=4, **options):
+            result = self.plan(steps, images_held=held, ram=64.0, **options)
+            return result["memory"]["ram_peak_MiB"] - result["layout"]["ram_cache_MiB"], result["profile"]["dit"]
+        bf16 = {"dit": "bf16", "text": "bf16"}
+        (stays, _), (fresh, _), (encoded, _), (text, _) = (
+            peak(loaded=bf16), peak(first_image=True), peak(loaded=bf16, image_encoded=True), peak(None, loaded=bf16))
+        self.assertAlmostEqual(stays - fresh, held // budget.MiB, delta=1)
+        self.assertAlmostEqual(stays - encoded, entry / budget.MiB, delta=1)  # its own is among those held
+        none = self.plan(None, loaded=bf16, ram=64.0)
+        self.assertAlmostEqual(text - none["memory"]["ram_peak_MiB"] + none["layout"]["ram_cache_MiB"], 400, delta=1)
+        # A change of weights builds another runtime too.
+        convrot = {"mode": "performance", "convrot": synthetic.convrot(),
+                   "allowed": {"dit": {"convrot"}, "text": {"bf16"}}}
+        (moved, _), (there, _) = (peak(loaded={"dit": dit, "text": "bf16"}, **convrot) for dit in ("bf16", "convrot"))
+        self.assertAlmostEqual(there - moved, held // budget.MiB, delta=1)
+
+
+class Placement(unittest.TestCase):
+    """The planner and the runtime give the VAE the same VRAM, so what the planner says stays
+    in VRAM does (external review of 0.3.0, P2-1: 2.5 MiB of prompt, live only in the
+    runtime, sent 849 MiB of a planned encode to host RAM)."""
+
+    SIZE = 2032, 1712
+
+    def test_one_limit_for_the_plan_and_the_run(self):
+        from zimage_consumer.runtime import ConsumerRuntime
+        inventory, machine, (width, height) = synthetic.inventory(), synthetic.laptop(), self.SIZE
+        runtime = ConsumerRuntime.__new__(ConsumerRuntime)
+        hosts, vae = set(), budget._meta_vae(inventory.vae_config)
+        pixels = torch.empty(1, 3, height, width, dtype=torch.bfloat16, device="meta")
+        latents = torch.empty(1, 16, height // 8, width // 8, dtype=torch.bfloat16, device="meta")
+        for vram in (3.9, 4.0, 4.01, 4.02, 4.03, 4.1, 5.5):  # both sides of where the encode fits
+            runtime.allocator_cap = budget.allocator_cap(vram, machine.context_bytes)
+            planned = {}
+
+            def note(kind, plan):
+                def noted(*args):
+                    planned[kind] = args[-1]
+                    return plan(*args)
+                return noted
+            with mock.patch.object(budget, "_encode_plan", note("encode", budget._encode_plan)), \
+                    mock.patch.object(budget, "_decode_plan", note("decode", budget._decode_plan)):
+                result = budget.evaluate(inventory, machine, width, height, vram, 0, 0, caption_tokens=512, img2img_steps=6)
+            for kind, weights, tensor in (("encode", budget.module_bytes(vae.encoder), pixels),
+                                          ("decode", inventory.vae.device_bytes, latents)):
+                for live in (0, 5 << 19, budget.VAE_LIVE):  # 2.5 MiB: 512 tokens
+                    with mock.patch.object(torch.cuda, "memory_allocated", return_value=weights + tensor.nbytes + live):
+                        self.assertEqual(runtime._vae_limit(weights, tensor) // budget.MiB, planned[kind], (vram, kind, live))
+                with mock.patch.object(torch.cuda, "memory_allocated", return_value=runtime.allocator_cap - budget.MiB):
+                    self.assertEqual(runtime._vae_limit(weights, tensor), budget.MiB)  # never more than is free
+            hosts.add(budget.decode_host_bytes(budget._encode_plan(inventory.vae_config, width, height, planned["encode"])) > 0)
+            self.assertGreaterEqual(result["memory"]["decode_host_MiB"] * budget.MiB + budget.MiB, budget.decode_host_bytes(
+                budget._encode_plan(inventory.vae_config, width, height, planned["encode"])))
+        self.assertEqual(hosts, {True, False})
+
+    def test_the_runtime_places_with_that_limit(self):
+        from zimage_consumer import runtime as module
+        made = module.ConsumerRuntime.__new__(module.ConsumerRuntime)
+        made.engine, made.vae, made.vae_encoder_unit, made.vae_unit = (mock.MagicMock() for _ in range(4))
+        made.vae_unit.device_bytes, made.allocator_cap, made.cap_fraction, made.plans = 100 << 20, 2000 << 20, 1.0, []
+        made.planned_encode, made.planned_decode = mock.MagicMock(), mock.MagicMock()
+        made.planned_encode.report.return_value = made.planned_decode.report.return_value = {}
+        made._empty_cache = lambda: None
+        tensor = torch.empty(1, 16, 8, 8, dtype=torch.bfloat16)
+        with mock.patch.object(budget, "module_bytes", return_value=100 << 20), \
+                mock.patch.object(torch.cuda, "memory_allocated", return_value=101 << 20):
+            made._encode_image(tensor)
+            made.decode_exact(tensor, {})
+        limit = budget.vae_limit(2000 << 20, 100 << 20, tensor.nbytes)
+        self.assertLess(limit, (2000 - 101) << 20)
+        made.planned_encode.assert_called_once_with(tensor, limit)
+        made.planned_decode.assert_called_once_with(tensor, limit)
 
 
 class EncodedImages(unittest.TestCase):
@@ -192,14 +434,18 @@ class EncodedImages(unittest.TestCase):
         engine.runtime = type("Runtime", (), {"image_cache": ImageCache()})()
         asked = request()
         entry = budget.encoded_image_bytes(256, 256)
-        self.assertFalse(engine._plan_options([asked], False)["image_encoded"])
-        self.assertEqual(engine._images_bytes(asked, False), entry)
+        options = engine._plan_options([asked], False)
+        self.assertEqual((options["image_encoded"], options["images_held"]), (False, 0))
         engine.runtime.image_cache.put(asked.image_key(), torch.zeros(1, 32, 32, 32, dtype=torch.bfloat16))
         self.assertTrue(engine._plan_options([asked], False)["image_encoded"])
         self.assertFalse(engine._plan_options([asked], True)["image_encoded"])  # a new runtime has none
         self.assertFalse(engine._plan_options([request(image=picture())], False)["image_encoded"])
-        self.assertEqual((engine._images_bytes(), engine._images_bytes(asked, True)), (entry, entry))
-        self.assertEqual(engine._images_bytes(request(image=picture()), False), 2 * entry)
+        self.assertEqual((engine._images_bytes(), engine._plan_options([asked], False)["images_held"]), (entry, entry))
+        # a request without its pixels, as a plan has it: the same image, or none seen yet
+        self.assertTrue(engine._plan_options([asked.check().released()], False)["image_encoded"])
+        unseen = replace(asked, image=None, image_sha256="")
+        self.assertEqual(engine._plan_options([unseen], False)["img2img_steps"], 6)
+        self.assertFalse(engine._plan_options([unseen], False)["image_encoded"])
 
 
 class ResidentsArrive(unittest.TestCase):
@@ -299,6 +545,18 @@ class ResidentsArrive(unittest.TestCase):
         arriving, before = (budget.simulate(units, 1, machine)[-1] for units in (blocks, here))
         self.assertLess(arriving, before + 0.1)  # loaded first, the five took 0.25 s
 
+    def test_a_compressed_resident_is_planned_with_the_slot_it_is_decoded_from(self):
+        # External review of 0.3.0, P2-5: with one slot it waits for the block before it.
+        machine = replace(synthetic.laptop(), h2d_Bps=1e9, decode_contention=0.0)
+
+        def end(slots, decode, after=False):
+            units = [("cache", 10**8, 1.0, False, 0.05), (("resident", "cache"), 10**8, 1.0, False, decode)]
+            return budget.simulate(units + units[:1] * after, slots, machine)[-1]
+        self.assertAlmostEqual(end(2, 0.05), 2.15)  # copied and decoded beside the first block
+        self.assertAlmostEqual(end(1, 0.05), 2.30)  # only once the first block has run
+        self.assertAlmostEqual(end(1, 0.0), 2.15)  # as it is, into its own buffer: no slot
+        self.assertAlmostEqual(end(1, 0.05, after=True), 3.30)  # the slot given back at once
+
     def test_more_vram_is_never_planned_slower(self):
         for mode in ("exact", "performance"):
             for steps in (None, 4, 6):
@@ -311,58 +569,6 @@ class ResidentsArrive(unittest.TestCase):
                                            **options)["seconds"]["total"] for vram in (3.5, 4.0, 4.5, 5.0, 5.5)]
                     for index, value in enumerate(seconds):
                         self.assertLess(value, min(seconds[:index + 1]) + 0.3, (mode, steps, ram, seconds))
-
-
-class Page(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.app = server.App.__new__(server.App)
-        self.app.out = Path(self.tmp.name)
-        self.app.images, self.app.prepared, self.app.images_lock = OrderedDict(), (None, None), threading.Lock()
-
-    def add(self, image):
-        raw = io.BytesIO()
-        image.save(raw, "PNG")
-        return self.app.add_image({"data": base64.b64encode(raw.getvalue()).decode()})
-
-    def test_an_image_sent_is_the_requests(self):
-        image = picture((512, 256))
-        answer = self.add(image)
-        self.assertEqual((answer["width"], answer["height"]), (512, 256))
-        made = self.app.request({**GOOD, "width": 512, "image": answer["image"], "strength": 0.25})
-        self.assertEqual((made.image.tobytes(), made.steps), (image.tobytes(), 2))
-        other = self.app.request({**GOOD, "image": answer["image"]})  # another size: made again
-        self.assertEqual(other.image.size, (256, 256))
-        self.assertIsNone(self.app.request(GOOD).image)
-
-    def test_an_image_the_server_does_not_have_is_refused_never_ignored(self):
-        with self.assertRaises(ValueError):
-            self.app.request({**GOOD, "image": "0" * 64})
-        first = self.add(picture((64, 64)))["image"]
-        for side in range(80, 80 + 16 * server.IMAGES_KEPT, 16):
-            self.add(picture((side, side)))
-        self.assertEqual(len(self.app.images), server.IMAGES_KEPT)
-        with self.assertRaises(ValueError):
-            self.app.request({**GOOD, "image": first})
-
-    def test_a_result_as_the_input_and_nothing_outside_the_results(self):
-        picture().save(self.app.out / "r.png")
-        self.assertEqual(self.app.add_image({"file": "r.png"})["width"], 256)
-        for name in ("../r.png", "a/r.png", 3, ".zic"):
-            with self.assertRaises(ValueError):
-                self.app.add_image({"file": name})
-
-    def test_the_metadata_shown(self):
-        def shown(**change):
-            return server.public_metadata({
-                "request": {**request(strength=0.5).public(), **change}, "exact": True, "pixels_sha256": "0" * 64,
-                "profile": {"dit": "bf16", "text": "bf16", "decode": "exact"}, "seconds": {"total": 1},
-                "predicted_seconds": 1})
-        self.assertEqual(shown()["request"]["strength"], 0.5)
-        self.assertEqual(shown()["request"]["seed"], "1")
-        self.assertIsNone(shown(strength="<b>"))
-        self.assertIsNone(shown(image_sha256="<b>"))
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "needs a GPU")

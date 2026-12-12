@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -250,6 +251,7 @@ class Jobs(unittest.TestCase):
 
         app = App.__new__(App)
         app.engine, app.out, app.notify = RetryingEngine(self.tmp), self.tmp, lambda: None
+        app.changed = threading.Condition()
         job = Job(Request("a cat", 256, 256, 1, 5.0, 8.0, "performance"))
         app._run(job)
         self.assertEqual(seen, [("retry", 0)])

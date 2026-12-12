@@ -6,8 +6,9 @@ state, sent again at every change). Plans are answered at once, from any thread,
 so the time estimate follows the sliders.
 
 The server listens on 127.0.0.1 by default. Requests must name this host
-(against DNS rebinding) and POSTs must carry JSON (a cross-site form cannot), so
-other web pages cannot start images.
+(against DNS rebinding) and POSTs must carry JSON or, for an image's file,
+application/octet-stream (a cross-site form can send neither), so other web pages
+cannot start images.
 
     GET  /                  the page
     GET  /api/info          machine, defaults, sizes
@@ -76,10 +77,6 @@ SIZES = [  # (label, width, height)
 IMAGES_KEPT = 4  # input images held in memory
 MAX_JSON = 2**20  # bytes of a request's body
 MAX_FILE = 64 * 2**20  # bytes of an input image's file
-# Of the RAM an image's plan leaves within its budget (budget.RAM_MARGIN at least), what stays
-# for the image itself (its pixels, its PNG); the input images that arrive meanwhile may take
-# the rest (App.input_memory).
-IMAGE_OWN_RAM = budget.RAM_MARGIN // 2
 NAME = re.compile(r"^[\w.-]+\.png$")
 
 
@@ -102,6 +99,14 @@ def summarize(plan):
         "alternatives": plan.get("alternatives", []),
         "text": budget.format_plan(plan),
     }
+
+
+def own_ram(request):
+    """Of the RAM an image's plan leaves within its budget (``budget.RAM_MARGIN`` at least), what
+    stays for the image itself: its pixels from the GPU to the PNG (34 bytes each, measured at
+    2048 x 2048), the two copies of its input image, and 64 MiB for the rest. The input images
+    that arrive meanwhile may take what is left (``App.input_memory``)."""
+    return (64 << 20) + (36 + (8 if request.from_image else 0)) * request.width * request.height
 
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -186,6 +191,7 @@ class InputImage:
 
     def __init__(self, pixels):
         self.pixels, self.digests = pixels, {}
+        self.nbytes = 4 * pixels.width * pixels.height
         small = io.BytesIO()
         pixels.resize([max(1, round(side * min(1, 320 / max(pixels.size)))) for side in pixels.size],
                       reducing_gap=2.0).save(small, "JPEG", quality=85)
@@ -195,6 +201,10 @@ class InputImage:
         made = img2img.fit(self.pixels, width, height)
         self.digests[width, height] = pixels_sha256(made)
         return made
+
+
+class OtherSource(ValueError):
+    """The settings are of a result made from another input image than the one chosen."""
 
 
 class NotReady(Exception):
@@ -462,11 +472,14 @@ class App:
         more to take, wait for its end (the next image starts after, and is planned with
         what this one kept), or raise NotReady when not to ``wait``."""
         def fits():
+            return not self.input_busy and allowed()
+
+        def allowed():
             job = self.current
-            return not self.input_busy and (job is None or job.room is not None and need <= job.room)
+            return job is None or job.room is not None and need <= job.room
 
         with self.changed:
-            if not wait and not fits():
+            if not wait and not allowed():
                 raise NotReady("the input image is checked when the image being made is done")
             self.inputs_waiting += 1
             try:
@@ -490,6 +503,14 @@ class App:
         image is planned from the RAM the process holds, which must not grow meanwhile."""
         self.changed.wait_for(lambda: not self.input_busy and not self.inputs_waiting)
 
+    def _inputs_held(self):
+        """RAM of the input images: the last few, and those of the jobs not run yet."""
+        with self.changed:
+            held = {job.source for job in (self.current, *self.queue) if job is not None and job.source is not None}
+        with self.images_lock:
+            held.update(self.images.values())
+        return sum(source.nbytes for source in held)
+
     def add_image(self, source, key=None):
         """Keep an input image, in memory only: ``source`` is a binary file, or {file: a
         result's name}. ``key``: the file's SHA-256, when known. Returns its id and the size
@@ -505,7 +526,7 @@ class App:
         if entry is None:
             source.seek(0)
             entry = InputImage(img2img.open_image(
-                source, room=lambda need: self.input_memory(need, 4 * img2img.KEPT_PIXELS)))
+                source, room=self.input_memory))
         with self.images_lock:
             entry = self.images.setdefault(key, entry)
             self.images.move_to_end(key)
@@ -517,7 +538,7 @@ class App:
     def receive_image(self, stream, length):
         """``add_image`` of a request's body, through a temporary file: none of it stays in RAM."""
         if not 0 < length <= MAX_FILE:
-            raise ValueError(f"the image's file must be of {MAX_FILE >> 20} MB at most")
+            raise ValueError(f"the image's file must be of {MAX_FILE >> 20} MB at most, and not empty")
         digest = hashlib.sha256()
         with tempfile.TemporaryFile() as file:
             while length:
@@ -557,14 +578,15 @@ class App:
 
     def _check_source(self, source, digest, width, height):
         if source is None:
-            raise ValueError("these settings are of a result that started from an image: choose that image too")
+            raise OtherSource("these settings are of a result that started from an image: choose that image too")
         replace(Request("a size to check"), width=width, height=height).check()
         if (width, height) not in source.digests:
-            size = source.pixels.size
-            with self.input_memory(img2img.fit_bytes(size, width, height), wait=False):
+            # the image at that size, and 6 bytes a pixel to hash it (two copies of the RGB)
+            need = img2img.fit_bytes(source.pixels.size, width, height) + 6 * width * height
+            with self.input_memory(need, wait=False):
                 source.at(width, height)
         if source.digests[width, height] != digest:
-            raise ValueError("these settings are of a result that started from another image: choose that one")
+            raise OtherSource("these settings are of a result that started from another image: choose that one")
 
     # ---- planning -------------------------------------------------------------------
 
@@ -672,7 +694,10 @@ class App:
             if event["phase"] == "plan":
                 plan = event["plan"]
                 job.plan = summarize(plan)
-                job.room = int(plan["request"]["ram_GiB"] * 2**30) - plan["memory"]["ram_peak_MiB"] * 2**20 - IMAGE_OWN_RAM
+                # The input images held are in the plan, unless they are little (engine.HELD_SLACK).
+                inputs = 0 if plan["memory"].get("held_MiB") else self._inputs_held()
+                job.room = (int(plan["request"]["ram_GiB"] * 2**30) - plan["memory"]["ram_peak_MiB"] * 2**20
+                            - own_ram(job.request) - inputs)
             elif event["phase"] == "step":
                 job.step = event["step"]
             elif event["phase"] == "retry":  # ConvRot failed: the image starts over without it
@@ -841,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.CONFLICT, {"error": str(error)})
         except (ValueError, KeyError, TypeError, OverflowError) as error:
             self.close_connection = True  # a body refused for its size is still on the way
-            self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            self._send(HTTPStatus.BAD_REQUEST, {"error": str(error), "other_source": isinstance(error, OtherSource)})
         except Exception as error:  # a bug: answer it rather than drop the connection
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(error).__name__}: {error}"})
 

@@ -411,15 +411,15 @@ const PRESETS = {
 };
 const DEFAULT_PRESET = "balanced";
 
-let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null;
+let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null, otherSource = false;
 let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
 // Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
 // plan applied last answers exactly them and nothing is on its way (asking: plans and the
-// presets' free memory; imageAsked: an input image chosen). Every input (the prompt, the size, the mode, a preset, chosen again
-// too, a budget, and a budget Lightest follows) goes through change(), a new revision
-// (inputsRev); a plan asked for an older revision is dropped before it touches anything, its
-// minimum included. A preset's read of the free memory applies only if no budget was replaced
-// since it was asked (budgetRev, advanced by change() alone).
+// presets' free memory; imageAsked: an input image chosen). Every input (the prompt, the size,
+// the mode, a preset, chosen again too, a budget, and a budget Lightest follows) goes through
+// change(), a new revision (inputsRev); a plan asked for an older revision is dropped before it
+// touches anything, its minimum included. A preset's read of the free memory applies only if no
+// budget was replaced since it was asked (budgetRev, advanced by change() alone).
 let inputsRev = 0, asking = 0, budgetRev = 0, imageAsked = null;
 // The browser's storage, read and written here alone, never in the way: a value that is not an
 // object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
@@ -482,7 +482,7 @@ async function api(path, body, signal) {
                                               headers: { "Content-Type": file ? "application/octet-stream" : "application/json" } };
   const response = await fetch(path, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || response.statusText);
+  if (!response.ok) throw Object.assign(new Error(data.error || response.statusText), { otherSource: data.other_source === true });
   return data;
 }
 
@@ -669,7 +669,7 @@ async function updatePlan() {
   const seq = ++planSeq, rev = inputsRev;
   let answer;
   try { answer = await ask("/api/plan", request()); }
-  catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message); return; }
+  catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message, error.otherSource); return; }
   if (seq !== planSeq || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
   minimum = answer.minimum || {}; planError = null;
   plan = answer; plan.rev = rev;
@@ -712,8 +712,8 @@ async function compareFastest() {
   renderBudgetLine();
 }
 
-function showPlanError(text) {
-  plan = null; planError = text;
+function showPlanError(text, source = false) {
+  plan = null; planError = text; otherSource = source;
   $("plan").className = "plan refused";
   $("plan").replaceChildren(el("div", "refusal", text));
   renderEstimate();
@@ -734,7 +734,7 @@ function renderEstimate() {
   if (planError !== null) {
     box.className = "estimate refused";
     const div = el("div", "refusal", planError);
-    if (settings.madeFrom) {  // another input image is not what these settings gave: only if the user says so
+    if (otherSource && settings.madeFrom) {  // another input image is not what these settings gave: only if the user says so
       const b = el("button", "small-btn", settings.image ? "Use the image chosen" : "Go on without an image");
       b.onclick = () => change({ madeFrom: null });
       div.append(document.createElement("br"), b);
@@ -944,10 +944,11 @@ const MAX_FILE = 64 * 2 ** 20;  // server.MAX_FILE
 async function chooseImage(source) {
   if (source.size > MAX_FILE) { toast("The image's file must be of 64 MB at most."); return; }
   const sizeTyped = () => `${$("width").value}x${$("height").value}`, size = sizeTyped();
-  // A plan on screen: the image it had was the one its settings ask for. This is a new start.
-  const madeFrom = source.file || planCurrent() ? null : settings.madeFrom;
+  // A plan on screen: the image it had was the one its settings ask for. This is a new start
+  // (and so is another choice while one is loading).
+  const madeFrom = source.file || planCurrent() ? null : imageAsked ? imageAsked.madeFrom : settings.madeFrom;
   if (imageAsked) imageAsked.abort();
-  const asked = imageAsked = new AbortController();
+  const asked = imageAsked = Object.assign(new AbortController(), { madeFrom });
   renderEstimate();
   try {
     const answer = await api("/api/image", source, asked.signal);
