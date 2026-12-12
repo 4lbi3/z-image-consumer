@@ -17,7 +17,7 @@ The rule agreed for this mode: **a lossy option is taken only when it saves meas
 
 For each request the planner evaluates every combination (DiT × text encoder × step cache × decode; the tiled decode only when the image is larger than one tile, ConvRot and the step cache only for one image) with the same time and memory model as exact mode, the FP8 weights read from their own safetensors headers. Then:
 
-1. Every profile that fits the budgets gets a loss (`LOSS`): tiled decode 1; step cache 1; ConvRot 3; FP8, of the transformer or of the text encoder, 4; lossy weights in both, +1; the exact profile 0. The losses add up: ConvRot with the step cache is 4. ([Profiles](#profiles) explains ConvRot's and the step cache's.)
+1. Every profile that fits the budgets gets a loss (`LOSS`): tiled decode 1; step cache 1; ConvRot 3; FP8, of the transformer or of the text encoder, 4; the exact profile 0. The losses add up: ConvRot with the step cache is 4, and the FP8 text encoder beside it makes 8. Only FP8 in both counts 5, not 8: the second one changes little more ([below](#fp8-quality-text-encoder-included)). FP8 in both is not considered where ConvRot under the FP8 text encoder is as fast, because that one is closer to the original. ([Profiles](#profiles) explains ConvRot's and the step cache's.)
 2. Its score is its predicted time made dearer by the loss (`LOSS_PRICE`): time × (1 + 2.5% × loss) + 0.5 s × loss. A compile ConvRot still needs counts there for a quarter of its seconds (`COMPILE_SHARE`, [below](#the-first-image-pays-the-compile)), and fully in the predicted time. The lowest score wins. Against the exact profile, the tiled decode must save 2.5% + 0.5 s; FP8 must save 10% + 2 s, because it makes a variant of the image, about three times farther from the original than the natural variation.
 3. If no profile fits, the request is refused with the reason of the profile that needs least.
 
@@ -55,7 +55,7 @@ Version 0.2.0 adds two choices to the performance mode: ConvRot's int8 transform
 
 ### How the planner prices them
 
-- **Loss** (`LOSS`). ConvRot 3, under FP8's 4: it is 3 dB closer to the original. The step cache 1, like the tiled decode: alone it is near the natural variation (33.7 against 32 dB). They add up (ConvRot with skip 7 is 4), and lossy weights in both the transformer and the text encoder add 1. So the step cache is taken only when it saves 2.5% + 0.5 s.
+- **Loss** (`LOSS`). ConvRot 3, under FP8's 4: it is 3 dB closer to the original. The step cache 1, like the tiled decode: alone it is near the natural variation (33.7 against 32 dB). They add up (ConvRot with skip 7 is 4), the FP8 text encoder beside ConvRot too ([why](#beside-convrot)). So the step cache is taken only when it saves 2.5% + 0.5 s.
 - **Block time.** `Machine.convrot_block_a/b`, measured by `tools/calibrate.py` when Triton and the ConvRot weights are there (the Triton task runs `--convrot-only` after its check). Without a measure, `CONVROT_BLOCK_RATIO` = 0.48 of the bf16 block (45 ms against 94.5 ms at 4224 tokens, convrot.md). Laptop, measured: 8 ms at 1056 tokens, 17 ms at 2080, 43 ms at 4128.
 - **The step cache's time.** A skipped step runs only the noise refiners and the final layer; the prefetch leaves out the 30 layers, and the step after it starts from an empty pipeline (`_estimate`).
 
@@ -389,6 +389,17 @@ The first matrix used a looser rule: the most lossless profile within 5% + 0.5 s
 | Both FP8 | 23.8 dB (17.4) | 0.902 (0.674) | 13% |
 
 (Medians over the 24 images; [profiles.md](profiles.md) gives the medians of the two sizes.) Hence the current rule: any FP8 has the same loss, and must buy 10% + 2 s ([comparison sheet](evidence/performance/grid-fp8-text-encoder.jpg)).
+
+#### Beside ConvRot
+
+Until 0.3 the FP8 text encoder beside ConvRot counted as 1 unit more than FP8 alone, so 2 more than ConvRot, and on the laptop, where it was installed, the planner chose it to save a predicted 2 s. Measured on December 12, 2026, with the same ConvRot transformer, step 7 reused and exact decode, 1024², 4 GiB of VRAM and 6 of RAM, against the exact images (14 images, 12 prompts; [data](evidence/performance/convrot-text-encoder.json), [comparison sheet](evidence/performance/convrot-text-encoder.jpg)):
+
+| Text encoder | Mean PSNR (min) | Mean SSIM (min) | Time, median of 5 |
+|---|---:|---:|---:|
+| The original's, bf16 | 27.0 dB (21.4) | 0.923 (0.822) | 15.5 s |
+| FP8 | 24.4 dB (17.7) | 0.888 (0.735) | 14.5 s |
+
+(Each timed image, with a new prompt, started with the GPU at 60 °C.) FP8 saved 1 s and moved the image farther from the exact one in 11 of 14 cases; in one a car is gone. Its loss now counts in full beside ConvRot. With the laptop's two profiles, at 512², 1024² and 1344×768 in 15 budgets each, the planner then keeps the bf16 text encoder in every budget that fits, where ConvRot's graph is loaded; before, it took FP8 in half of them. Without ConvRot the choices are the same as before.
 
 ### A fix to the VRAM minimum
 

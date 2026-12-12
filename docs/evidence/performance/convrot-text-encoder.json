@@ -1,0 +1,650 @@
+{
+ "what": "ConvRot with step 7 reused, exact decode, with the original's bf16 text encoder or the FP8 one, against the exact images; 1024x1024, prompts of benchmarks/corpus.json; docs/performance.md",
+ "machine": "RTX 3060 Laptop 6 GB, Windows 11, December 12, 2026; 4 GiB of VRAM, 6 of RAM; the first five of each started with the GPU at 60 C",
+ "images": {
+  "hanfu-s42": {
+   "bf16": {
+    "psnr": 25.18,
+    "ssim": 0.9092,
+    "wall_s": 15.33,
+    "start_celsius": 60,
+    "end_celsius": 71,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.5,
+     "denoise": 10.3,
+     "decode": 1.06,
+     "total": 15.19
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 22.86,
+    "ssim": 0.8762,
+    "wall_s": 14.75,
+    "start_celsius": 60,
+    "end_celsius": 70,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.34,
+     "denoise": 10.45,
+     "decode": 1.09,
+     "total": 14.59
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "cat-s42": {
+   "bf16": {
+    "psnr": 31.87,
+    "ssim": 0.9732,
+    "wall_s": 15.52,
+    "start_celsius": 60,
+    "end_celsius": 70,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.27,
+     "denoise": 10.3,
+     "decode": 1.09,
+     "total": 15.33
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 27.57,
+    "ssim": 0.9328,
+    "wall_s": 14.61,
+    "start_celsius": 60,
+    "end_celsius": 71,
+    "seconds": {
+     "load": 0.34,
+     "encode": 2.27,
+     "denoise": 10.41,
+     "decode": 1.11,
+     "total": 14.45
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "portrait-s42": {
+   "bf16": {
+    "psnr": 30.48,
+    "ssim": 0.9596,
+    "wall_s": 15.55,
+    "start_celsius": 60,
+    "end_celsius": 71,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.31,
+     "denoise": 10.34,
+     "decode": 1.11,
+     "total": 15.39
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 27.21,
+    "ssim": 0.9443,
+    "wall_s": 14.27,
+    "start_celsius": 60,
+    "end_celsius": 70,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.11,
+     "denoise": 10.36,
+     "decode": 1.09,
+     "total": 14.12
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "landscape-s42": {
+   "bf16": {
+    "psnr": 28.47,
+    "ssim": 0.9379,
+    "wall_s": 15.47,
+    "start_celsius": 60,
+    "end_celsius": 75,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.3,
+     "denoise": 10.34,
+     "decode": 1.11,
+     "total": 15.31
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 28.65,
+    "ssim": 0.9395,
+    "wall_s": 14.11,
+    "start_celsius": 60,
+    "end_celsius": 74,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.0,
+     "denoise": 10.44,
+     "decode": 1.11,
+     "total": 13.95
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "neon_sign-s42": {
+   "bf16": {
+    "psnr": 24.79,
+    "ssim": 0.8684,
+    "wall_s": 15.23,
+    "start_celsius": 60,
+    "end_celsius": 69,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.3,
+     "denoise": 10.3,
+     "decode": 1.09,
+     "total": 15.08
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 21.98,
+    "ssim": 0.8035,
+    "wall_s": 14.52,
+    "start_celsius": 60,
+    "end_celsius": 75,
+    "seconds": {
+     "load": 0.28,
+     "encode": 2.22,
+     "denoise": 10.39,
+     "decode": 1.12,
+     "total": 14.36
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "chinese_poster-s42": {
+   "bf16": {
+    "psnr": 21.4,
+    "ssim": 0.9201,
+    "wall_s": 15.44,
+    "start_celsius": null,
+    "end_celsius": 74,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.41,
+     "denoise": 10.41,
+     "decode": 1.16,
+     "total": 15.28
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 22.12,
+    "ssim": 0.9233,
+    "wall_s": 14.28,
+    "start_celsius": null,
+    "end_celsius": 77,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.17,
+     "denoise": 10.5,
+     "decode": 1.09,
+     "total": 14.12
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "product-s42": {
+   "bf16": {
+    "psnr": 29.36,
+    "ssim": 0.9698,
+    "wall_s": 15.38,
+    "start_celsius": null,
+    "end_celsius": 75,
+    "seconds": {
+     "load": 0.02,
+     "encode": 3.31,
+     "denoise": 10.48,
+     "decode": 1.12,
+     "total": 15.23
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 32.22,
+    "ssim": 0.9737,
+    "wall_s": 14.42,
+    "start_celsius": null,
+    "end_celsius": 73,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.25,
+     "denoise": 10.5,
+     "decode": 1.14,
+     "total": 14.23
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "anime-s42": {
+   "bf16": {
+    "psnr": 24.13,
+    "ssim": 0.8883,
+    "wall_s": 15.34,
+    "start_celsius": null,
+    "end_celsius": 75,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.26,
+     "denoise": 10.44,
+     "decode": 1.12,
+     "total": 15.17
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 21.83,
+    "ssim": 0.8365,
+    "wall_s": 14.44,
+    "start_celsius": null,
+    "end_celsius": 76,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.3,
+     "denoise": 10.56,
+     "decode": 1.06,
+     "total": 14.3
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "interior-s42": {
+   "bf16": {
+    "psnr": 23.67,
+    "ssim": 0.8716,
+    "wall_s": 15.42,
+    "start_celsius": null,
+    "end_celsius": 73,
+    "seconds": {
+     "load": 0.02,
+     "encode": 3.33,
+     "denoise": 10.44,
+     "decode": 1.12,
+     "total": 15.26
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 20.65,
+    "ssim": 0.8036,
+    "wall_s": 14.39,
+    "start_celsius": null,
+    "end_celsius": 78,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.28,
+     "denoise": 10.55,
+     "decode": 1.06,
+     "total": 14.25
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "macro-s42": {
+   "bf16": {
+    "psnr": 31.4,
+    "ssim": 0.9693,
+    "wall_s": 15.33,
+    "start_celsius": null,
+    "end_celsius": 74,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.25,
+     "denoise": 10.44,
+     "decode": 1.12,
+     "total": 15.16
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 25.99,
+    "ssim": 0.941,
+    "wall_s": 14.41,
+    "start_celsius": null,
+    "end_celsius": 75,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.31,
+     "denoise": 10.59,
+     "decode": 1.05,
+     "total": 14.26
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "food-s42": {
+   "bf16": {
+    "psnr": 29.31,
+    "ssim": 0.9588,
+    "wall_s": 15.42,
+    "start_celsius": null,
+    "end_celsius": 76,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.26,
+     "denoise": 10.47,
+     "decode": 1.12,
+     "total": 15.27
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 24.56,
+    "ssim": 0.9135,
+    "wall_s": 14.61,
+    "start_celsius": null,
+    "end_celsius": 79,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.47,
+     "denoise": 10.59,
+     "decode": 1.06,
+     "total": 14.47
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "long_scene-s42": {
+   "bf16": {
+    "psnr": 21.44,
+    "ssim": 0.8221,
+    "wall_s": 15.47,
+    "start_celsius": null,
+    "end_celsius": 80,
+    "seconds": {
+     "load": 0.0,
+     "encode": 3.25,
+     "denoise": 10.56,
+     "decode": 1.14,
+     "total": 15.3
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 17.67,
+    "ssim": 0.7346,
+    "wall_s": 14.56,
+    "start_celsius": null,
+    "end_celsius": 76,
+    "seconds": {
+     "load": 0.0,
+     "encode": 2.31,
+     "denoise": 10.69,
+     "decode": 1.05,
+     "total": 14.41
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "hanfu-s7": {
+   "bf16": {
+    "psnr": 23.77,
+    "ssim": 0.9035,
+    "wall_s": 12.59,
+    "start_celsius": null,
+    "end_celsius": 77,
+    "seconds": {
+     "load": 0.0,
+     "encode": 0.39,
+     "denoise": 10.59,
+     "decode": 1.14,
+     "total": 12.45
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 22.27,
+    "ssim": 0.8818,
+    "wall_s": 12.78,
+    "start_celsius": null,
+    "end_celsius": 77,
+    "seconds": {
+     "load": 0.0,
+     "encode": 0.55,
+     "denoise": 10.67,
+     "decode": 1.08,
+     "total": 12.62
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  },
+  "cat-s7": {
+   "bf16": {
+    "psnr": 32.67,
+    "ssim": 0.9749,
+    "wall_s": 12.53,
+    "start_celsius": null,
+    "end_celsius": 81,
+    "seconds": {
+     "load": 0.0,
+     "encode": 0.39,
+     "denoise": 10.56,
+     "decode": 1.14,
+     "total": 12.39
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "bf16",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   },
+   "fp8": {
+    "psnr": 26.54,
+    "ssim": 0.9258,
+    "wall_s": 12.62,
+    "start_celsius": null,
+    "end_celsius": 81,
+    "seconds": {
+     "load": 0.0,
+     "encode": 0.42,
+     "denoise": 10.66,
+     "decode": 1.06,
+     "total": 12.48
+    },
+    "profile": {
+     "dit": "convrot",
+     "text": "fp8",
+     "decode": "exact",
+     "step_cache": [
+      7
+     ]
+    }
+   }
+  }
+ }
+}

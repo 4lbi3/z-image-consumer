@@ -195,6 +195,24 @@ class CacheMoved(TempDir):
         with mock.patch.dict(os.environ, {"TORCHINDUCTOR_CACHE_DIR": str(self.cache) + os.sep}):
             self.assertEqual(precompile.state(self.dir), "compiled")  # the same directory, written otherwise
 
+    def test_the_same_directory_by_a_link(self):
+        # models is a link: the compile, started by the model manager, names the real
+        # directory; the engine names the link (found on a new VAST machine, 0.3).
+        record = complete(self.dir)
+        self.write(record)
+        link = self.dir.with_name(self.dir.name + "-link")
+        if os.name == "nt":  # a junction: a symbolic link asks for a privilege
+            import _winapi
+            _winapi.CreateJunction(str(self.dir), str(link))
+        else:
+            link.symlink_to(self.dir, target_is_directory=True)
+        self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, link)
+        with mock.patch.dict(os.environ, {"TORCHINDUCTOR_CACHE_DIR": str(link / "inductor")}):
+            self.assertEqual(precompile.state_reason(link), ("compiled", None))
+            self.assertEqual(precompile.cached_graphs(link), {GRAPH})
+            self.write({**record, "inductor": str(link / "inductor")})  # and the other way round
+        self.assertEqual(precompile.cached_graphs(self.dir), {GRAPH})
+
     def test_a_cleared_cache(self):
         graph = self.entry("fxgraph/hr/fhr/ebz")
         self.entry("aotautograd/afn/vpj")

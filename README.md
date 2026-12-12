@@ -5,13 +5,13 @@
 <table>
 <tr><td width="25%"><img src="docs/images/gallery-20261208-052148-42.jpg" width="100%" alt="A hummingbird beside a red trumpet flower"></td><td width="25%"><img src="docs/images/gallery-20261208-052210-42.jpg" width="100%" alt="A Mediterranean hillside street at golden hour"></td><td width="25%"><img src="docs/images/gallery-20261208-052231-42.jpg" width="100%" alt="A small robot barista making latte art"></td><td width="25%"><img src="docs/images/gallery-20261208-052253-42.jpg" width="100%" alt="A misty pine forest with a cabin by a lake"></td></tr>
 </table>
-<sub>Made on a laptop with an RTX 3060 Laptop GPU (6 GB), in the performance mode (ConvRot, step 7 reused, FP8 text encoder), 1024², with a budget of 4 GiB of VRAM and 6 GiB of RAM: 14.8–15.1 s each, from the request to the PNG. More in the <a href="#gallery">gallery</a>.</sub>
+<sub>Made on a laptop with an RTX 3060 Laptop GPU (6 GB), in the performance mode (ConvRot, step 7 reused, FP8 text encoder), 1024², with a budget of 4 GiB of VRAM and 6 GiB of RAM: 14.8–15.1 s each, from the request to the PNG. The planner no longer chooses the FP8 text encoder beside ConvRot: the original one takes about 1 s more and stays closer to the exact image ([27.0 against 24.4 dB](docs/performance.md#beside-convrot)). More in the <a href="#gallery">gallery</a>.</sub>
 
 [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)'s transformer alone is 12.3 GB in bf16: it does not fit a 6 GB card, and leaves no room on a 12 GB one. z-image-consumer streams it from the SSD, block by block, while the GPU computes, and lets you choose what you want from it:
 
 | | **Exact mode** | **Performance mode** |
 |---|---|---|
-| The image | The original pipeline's, **bit for bit**, on the same GPU (checked on RTX 3060s) | A close variant (25.5 dB from the exact image, mean of 8 test images), labelled *Approximate* |
+| The image | The original pipeline's, **bit for bit**, on the same GPU (checked on RTX 3060s) | A close variant (27.0 dB from the exact image, mean of 14 images on the laptop; 25.5 dB over an earlier set of 8), labelled *Approximate* |
 | 1024² on the 6 GB laptop | 32–37 s, **nearly 6× faster** than the original with diffusers' offload to disk (37 s against 213 s) | **about 15 s** (up to 19 s in long runs) |
 | Models to download | 32.8 GB | 14.4 GB |
 
@@ -30,7 +30,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **Bit-exact on a 6 GB card.** The exact mode gives the original diffusers pipeline's image bit for bit on the same GPU: 109 intermediate tensors, the pixels and the PNG file are identical ([how](#how-exact-is-verified)). It is also **5–7 times faster** than the original run with diffusers' own offload: 37 s instead of 213 s for a 1024² image.
 - **Fast when the bits do not matter.** The performance mode runs Comfy-Org's int8 ConvRot transformer, compiled with `torch.compile` and Triton, and reuses one of the 8 steps:
   - a 1024² image takes about 15 s on the laptop with only 4 GiB of VRAM and 6 GiB of RAM, against 31–42 s exact, and 12–13 s on a desktop RTX 3060. In a long run on the laptop it slowed to about 19 s, a slowdown not yet isolated that fits a hot GPU's lower clocks;
-  - the image stays a close variant of the exact one, 25.5 dB on average, closer than FP8 weights get (23.7 dB) ([performance](docs/performance.md#profiles));
+  - the image stays a close variant of the exact one: 27.0 dB on average over 14 images at 1024² on the laptop, at 15.5 s each (median); 25.5 dB over an earlier set of 8, where FP8 weights get 23.7 dB ([performance](docs/performance.md#beside-convrot));
   - one compiled graph serves every size and every prompt up to 512 tokens. It is compiled once, while the performance mode installs (about 47 s on the laptop); after that no image compiles. The server warms it up as it starts (about 4 s), so the first image takes 18.0 s against 15.1 s for the next ones ([warm-up](docs/evidence/warm-up/README.md)).
 - **You set the budget; the planner keeps to it.** Before anything runs, the planner chooses how to fit and predicts the time and the memory peaks ([budget](docs/budget.md)):
   - **time:** how close it comes depends on the run ([performance](docs/performance.md#how-close-the-planned-time-comes)). With prompts of 15 to 500 tokens, warm images took a median 4% less than planned on the VAST (58 images) and 18% more on the laptop (41 images, in runs that slowed down as they went);
@@ -38,7 +38,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **No silent loss of quality.** The exact mode never trades bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **Models that download themselves.** The page's Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Tested against its own past bugs.** About 790 tests run on the CPU, and 368 negative controls (361 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
+- **Tested against its own past bugs.** About 790 tests run on the CPU, and 371 negative controls (364 on Windows) each bring back a past bug to show its test catches it. The release went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in the [known limits](docs/release-notes-0.2.0.md#known-limits).
 
 ## What it does
 
@@ -63,7 +63,7 @@ PNG in the running server (the first image of a process also builds the runtime,
 seconds). The PNGs record all of it. The planner's estimate was within 5% of each time but the
 fox's, the first image of its process (39 s planned, 44 s taken). The copies here are reduced JPEGs.
 The performance mode of 0.2.0 (ConvRot, step 7 reused, FP8 text encoder) made the four images at the
-[top](#z-image-consumer), 14.8–15.1 s each at 1024² and 4 / 6 GiB; the FP8 images below come
+[top](#z-image-consumer), 14.8–15.1 s each at 1024² and 4 / 6 GiB; today's planner keeps the original text encoder there, for about 1 s more; the FP8 images below come
 from 0.1.0's performance mode, which 0.2.0 still uses when ConvRot is not installed.
 
 <table>

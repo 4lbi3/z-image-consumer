@@ -606,6 +606,10 @@ MUTATIONS = [
      "tests.test_codex_engine"),
     ("CX-E6a another inductor cache directory taken for the compile's", "zimage_consumer/precompile.py",
      "    if not _same_path(record[\"inductor\"], directory):\n", "    if False:\n", "tests.test_codex_engine"),
+    ("P3-3 the same cache directory by a link taken for another", "zimage_consumer/precompile.py",
+     "os.path.normcase(os.path.realpath(str(a))) == os.path.normcase(os.path.realpath(str(b)))",
+     "os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))",
+     "tests.test_codex_engine"),
     ("CX-E6b a cleared inductor cache taken for the compile's", "zimage_consumer/precompile.py",
      "    if any(not (directory / entry).is_file() for entry in record[\"entries\"]):\n", "    if False:\n",
      "tests.test_codex_engine"),
@@ -1237,6 +1241,13 @@ MUTATIONS = [
      "    if image_encode is not None:", "    if False:", "tests.test_img2img"),
     ("I2I-6 a change to ConvRot's weights charged to one image", "zimage_consumer/budget.py",
      "SWITCH_SHARE = 0.25\n", "SWITCH_SHARE = 1\n", "tests.test_img2img"),
+    ("P3-1 the FP8 text encoder beside ConvRot at a discount", "zimage_consumer/budget.py",
+     "    if profile[\"dit\"] == profile[\"text\"] == \"fp8\":\n        weights = LOSS[\"fp8\"]",
+     "    if profile[\"dit\"] in LOSSY_WEIGHTS and profile[\"text\"] == \"fp8\":\n        weights = LOSS[\"fp8\"]",
+     "tests.test_performance_profiles"),
+    ("P3-2 FP8 in both, dominated by ConvRot, still a candidate", "zimage_consumer/budget.py",
+     "    best = min(_without_dominated(candidates), key=", "    best = min(candidates, key=",
+     "tests.test_performance_profiles"),
 ]
 # X6, the process trees: each platform's own code, caught there (tests.test_ext6_compile.ProcessTrees runs on
 # both). The README counts both platforms' lists (tests/test_negative_controls.py).

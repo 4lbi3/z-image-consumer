@@ -158,6 +158,29 @@ class ConvRotPlanning(Base):
         bf16 = budget.plan(self.bf16, self.machine, 1024, 1024, 5.5, 8.0)
         self.assertLess(result["seconds"]["total"], bf16["seconds"]["total"] * 0.55)
 
+    def test_the_fp8_text_encoder_beside_convrot_pays_its_loss_in_full(self):
+        # 2.6 dB for about a second (docs/performance.md): it took 2 units instead of 4, and
+        # the planner chose it on the laptop.
+        profile = {"dit": "convrot", "text": "bf16", "decode": "exact", "step_cache": [7]}
+        self.assertEqual(budget.loss_of({**profile, "text": "fp8"}) - budget.loss_of(profile), budget.LOSS["fp8"])
+        both = {"dit": "fp8", "text": "fp8", "decode": "exact"}
+        self.assertEqual(budget.loss_of(both) - budget.loss_of({**both, "text": "bf16"}), budget.LOSS["two_weights"])
+
+        half = [replace(i, host_bytes=i.host_bytes // 2, device_bytes=i.device_bytes // 2) for i in self.fp8.text]
+        dit = [replace(i, host_bytes=i.host_bytes // 2, device_bytes=i.device_bytes // 2) for i in self.fp8.dit]
+        machine = replace(self.machine, disk_Bps=1.6e9, text_layer_s=0.002)
+        for size in (512, 1024):
+            for vram, ram in ((3, 6), (4, 6), (4, 8), (5.5, 6)):
+                with self.subTest(size=size, vram=vram, ram=ram):
+                    result = budget.plan(self.bf16, machine, size, size, vram, ram, mode="performance",
+                                         fp8=replace(self.fp8, text=half, dit=dit), convrot=self.convrot,
+                                         compiled=budget.compile_keys(size, size))
+                    # Nor FP8 in both, slower than ConvRot under the FP8 text encoder and farther
+                    # from the original, with a smaller sum of losses.
+                    self.assertEqual((result["profile"]["dit"], result["profile"]["text"]), ("convrot", "bf16"))
+                    fastest = result["alternatives"][0]  # or the case would show nothing
+                    self.assertEqual((fastest["dit"], fastest["text"]), ("convrot", "fp8"))
+
     def test_the_ranking_counts_a_share_of_the_compile(self):
         result = self.plan(512, 512, compiled=set())
         loss = budget.loss_of(result["profile"])

@@ -84,7 +84,10 @@ def inductor_dir(compile_dir):
 
 
 def _same_path(a, b):
-    return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+    """One place on the disk: links followed. The model manager resolves the models
+    directory and the engine does not, so with ``models`` a link the same cache had two
+    names, and the compile's record was never trusted."""
+    return os.path.normcase(os.path.realpath(str(a))) == os.path.normcase(os.path.realpath(str(b)))
 
 
 # The inductor cache's entries a compiled graph is loaded from: the FX graph and the

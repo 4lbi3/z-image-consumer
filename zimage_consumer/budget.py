@@ -85,8 +85,9 @@ WARM_UP_RAM = 512 * MiB
 # ConvRot (int8 with rotations, compiled): 26.7 dB / SSIM 0.930 from exact over 8 items,
 # against FP8's 23.7 dB / 0.870: between the two, nearer FP8 in PSNR, so 3. The step
 # cache, skip 7, alone: 33.7 dB (above the natural variation's 32), so 1, as the tiles.
-# Two lossy weights (FP8 text encoder with an FP8 or ConvRot transformer): the larger
-# loss and ``two_weights`` more. The losses add up otherwise.
+# The losses add up, but for FP8 in both: the text encoder then moves an image that is
+# already FP8's by 0.4 dB, so ``two_weights`` more than one. Beside ConvRot it costs
+# 2.6 dB (27.0 to 24.4 over 14 images, docs/performance.md), so its loss counts in full.
 LOSS = {"tiles": 1, "fp8": 4, "convrot": 3, "two_weights": 1, "step_cache": 1}
 # The price of one unit of loss: a profile is scored as its time times
 # (1 + relative * loss) plus seconds * loss, and the lowest score wins. So a tiled
@@ -800,9 +801,12 @@ def is_exact(profile):
 
 
 def loss_of(profile):
-    weights = [LOSS[kind] for kind in (profile["dit"], profile["text"]) if kind in LOSSY_WEIGHTS]
-    return ((profile["decode"] == "tiles") * LOSS["tiles"] + max(weights, default=0)
-            + (len(weights) == 2) * LOSS["two_weights"] + bool(profile.get("step_cache")) * LOSS["step_cache"])
+    if profile["dit"] == profile["text"] == "fp8":
+        weights = LOSS["fp8"] + LOSS["two_weights"]
+    else:
+        weights = sum(LOSS[kind] for kind in (profile["dit"], profile["text"]) if kind in LOSSY_WEIGHTS)
+    return ((profile["decode"] == "tiles") * LOSS["tiles"] + weights
+            + bool(profile.get("step_cache")) * LOSS["step_cache"])
 
 
 def gives_up(profile):
@@ -821,15 +825,34 @@ def gives_up(profile):
     return parts
 
 
+def _later_seconds(result):
+    """The part of a compile and of a change to ConvRot's weights that the ranking leaves
+    to later images."""
+    return ((1 - COMPILE_SHARE) * result["seconds"].get("compile", 0.0)
+            + (1 - SWITCH_SHARE) * result.get("switch_s", 0.0))
+
+
 def score(result):
     """Performance mode's ranking: the time, made dearer by the loss of the profile. A
     compile counts for ``COMPILE_SHARE`` of its seconds, a change to ConvRot's weights
     for ``SWITCH_SHARE``: later images reuse them."""
     loss = loss_of(result["profile"])
     relative, absolute = LOSS_PRICE
-    compile_s = result["seconds"].get("compile", 0.0)
-    later = (1 - COMPILE_SHARE) * compile_s + (1 - SWITCH_SHARE) * result.get("switch_s", 0.0)
-    return (result["seconds"]["total"] - later) * (1 + relative * loss) + absolute * loss
+    return (result["seconds"]["total"] - _later_seconds(result)) * (1 + relative * loss) + absolute * loss
+
+
+def _without_dominated(candidates):
+    """Performance mode: FP8 in both the transformer and the text encoder is dropped where
+    ConvRot under the same text encoder is as fast (both timed as ``score`` does): that one
+    is nearer the original, and only the way the losses add up (``LOSS``) ranks it behind."""
+    def seconds(result):
+        return result["seconds"]["total"] - _later_seconds(result)
+
+    def weights(result):
+        return result["profile"]["dit"], result["profile"]["text"]
+
+    convrot = min((seconds(r) for r in candidates if weights(r) == ("convrot", "fp8")), default=math.inf)
+    return [r for r in candidates if weights(r) != ("fp8", "fp8") or seconds(r) < convrot]
 
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
@@ -964,8 +987,8 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         chosen.refusals = list(refusals)
         raise chosen
     # Equal scores: the least loss, then the bf16 weights (the reference's own path).
-    best = min(candidates, key=lambda r: (score(r), loss_of(r["profile"]),
-                                          (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
+    best = min(_without_dominated(candidates), key=lambda r: (
+        score(r), loss_of(r["profile"]), (r["profile"]["dit"] == "lossless") + (r["profile"]["text"] == "lossless")))
     best["request"]["mode"] = mode
     best["alternatives"] = sorted(({**r["profile"], "total": r["seconds"]["total"],
                                    "compile": r["seconds"].get("compile", 0.0)} for r in candidates),
