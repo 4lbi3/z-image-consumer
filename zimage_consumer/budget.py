@@ -1134,9 +1134,9 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
         text = simulate(units, SLOTS, machine, staging=staging)[-1] + images * machine.text_extra_s
 
     # Transformer: the resident blocks arrive during the first step, each before its first
-    # use; the first step also runs the context refiners (caption tokens only). A group runs each block for every image
-    # while its weights are on the GPU: the compute of a unit is the group's, its bytes
-    # are read once.
+    # use; the first step also runs the context refiners (caption tokens only). A group runs
+    # each block for every image while its weights are on the GPU: the compute of a unit is
+    # the group's, its bytes are read once.
     count = len(inventory.dit)
     resident = {inventory.dit[i].name for i in spread_order(count)[:layout["resident"]]}
     # ConvRot: the modulated blocks run compiled (the noise refiners see the image tokens
