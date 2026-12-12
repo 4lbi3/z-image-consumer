@@ -8,7 +8,10 @@ offload, as tools/capture.py; ``--runtime disk``: the blocks read from disk, too
 where the RAM cannot hold the weights) on every case; ``ours`` runs the same cases through
 ``Engine.generate`` and compares the pixels: exit code 1 when an image of the exact mode
 differs. ``--images`` holds the inputs of ``CASES``, such as the images of
-benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``)."""
+benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``).
+
+``--dit``, ``--text`` and ``--decode`` leave the planner only that choice, to run every
+profile it may choose. Nothing of the product reads them."""
 
 import argparse
 import json
@@ -23,7 +26,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import start_temperature  # noqa: E402
-from zimage_consumer import img2img  # noqa: E402
+from zimage_consumer import budget, img2img  # noqa: E402
 from zimage_consumer.engine import GUIDANCE, STEPS, Engine, Request, generator, pixels_sha256  # noqa: E402
 
 CAT = "a watercolor painting of a cat wearing a red scarf"
@@ -62,6 +65,9 @@ def main():
     parser.add_argument("--mode", default="exact", choices=["exact", "performance"])
     parser.add_argument("--vram", type=float, default=5.5)
     parser.add_argument("--ram", type=float, default=9.0)
+    parser.add_argument("--dit", choices=["bf16", "lossless", "fp8", "convrot"], help="only this transformer")
+    parser.add_argument("--text", choices=["bf16", "lossless", "fp8"], help="only this text encoder")
+    parser.add_argument("--decode", choices=["exact", "tiles"], help="performance: only this decode, above 1024x1024")
     parser.add_argument("--start-temp", type=int, help="start each case with the GPU at this temperature, in °C "
                                                        "(tools/start_temperature.py): for times on a laptop")
     args = parser.parse_args()
@@ -82,6 +88,13 @@ def main():
         engine = Engine(args.snapshot, args.machine, fp8_dir=args.fp8_dir, convrot_dir=args.convrot_dir)
         if args.mode == "performance":
             engine.warm_compiled()  # ConvRot's graph, as the server loads it at its start
+        for role, kind in (("dit", args.dit), ("text", args.text)):
+            if kind:
+                if kind not in engine.allowed[role]:
+                    parser.error(f"--{role} {kind}: not installed, or not usable here")
+                engine.allowed[role] = {kind}
+        if args.decode:
+            budget.LOSS["tiles"] = -1000 if args.decode == "tiles" else 1000
     results, differ = {}, 0
     for case in CASES:
         name = name_of(case)
