@@ -399,7 +399,7 @@ Until 0.3 the FP8 text encoder beside ConvRot counted as 1 unit more than FP8 al
 | The original's, bf16 | 27.0 dB (21.4) | 0.923 (0.822) | 15.5 s |
 | FP8 | 24.4 dB (17.7) | 0.888 (0.735) | 14.5 s |
 
-(Each timed image, with a new prompt, started with the GPU at 60 °C.) FP8 saved 1 s and moved the image farther from the exact one in 11 of 14 cases; in one a car is gone. Its loss now counts in full beside ConvRot. With the laptop's two profiles, at 512², 1024² and 1344×768 in 15 budgets each, the planner then keeps the bf16 text encoder in every budget that fits, where ConvRot's graph is loaded; before, it took FP8 in half of them. Without ConvRot the choices are the same as before.
+(Each timed image, with a new prompt, started with the GPU at 60 °C. Later that day, after images at another budget in the same process, two more took 17.2 and 16.5 s with the bf16 one: [data](evidence/img2img/laptop-switch.json).) FP8 saved 1 s and moved the image farther from the exact one in 11 of 14 cases; in one a car is gone. Its loss now counts in full beside ConvRot. With the laptop's two profiles, at 512², 1024² and 1344×768 in 15 budgets each, the planner then keeps the bf16 text encoder in every budget that fits, where ConvRot's graph is loaded; before, it took FP8 in half of them. Without ConvRot the choices are the same as before.
 
 ### A fix to the VRAM minimum
 

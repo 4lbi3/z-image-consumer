@@ -19,13 +19,13 @@
   "exact": true,
   "pixels_sha256": "888080edd678c78c188cadfcb6b7f094485cd62cadf7fe6bff93983118fbcc37",
   "seconds": {
-   "load": 0.75,
-   "encode": 5.91,
-   "denoise": 12.28,
-   "decode": 1.28,
-   "total": 20.73
+   "load": 0.7,
+   "encode": 5.06,
+   "denoise": 13.06,
+   "decode": 1.19,
+   "total": 20.52
   },
-  "predicted_seconds": 21.3,
+  "predicted_seconds": 23.82,
   "memory": {
    "gpu_peak_GiB": 3.76,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
@@ -34,15 +34,19 @@
    "torch_max_reserved_GiB": 3.76,
    "ram_cache_GiB": 5.33,
    "process_rss_GiB": 7.43,
-   "process_rss_peak_GiB": 7.45,
+   "process_rss_peak_GiB": 7.43,
    "process_rss_start_GiB": 0.89,
-   "process_private_peak_GiB": 6.28,
+   "process_private_peak_GiB": 6.42,
    "rss_metric": "working set"
   },
   "steps": 4,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T06:32:59",
-  "wall_seconds": 20.88,
+  "created": "2026-12-12T13:14:25",
+  "wall_seconds": 20.62,
+  "gpu_celsius": [
+   60,
+   73
+  ],
   "psnr": Infinity,
   "same": true
  },
@@ -67,12 +71,12 @@
   "pixels_sha256": "95c7136d88b462c4353e57786070d60dc84a10e8bc28100530944be62c3e4b1a",
   "seconds": {
    "load": 0.0,
-   "encode": 1.0,
-   "denoise": 18.08,
-   "decode": 1.2,
-   "total": 20.61
+   "encode": 1.38,
+   "denoise": 18.05,
+   "decode": 1.09,
+   "total": 20.84
   },
-  "predicted_seconds": 21.71,
+  "predicted_seconds": 22.13,
   "memory": {
    "gpu_peak_GiB": 3.76,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
@@ -83,13 +87,17 @@
    "process_rss_GiB": 7.43,
    "process_rss_peak_GiB": 7.46,
    "process_rss_start_GiB": 7.44,
-   "process_private_peak_GiB": 6.49,
+   "process_private_peak_GiB": 6.55,
    "rss_metric": "working set"
   },
   "steps": 6,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T06:33:20",
-  "wall_seconds": 20.62,
+  "created": "2026-12-12T13:14:55",
+  "wall_seconds": 20.86,
+  "gpu_celsius": [
+   60,
+   76
+  ],
   "psnr": Infinity,
   "same": true
  },
@@ -113,30 +121,34 @@
   "exact": true,
   "pixels_sha256": "d0a7d257bd9a5ee76840e7197aa5205d640282b1faedd4a63c7a55e1a98a9b71",
   "seconds": {
-   "load": 0.47,
-   "encode": 3.56,
-   "denoise": 9.08,
+   "load": 0.0,
+   "encode": 3.5,
+   "denoise": 8.36,
    "decode": 0.42,
-   "total": 13.84
+   "total": 13.27
   },
-  "predicted_seconds": 13.0,
+  "predicted_seconds": 15.36,
   "memory": {
    "gpu_peak_GiB": 3.68,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.66,
    "torch_max_reserved_GiB": 3.68,
-   "ram_cache_GiB": 5.37,
-   "process_rss_GiB": 7.49,
-   "process_rss_peak_GiB": 7.49,
-   "process_rss_start_GiB": 7.42,
+   "ram_cache_GiB": 5.11,
+   "process_rss_GiB": 7.3,
+   "process_rss_peak_GiB": 7.3,
+   "process_rss_start_GiB": 5.36,
    "process_private_peak_GiB": 6.4,
    "rss_metric": "working set"
   },
   "steps": 5,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T06:33:34",
-  "wall_seconds": 13.84,
+  "created": "2026-12-12T13:15:28",
+  "wall_seconds": 13.27,
+  "gpu_celsius": [
+   60,
+   73
+  ],
   "psnr": Infinity,
   "same": true
  },
@@ -161,29 +173,33 @@
   "pixels_sha256": "d7fd0c93abf98467892b4bde1fbdf28242e06b9c4633e439fd12707b57397df6",
   "seconds": {
    "load": 0.0,
-   "encode": 3.12,
-   "denoise": 14.42,
-   "decode": 1.42,
-   "total": 19.33
+   "encode": 3.66,
+   "denoise": 14.44,
+   "decode": 1.34,
+   "total": 20.06
   },
-  "predicted_seconds": 20.56,
+  "predicted_seconds": 22.29,
   "memory": {
    "gpu_peak_GiB": 3.76,
    "gpu_peak_metric": "torch.cuda.max_memory_reserved",
    "measured_from": "before the runtime",
    "torch_max_allocated_GiB": 3.66,
    "torch_max_reserved_GiB": 3.76,
-   "ram_cache_GiB": 5.37,
-   "process_rss_GiB": 7.52,
-   "process_rss_peak_GiB": 7.52,
-   "process_rss_start_GiB": 7.48,
-   "process_private_peak_GiB": 6.59,
+   "ram_cache_GiB": 5.11,
+   "process_rss_GiB": 7.38,
+   "process_rss_peak_GiB": 7.43,
+   "process_rss_start_GiB": 7.41,
+   "process_private_peak_GiB": 6.55,
    "rss_metric": "working set"
   },
   "steps": 5,
   "guidance_scale": 0.0,
-  "created": "2026-12-12T06:33:53",
-  "wall_seconds": 19.34,
+  "created": "2026-12-12T13:16:02",
+  "wall_seconds": 20.08,
+  "gpu_celsius": [
+   60,
+   77
+  ],
   "psnr": Infinity,
   "same": true
  }

@@ -51,17 +51,17 @@ The dB are of one picture and one seed each. The fewer steps run, the closer the
 
 ### On the laptop
 
-RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)). **Exact mode: 4 of 4 images identical to the original.**
+RTX 3060 Laptop 6 GB, 24 GB of RAM, Windows 11, December 12, 2026, 5.5 GiB of VRAM and 8 of RAM. The original ran on the same laptop with its weights read from disk (`--runtime disk`, [references.md](references.md#the-original-on-the-laptop)), earlier that day and without control of its starting temperature. Each of our images started with the GPU at 60 °C (`--start-temp 60`); it warms to 68–78 °C while it runs. NVIDIA's *CUDA - Sysmem Fallback Policy* was set to *Prefer No Sysmem Fallback*. **Exact mode: 4 of 4 images identical to the original.**
 
 | Image | Strength | Original, from disk | Exact | Performance (ConvRot) | Performance against exact |
 |---|---|---|---|---|---|
-| 1024² | 0.5 | 154 s | 20.7 s, the first image | 14.7 s, the first image | 42.6 dB |
-| 1024² | 0.75 | 171 s | 20.6 s | 11.8 s | 40.5 dB |
-| 512² | 0.6 | 138 s | 13.8 s | 7.7 s | 41.0 dB |
-| 1344×768 | 0.6 | 145 s | 19.3 s | 12.5 s | 39.5 dB |
+| 1024² | 0.5 | 154 s | 20.6 s, the first image | 15.1 s, the first image | 42.6 dB |
+| 1024² | 0.75 | 171 s | 20.9 s | 12.5 s | 40.5 dB |
+| 512² | 0.6 | 138 s | 13.3 s | 7.7 s | 41.0 dB |
+| 1344×768 | 0.6 | 145 s | 20.1 s | 13.1 s | 39.5 dB |
 
-Every row but the second encodes a new prompt. 2048² at 0.6 took 66 s in performance mode (one image, its first); the original was not run at that size, so its pixels are not compared here.
+Every row but the second encodes a new prompt. The images peaked at 7.5 of the 8 GiB of RAM at most, and took 5 to 20% less than planned. 2048² at 0.6 took 66 s in performance mode (one image, its first, before the starting temperature was controlled); the original was not run at that size, so its pixels are not compared here.
 
 From the page, at its own budget (4 GiB of VRAM, 7.5 of RAM), 1024² at 0.75 took 31.9 s in exact mode (the server's first image, 27 planned), and 14.4 s in performance mode with a new prompt each time.
 
-That check found a fault of the planner: after an exact image, the performance mode stayed on the exact weights at 0.75, at 21 s an image, because one image of six steps did not pay for the change of weights. Now the choice counts a quarter of that cost ([performance.md](performance.md#how-the-planner-chooses)). Checked on the VAST with a new prompt each time: 25.9 s in exact mode, then 19.6 s in performance mode with the change, then 10.9 s. At low strength, where ConvRot saves little, the mode may still keep the exact weights.
+That check found a fault of the planner: after an exact image, the performance mode stayed on the exact weights at 0.75, at 21 s an image, because one image of six steps did not pay for the change of weights. Now the choice counts a quarter of that cost ([performance.md](performance.md#how-the-planner-chooses)). Checked on the VAST with a new prompt each time: 25.9 s in exact mode, then 19.6 s in performance mode with the change, then 10.9 s. On the laptop, each from 60 °C: 26.6 s, then 20.0 s with the change, then 14.1 and 13.9 s. At low strength, where ConvRot saves little, the mode may still keep the exact weights.
