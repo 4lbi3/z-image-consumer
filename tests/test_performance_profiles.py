@@ -167,16 +167,19 @@ class ConvRotPlanning(Base):
         self.assertEqual(budget.loss_of(both) - budget.loss_of({**both, "text": "bf16"}), budget.LOSS["two_weights"])
 
         half = [replace(i, host_bytes=i.host_bytes // 2, device_bytes=i.device_bytes // 2) for i in self.fp8.text]
-        dit = [replace(i, host_bytes=i.host_bytes // 2, device_bytes=i.device_bytes // 2) for i in self.fp8.dit]
+        # The FP8 transformer: ConvRot's bytes, and a bf16 work buffer.
+        dit, refiners = ([replace(i, work_bytes=b.device_bytes, dequant_bytes=b.device_bytes // 6)
+                          for i, b in zip(getattr(self.convrot, part), getattr(self.bf16, part))]
+                         for part in ("dit", "refiners"))
         machine = replace(self.machine, disk_Bps=1.6e9, text_layer_s=0.002)
         for size in (512, 1024):
-            for vram, ram in ((3, 6), (4, 6), (4, 8), (5.5, 6)):
+            for vram, ram in ((3, 6), (3, 8), (3.5, 6), (4, 6)):
                 with self.subTest(size=size, vram=vram, ram=ram):
                     result = budget.plan(self.bf16, machine, size, size, vram, ram, mode="performance",
-                                         fp8=replace(self.fp8, text=half, dit=dit), convrot=self.convrot,
-                                         compiled=budget.compile_keys(size, size))
-                    # Nor FP8 in both, slower than ConvRot under the FP8 text encoder and farther
-                    # from the original, with a smaller sum of losses.
+                                         fp8=replace(self.fp8, text=half, dit=dit, refiners=refiners),
+                                         convrot=self.convrot, compiled=budget.compile_keys(size, size))
+                    # Nor FP8 in both, which won at 512² with 3 / 8 and 3.5 / 6 GiB: slower than ConvRot
+                    # under the FP8 text encoder and farther from the original, its sum of losses is smaller.
                     self.assertEqual((result["profile"]["dit"], result["profile"]["text"]), ("convrot", "bf16"))
                     fastest = result["alternatives"][0]  # or the case would show nothing
                     self.assertEqual((fastest["dit"], fastest["text"]), ("convrot", "fp8"))
