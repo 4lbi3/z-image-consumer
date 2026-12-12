@@ -415,12 +415,12 @@ let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, p
 let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
 // Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
 // plan applied last answers exactly them and nothing is on its way (asking: plans and the
-// presets' free memory). Every input (the prompt, the size, the mode, a preset, chosen again
+// presets' free memory; imageAsked: an input image chosen). Every input (the prompt, the size, the mode, a preset, chosen again
 // too, a budget, and a budget Lightest follows) goes through change(), a new revision
 // (inputsRev); a plan asked for an older revision is dropped before it touches anything, its
 // minimum included. A preset's read of the free memory applies only if no budget was replaced
 // since it was asked (budgetRev, advanced by change() alone).
-let inputsRev = 0, asking = 0, budgetRev = 0;
+let inputsRev = 0, asking = 0, budgetRev = 0, imageAsked = null;
 // The browser's storage, read and written here alone, never in the way: a value that is not an
 // object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
 // full, or blocked) is left out while the page goes on as if it had been kept.
@@ -446,10 +446,12 @@ const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared
 if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
                                  preset: DEFAULT_PRESET, vram: null, ram: null,
-                                 image: null, strength: 6 }, stored);
+                                 image: null, madeFrom: null, strength: 6 }, stored);
 // Image to image: the id the server gave the input image, and the strength in eighths: with 8
-// steps only these eight differ (docs/img2img.md).
+// steps only these eight differ (docs/img2img.md). madeFrom: what the result whose settings are
+// in the form started from ([SHA-256 of its pixels, width, height]); the server refuses another.
 if (typeof settings.image !== "string") settings.image = null;
+if (!Array.isArray(settings.madeFrom)) settings.madeFrom = null;
 if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 6;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
 // pipeline takes up to 2^63 - 1.
@@ -474,8 +476,10 @@ function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.display = "block";
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
 }
-async function api(path, body) {
-  const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+async function api(path, body, signal) {
+  const file = body instanceof Blob;  // sent as it is
+  const options = body === undefined ? {} : { method: "POST", signal, body: file ? body : JSON.stringify(body),
+                                              headers: { "Content-Type": file ? "application/octet-stream" : "application/json" } };
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || response.statusText);
@@ -486,7 +490,8 @@ async function api(path, body) {
 function request() {
   return { prompt: settings.prompt, width: settings.width, height: settings.height, seed: settings.seed,
            vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode,
-           ...(settings.image ? { image: settings.image, strength: settings.strength / 8 } : {}) };
+           ...(settings.image ? { image: settings.image, strength: settings.strength / 8 } : {}),
+           ...(settings.madeFrom ? { made_from: settings.madeFrom } : {}) };
 }
 
 // What Fastest and Balanced give with the memory free now (info.defaults).
@@ -616,6 +621,8 @@ function change(patch, delay = 120) {
   if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
   // A budget replaced: a preset's read of the free memory on its way no longer applies.
   if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;
+  // The input image set or removed: one still loading is an older choice, dropped.
+  if ("image" in patch && imageAsked) { imageAsked.abort(); imageAsked = null; }
   showControls(patch);
   render();
   if (replan) schedulePlan(delay);
@@ -637,9 +644,10 @@ function showControls(patch, texts = {}) {
 }
 
 // The plan on screen answers the inputs as they are, and nothing is still to come (the
-// pause before a plan, a plan or the free memory asked): only then may Generate send them.
+// pause before a plan, a plan or the free memory asked, an input image): only then may Generate
+// send them.
 function planCurrent() {
-  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null;
+  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && imageAsked === null;
 }
 function canGenerate() { return planCurrent() && plan.ok; }
 
@@ -717,9 +725,21 @@ function renderEstimate() {
   const box = $("estimate");
   box.replaceChildren();
   $("generate").disabled = !canGenerate();  // the button's state, from the rule generate() keeps
+  if (imageAsked) {
+    box.className = "estimate waiting";
+    box.textContent = lastState && lastState.current ? "Loading the input image… It may have to wait for the image being made, which has the RAM."
+                                                     : "Loading the input image…";
+    return;
+  }
   if (planError !== null) {
     box.className = "estimate refused";
-    box.append(el("div", "refusal", planError));
+    const div = el("div", "refusal", planError);
+    if (settings.madeFrom) {  // another input image is not what these settings gave: only if the user says so
+      const b = el("button", "small-btn", settings.image ? "Use the image chosen" : "Go on without an image");
+      b.onclick = () => change({ madeFrom: null });
+      div.append(document.createElement("br"), b);
+    }
+    box.append(div);
     return;
   }
   const current = planCurrent();
@@ -915,23 +935,36 @@ async function generate() {
 }
 
 // ---- the input image (image to image) -------------------------------------------
-// The server keeps it in memory and gives its id; the size follows the image.
-async function setInputImage(body) {
+// The server keeps it in memory and gives its id; `source` is a file, or {file: a result's
+// name}. Until it answers, Generate waits (imageAsked) and the image before stays on screen; an
+// answer that is no longer the last choice (another image, or change() with one, or none) is
+// dropped. The size follows the image, unless it was changed meanwhile, or is that of the result
+// whose settings are in the form (madeFrom) and whose image this should be.
+const MAX_FILE = 64 * 2 ** 20;  // server.MAX_FILE
+async function chooseImage(source) {
+  if (source.size > MAX_FILE) { toast("The image's file must be of 64 MB at most."); return; }
+  const sizeTyped = () => `${$("width").value}x${$("height").value}`, size = sizeTyped();
+  // A plan on screen: the image it had was the one its settings ask for. This is a new start.
+  const madeFrom = source.file || planCurrent() ? null : settings.madeFrom;
+  if (imageAsked) imageAsked.abort();
+  const asked = imageAsked = new AbortController();
+  renderEstimate();
   try {
-    const answer = await api("/api/image", body);
-    change({ image: answer.image, width: answer.width, height: answer.height });
-  } catch (error) { toast(error.message); }
-}
-function readInputImage(file) {
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => setInputImage({ data: String(reader.result).split(",")[1] || "" });
-  reader.onerror = () => toast("Cannot read this file.");
-  reader.readAsDataURL(file);
+    const answer = await api("/api/image", source, asked.signal);
+    if (asked !== imageAsked) return;
+    change({ image: answer.image, madeFrom,
+             ...(madeFrom || sizeTyped() !== size ? {} : { width: answer.width, height: answer.height }) });
+  } catch (error) {
+    if (asked !== imageAsked) return;
+    imageAsked = null;
+    toast(error.message);
+    renderEstimate();
+  }
 }
 // An input image kept over a reload that the server no longer has (it restarted): said, removed.
 async function checkInputImage() {
-  if (!settings.image || (await fetch(`/api/image/${settings.image}`)).ok) return;
+  const image = settings.image;
+  if (!image || (await fetch(`/api/image/${image}`)).ok || settings.image !== image || imageAsked) return;
   change({ image: null });
   toast("The input image is no longer on the server: choose it again.");
 }
@@ -1043,16 +1076,16 @@ function showImage(file) {
   const reuse = el("button", "small-btn", "Use these settings");
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
   // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
-  // The input image is not in the PNG: the one on screen stays, if any.
-  reuse.onclick = () => {
-    if (r.image_sha256 && !settings.image) toast("This result started from an image: choose it too.");
-    change({ ...(r.image_sha256 ? { strength: Math.max(1, Math.ceil(r.strength * 8)) } : { image: null }),
-                                 prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
-                                 ram: r.ram_gib, newSeed: false, preset: "custom" });
-  };
+  // The input image is not in the PNG, its SHA-256 is: the one on screen stays, if any, and the
+  // server refuses it when it is not that one (madeFrom).
+  reuse.onclick = () => change({
+    ...(r.image_sha256 ? { image: settings.image, madeFrom: [r.image_sha256, r.width, r.height], strength: Math.max(1, Math.ceil(r.strength * 8)) }
+                       : { image: null, madeFrom: null }),
+    prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
+    ram: r.ram_gib, newSeed: false, preset: "custom" });
   const again = el("button", "small-btn", "Start from this image");
   again.title = "Image to image: this result becomes the input image";
-  again.onclick = () => setInputImage({ file });
+  again.onclick = () => chooseImage({ file });
   const open = el("a", "small-btn", "Open PNG");
   open.href = `/outputs/${encodeURIComponent(file)}`; open.target = "_blank"; open.style.textDecoration = "none"; open.style.color = "inherit";
   actions.append(reuse, again, open); meta.append(actions);
@@ -1367,14 +1400,14 @@ $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFix
 $("strength").addEventListener("input", (e) => change({ strength: +e.target.value }));
 $("pickImage").onclick = () => {
   const input = el("input");
-  input.type = "file"; input.accept = "image/*";
-  input.onchange = () => readInputImage(input.files[0]);
+  input.type = "file"; input.accept = "image/jpeg,image/png,image/webp,image/bmp,image/gif";  // img2img.FORMATS
+  input.onchange = () => { if (input.files[0]) chooseImage(input.files[0]); };
   input.click();
 };
-$("dropImage").onclick = () => change({ image: null });
-document.addEventListener("paste", (e) => { const file = imageIn(e.clipboardData && e.clipboardData.files); if (file) { e.preventDefault(); readInputImage(file); } });
+$("dropImage").onclick = () => change({ image: null, madeFrom: null });
+document.addEventListener("paste", (e) => { const file = imageIn(e.clipboardData && e.clipboardData.files); if (file) { e.preventDefault(); chooseImage(file); } });
 document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => { e.preventDefault(); const file = imageIn(e.dataTransfer && e.dataTransfer.files); if (file) readInputImage(file); });
+document.addEventListener("drop", (e) => { e.preventDefault(); const file = imageIn(e.dataTransfer && e.dataTransfer.files); if (file) chooseImage(file); });
 $("generate").onclick = generate;
 $("modelsBtn").onclick = openModels;
 $("modelsClose").onclick = closeModels;

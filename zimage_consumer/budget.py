@@ -43,7 +43,7 @@ running the blocks in order. The waits that matter (a slot still in use, a
 staging buffer not yet copied, the disk) are the runtime's.
 """
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import functools
 import json
 import math
@@ -134,6 +134,7 @@ COMPILED_GRAPH = "blocks-dynamic"
 
 # Image to image: the VAE encode's time in VRAM against the decode's (docs/img2img.md).
 ENCODE_DECODE_RATIO = 0.6
+VAE_LIVE = 16 * MiB  # see vae_limit
 
 
 def _round_up(value, multiple):
@@ -537,7 +538,8 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
     ``launch``: seconds the Python thread takes to launch one unit's kernels; with one
     slot the loader waits that long after every streamed unit before its next read.
     ``where`` may be a pair, ``("resident", "cache")`` or ``("resident", "disk")``: a resident
-    block at the first step, which the loader brings into its own buffer: no slot to wait for.
+    block at the first step, which the loader brings into its own buffer: no slot to wait
+    for, unless it is compressed: then it is decoded from a free slot, given back at once.
     A fifth element, ``decode``: seconds of the GPU decode of a compressed unit, on the
     copy stream after its copy; the computation it runs beside is delayed by
     ``machine.decode_contention`` of the time they overlap."""
@@ -547,9 +549,10 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
     compute_free = 0.0
     cpu = 0.0  # the Python thread: launches the blocks, waits for streamed units and syncs
     slot_free = [0.0] * slots  # compute end of each slot's last unit
-    slot_released = [0.0] * slots  # when the Python thread released each slot's last unit
+    slot_released = [0.0] * slots  # when each slot's last unit was released, and in which order:
+    slot_turn = list(range(slots))  # the free slots are taken first come, first served
     staging_free = [0.0] * staging  # copy end of each staging buffer's last unit
-    streamed = disk_reads = 0
+    disk_reads, turn = 0, slots
     ends = []
     for _ in range(steps):
         for unit in units:
@@ -560,23 +563,21 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
                 cpu += launch
             else:
                 own = isinstance(where, tuple)
-                if own:
-                    where = where[1]
-                    ready = disk_free
-                else:
-                    slot = streamed % slots
-                    streamed += 1
+                where, slot, ready = where[1] if own else where, None, disk_free
+                decode = unit[4] if len(unit) > 4 else 0.0
+                if decode or not own:
+                    slot = min(range(slots), key=lambda i: (slot_released[i], slot_turn[i]))
+                    slot_turn[slot], turn = turn, turn + 1
                     ready = disk_free = max(disk_free, slot_released[slot])  # the loader takes a free slot
                 if where == "disk":
                     buffer = disk_reads % staging
                     disk_reads += 1
                     start = max(disk_free, staging_free[buffer])
                     ready = disk_free = start + nbytes / machine.disk_Bps
-                copy_start = max(copy_free, 0.0 if own else slot_free[slot], ready)
+                copy_start = max(copy_free, 0.0 if slot is None else slot_free[slot], ready)
                 copy_free = copy_start + nbytes / machine.h2d_Bps
                 if where == "disk":
                     staging_free[buffer] = copy_free
-                decode = unit[4] if len(unit) > 4 else 0.0
                 if decode:
                     low, copy_free = copy_free, copy_free + decode
                     overlap = sum(max(0.0, min(copy_free, end) - max(low, start)) for start, end in busy)
@@ -587,6 +588,8 @@ def simulate(units, slots, machine, steps=1, staging=STAGING, launch=0.0):
                 cpu = max(cpu, ready) + launch  # acquired once loaded, released once launched
                 if not own:
                     slot_free[slot], slot_released[slot] = compute_free, cpu
+                elif slot is not None:
+                    slot_released[slot] = ready  # what follows on the copy stream runs after the decode
             if len(unit) > 3 and unit[3]:
                 cpu = max(cpu, compute_free)
         ends.append(compute_free)
@@ -706,11 +709,11 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
     cache_bytes, names = sum(u.host_bytes for u in cached), {u.name for u in cached}
-    vae_limit = max(0, cap - inventory.vae.device_bytes - _latent_bytes(width, height))
+    limit = vae_limit(cap, inventory.vae.device_bytes, _latent_bytes(width, height))
     if vae_tiling == "exact":
-        decodes = [(width * height, decode_plan(inventory, width, height, vae_limit))]
+        decodes = [(width * height, decode_plan(inventory, width, height, limit))]
     elif vae_tiling == "tiles":
-        decodes = tiles_plan(inventory, width, height, vae_limit)
+        decodes = tiles_plan(inventory, width, height, limit)
     else:
         raise ValueError(f"the planner models the exact and the tiles decode, not {vae_tiling!r}")
     from .decode import combine_reports
@@ -720,8 +723,8 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     encode = None
     if img2img_steps is not None and not image_encoded:  # the two never run together: the larger need counts
         encoder_bytes = _encoder_bytes(inventory.vae_config)
-        pixels = 3 * width * height * 2
-        encode = _encode_plan(inventory.vae_config, width, height, max(0, cap - encoder_bytes - pixels) // MiB)
+        encode = _encode_plan(inventory.vae_config, width, height,
+                              vae_limit(cap, encoder_bytes, _pixel_bytes(width, height)) // MiB)
         decode_host = max(decode_host, decode_host_bytes(encode))
         device_need = max(device_need, encode["scratch_device_need_bytes"] + encoder_bytes)
     base = machine.base_rss + (staging - STAGING) * inventory.staging_unit
@@ -755,12 +758,28 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
 
 @functools.lru_cache(maxsize=4)
 def _encoder_bytes(config):
-    return sum(2 * p.numel() for p in _meta_vae(config).encoder.parameters())
+    return module_bytes(_meta_vae(config).encoder)
 
 
 def encoded_image_bytes(width, height):
     """One entry of ``runtime.ImageCache``: the posterior's mean and log-variance."""
     return 2 * _latent_bytes(width, height)
+
+
+def vae_limit(cap, weights, tensors):
+    """The VRAM an encode or an exact decode may use beyond the module's ``weights`` and its
+    input (``tensors`` bytes): the planner's figure, and the runtime's (unless less is free),
+    so that both place the same tensors in host RAM. ``VAE_LIVE`` is left for what the
+    pipeline holds beside them (the prompt's embeddings, the latents)."""
+    return max(0, cap - weights - tensors - VAE_LIVE) // MiB * MiB
+
+
+def module_bytes(module):
+    return sum(2 * p.numel() for p in module.parameters())
+
+
+def _pixel_bytes(width, height):
+    return 3 * width * height * 2
 
 
 def _latent_bytes(width, height):
@@ -856,23 +875,28 @@ def score(result):
 
 def _without_dominated(candidates):
     """Performance mode: FP8 in both the transformer and the text encoder is dropped where
-    ConvRot under the same text encoder is as fast (both timed as ``score`` does): that one
-    is nearer the original, and only the way the losses add up (``LOSS``) ranks it behind."""
+    ConvRot under the same text encoder, with the same decode and the same steps skipped, is
+    as fast (both timed as ``score`` does): that one is nearer the original, and only the way
+    the losses add up (``LOSS``) ranks it behind. With another decode or other steps the two
+    were not compared, and ``score`` decides."""
     def seconds(result):
         return result["seconds"]["total"] - _later_seconds(result)
 
     def weights(result):
         return result["profile"]["dit"], result["profile"]["text"]
 
-    convrot = min((seconds(r) for r in candidates if weights(r) == ("convrot", "fp8")), default=math.inf)
-    return [r for r in candidates if weights(r) != ("fp8", "fp8") or seconds(r) < convrot]
+    def rest(result):
+        return result["profile"]["decode"], tuple(result["profile"].get("step_cache") or ())
+
+    convrot = {rest(r): seconds(r) for r in candidates if weights(r) == ("convrot", "fp8")}
+    return [r for r in candidates if weights(r) != ("fp8", "fp8") or seconds(r) < convrot.get(rest(r), math.inf)]
 
 
 def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", prompt_cached=False,
          caption_tokens=CAPTION_TOKENS, first_image=False, cached_now=None, fp8=None, loaded=None,
          prompt_cache_entries=PROMPT_CACHE_ENTRIES, slots=None, staging=STAGING, images=1, lossless=None,
          allowed=None, convrot=None, compiled=None, compiled_cached=None, step_cache=True, img2img_steps=None,
-         image_encoded=False):
+         image_encoded=False, images_held=0):
     """The fastest configuration within the budgets, with its memory peaks and time.
 
     ``images``: a group of that many images at this size, run together
@@ -881,7 +905,10 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
 
     ``img2img_steps``: image to image (docs/img2img.md), the steps that run, for one
     image; the step cache is not planned. ``image_encoded``: the runtime there now has
-    encoded this input image already (``runtime.ImageCache``).
+    encoded this input image already (``runtime.ImageCache``), and ``images_held`` the bytes
+    of all those it holds: a profile that keeps that runtime counts them, one that builds
+    another (``first_image``, a change of weights) does not: they go with the old one. Both
+    count this image's own.
 
     ``vram_gib`` is the whole-device budget (CUDA context included); ``ram_gib`` the
     process's RAM, everything included. Raises ``Infeasible`` with the minimum
@@ -929,6 +956,13 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
       compiled already: ``seconds["compile"]``."""
     if mode not in ("exact", "performance"):
         raise ValueError(mode)
+
+    def holding(new):
+        """The machine with the encoded input images a runtime, a new one or the one there, holds."""
+        own = 0 if img2img_steps is None or image_encoded and not new else encoded_image_bytes(width, height)
+        held = own + (0 if new else images_held)
+        return replace(machine, base_rss=machine.base_rss + held) if held else machine
+
     weights = {"bf16": inventory}
     if lossless is not None:
         weights["lossless"] = lossless
@@ -948,7 +982,7 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
             what = " and ".join(name for name, kinds in (("transformer", dits), ("text encoder", texts)) if not kinds)
             raise Infeasible(f"the {mode} mode has no {what} installed", {"models": mode})
     if mode == "exact" and dits == texts == ["bf16"]:
-        result = _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, "exact", prompt_cached,
+        result = _plan_profile(inventory, holding(first_image), width, height, vram_gib, ram_gib, "exact", prompt_cached,
                                caption_tokens, first_image, cached_now, prompt_cache_entries, slots, staging,
                                images, img2img_steps=img2img_steps, image_encoded=image_encoded)
         result["request"]["mode"] = mode
@@ -964,7 +998,7 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
             for decode in ("exact",) if single_tile else ("exact", "tiles"):
                 for steps in caches:
                     try:
-                        result = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
+                        result = _plan_profile(mixed, holding(first_image or switch), width, height, vram_gib, ram_gib, decode,
                                                prompt_cached and not switch, caption_tokens, first_image or switch,
                                                None if switch else cached_now, prompt_cache_entries, slots, staging,
                                                images, steps, img2img_steps, image_encoded and not switch)
@@ -975,7 +1009,7 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
                         result["seconds"]["rebuild"] = machine.rebuild_s
                         _add_seconds(result, machine.rebuild_s)
                         if dit == "convrot":  # against the same image with these weights already loaded
-                            settled = _plan_profile(mixed, machine, width, height, vram_gib, ram_gib, decode,
+                            settled = _plan_profile(mixed, holding(True), width, height, vram_gib, ram_gib, decode,
                                                     prompt_cached, caption_tokens, False, None, prompt_cache_entries,
                                                     slots, staging, images, steps, img2img_steps, image_encoded)
                             result["switch_s"] = max(0.0, round(result["seconds"]["total"]
@@ -1092,7 +1126,8 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
         # counts it against the device: more VRAM keeps it in VRAM instead.
         least = (machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB + inventory.vae.device_bytes
-                 + _latent_bytes(width, height) + probe["decode_plan"]["scratch_peak_bytes"] * MiB + 128 * MiB)
+                 + _latent_bytes(width, height) + VAE_LIVE + probe["decode_plan"]["scratch_peak_bytes"] * MiB
+                 + 128 * MiB)
         what = "exact decode" if vae_tiling == "exact" else "tiled decode"
         raise Infeasible(f"VRAM: the {what} of {width}x{height} needs at least {math.ceil(least / GiB * 10) / 10:.1f} GiB "
                          f"(its largest cuDNN workspace)", {"vram_GiB": least / GiB})
@@ -1199,7 +1234,7 @@ def _estimate(inventory, machine, layout, tokens, caption_tokens, width, height,
     names = warm
     steady = simulate(step_units(False), layout["slots"], machine, steps=4, staging=staging, launch=launch)
     step = steady[-1] - steady[-2] + images * machine.step_extra_s
-    denoise = first + ((img2img_steps or STEPS) - 1) * step
+    denoise = first + ((STEPS if img2img_steps is None else img2img_steps) - 1) * step
     for skipped in step_cache:
         # A skipped step runs the noise refiners only; the step after it starts with
         # nothing prefetched beyond them, as a step after an idle pipeline.

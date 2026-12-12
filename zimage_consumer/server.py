@@ -12,9 +12,11 @@ other web pages cannot start images.
     GET  /                  the page
     GET  /api/info          machine, defaults, sizes
     GET  /api/defaults      the budgets free now (VRAM others do not use, RAM available)
-    POST /api/plan          {prompt, width, height, vram_gib, ram_gib, mode, image?, strength?} -> plan or refusal
-    POST /api/image         {data: base64} or {file: a result's name} -> {image: its id, width, height}: an input
-                            image (image to image), kept in memory; GET /api/image/ID is a small JPEG of it
+    POST /api/plan          {prompt, width, height, vram_gib, ram_gib, mode, image?, strength?, made_from?}
+                            -> plan or refusal
+    POST /api/image         the file's bytes (application/octet-stream) or {file: a result's name}
+                            -> {image: its id, width, height}: an input image (image to image), kept in
+                            memory; GET /api/image/ID is a small JPEG of it
     POST /api/generate      same body plus seed -> {job}
     POST /api/cancel        {job} -> cancels it, running or queued
     GET  /api/events        server-sent events with the state
@@ -38,7 +40,6 @@ The server starts without models: the page then shows what to download, and the
 engine is built once the base files, some weights and the machine profile are there.
 """
 
-import base64
 from collections import OrderedDict, deque
 import contextlib
 from dataclasses import replace
@@ -50,6 +51,7 @@ import itertools
 import json
 from pathlib import Path
 import re
+import tempfile
 import sys
 import threading
 import time
@@ -59,7 +61,7 @@ import os
 import webbrowser
 
 from . import budget, img2img
-from .engine import STEPS, Cancelled, Request, read_metadata
+from .engine import STEPS, Cancelled, Request, pixels_sha256, read_metadata
 
 SETUP_DEFAULTS = {"vram_gib": 5.5, "ram_gib": 8.0, "device_total_gib": 6.0, "ram_total_gib": 16.0,
                   "ram_available_gib": 8.0}  # before the engine exists: only to draw the sliders
@@ -72,6 +74,12 @@ SIZES = [  # (label, width, height)
     ("9:16", 720, 1280), ("16:9", 1280, 720),
 ]
 IMAGES_KEPT = 4  # input images held in memory
+MAX_JSON = 2**20  # bytes of a request's body
+MAX_FILE = 64 * 2**20  # bytes of an input image's file
+# Of the RAM an image's plan leaves within its budget (budget.RAM_MARGIN at least), what stays
+# for the image itself (its pixels, its PNG); the input images that arrive meanwhile may take
+# the rest (App.input_memory).
+IMAGE_OWN_RAM = budget.RAM_MARGIN // 2
 NAME = re.compile(r"^[\w.-]+\.png$")
 
 
@@ -148,9 +156,11 @@ def refusal(error):
 class Job:
     ids = itertools.count(1)
 
-    def __init__(self, request):
+    def __init__(self, request, source=None):
         self.id = next(self.ids)
         self.request = request
+        self.source = source  # the InputImage it starts from, until it ends
+        self.room = None  # RAM that input images may take while it runs (App.input_memory); None: not planned yet
         self.status = "queued"  # running, done, failed, cancelled, refused
         self.phase = None
         self.step = 0
@@ -160,10 +170,31 @@ class Job:
         self.error = None
         self.cancel = False
 
+    def end(self, status):
+        """Over: what it keeps is a record (``App.recent``), not the pixels it started from."""
+        self.status, self.source, self.request = status, None, self.request.released()
+
     def state(self):
         return {"id": self.id, "status": self.status, "phase": self.phase, "step": self.step, "steps": self.request.steps,
                 "request": request_view(self.request), "plan": self.plan, "result": self.result, "error": self.error,
                 "elapsed": round((self.finished or time.monotonic()) - self.started, 2) if self.started else None}
+
+
+class InputImage:
+    """An input image as the server keeps it: its pixels (``img2img.open_image``), a small
+    JPEG, and the SHA-256 of the pixels it gave at each size asked for."""
+
+    def __init__(self, pixels):
+        self.pixels, self.digests = pixels, {}
+        small = io.BytesIO()
+        pixels.resize([max(1, round(side * min(1, 320 / max(pixels.size)))) for side in pixels.size],
+                      reducing_gap=2.0).save(small, "JPEG", quality=85)
+        self.small = small.getvalue()
+
+    def at(self, width, height):
+        made = img2img.fit(self.pixels, width, height)
+        self.digests[width, height] = pixels_sha256(made)
+        return made
 
 
 class NotReady(Exception):
@@ -171,6 +202,9 @@ class NotReady(Exception):
 
 
 class App:
+    inputs_waiting = 0  # input images that wait for RAM (input_memory)
+    input_busy = False  # one is being read
+
     def __init__(self, engine, out, manager=None, make_engine=None, can_build=None):
         """``engine`` may be None (no models yet): ``make_engine`` builds it once
         ``can_build()`` says the base files and the machine profile are there, after a
@@ -187,8 +221,7 @@ class App:
         self.queue = deque()
         self.current = None
         self.recent = deque(maxlen=20)  # finished jobs
-        self.images = OrderedDict()  # input images by id, the last used last
-        self.prepared = None, None  # (id, width, height), the image made to that size
+        self.images = OrderedDict()  # InputImage by id, the last used last
         self.images_lock = threading.Lock()
         # Held while an image is made, and while a task of the manager that must not run
         # beside one does (a conversion, the Triton test, the measure): see exclusive().
@@ -421,24 +454,80 @@ class App:
 
     # ---- the input image (image to image, docs/img2img.md) ----------------------------
 
-    def add_image(self, data):
-        """Keep an input image, in memory only: ``data`` (the file, base64) or ``file`` (a
-        result's name). Returns its id and the size proposed for the result."""
-        if "file" in data:
-            if not isinstance(data["file"], str) or not NAME.match(data["file"]):
+    @contextlib.contextmanager
+    def input_memory(self, need, keeps=0, wait=True):
+        """The one way to the RAM an input image takes: ``need`` bytes at most inside,
+        ``keeps`` of them after. One at a time, and never beyond the budget of the image
+        being made: what its plan leaves (``Job.room``) is all there is until it ends. With
+        more to take, wait for its end (the next image starts after, and is planned with
+        what this one kept), or raise NotReady when not to ``wait``."""
+        def fits():
+            job = self.current
+            return not self.input_busy and (job is None or job.room is not None and need <= job.room)
+
+        with self.changed:
+            if not wait and not fits():
+                raise NotReady("the input image is checked when the image being made is done")
+            self.inputs_waiting += 1
+            try:
+                self.changed.wait_for(fits)
+            finally:
+                self.inputs_waiting -= 1
+            self.input_busy = True
+        kept = 0
+        try:
+            yield
+            kept = keeps
+        finally:
+            with self.changed:
+                self.input_busy = False
+                if self.current is not None and self.current.room is not None:
+                    self.current.room -= kept
+                self.changed.notify_all()
+
+    def _after_inputs(self):
+        """Wait, holding ``changed``, until no input image is being read or waits to be: an
+        image is planned from the RAM the process holds, which must not grow meanwhile."""
+        self.changed.wait_for(lambda: not self.input_busy and not self.inputs_waiting)
+
+    def add_image(self, source, key=None):
+        """Keep an input image, in memory only: ``source`` is a binary file, or {file: a
+        result's name}. ``key``: the file's SHA-256, when known. Returns its id and the size
+        proposed for the result."""
+        if isinstance(source, dict):
+            if not isinstance(source.get("file"), str) or not NAME.match(source["file"]):
                 raise ValueError("not the name of a result")
-            raw = (self.out / data["file"]).read_bytes()
-        else:
-            raw = base64.b64decode(data["data"], validate=True)
-        image = img2img.open_image(io.BytesIO(raw))
-        key = hashlib.sha256(raw).hexdigest()
+            with open(self.out / source["file"], "rb") as file:
+                return self.add_image(file)
+        key = key or hashlib.file_digest(source, "sha256").hexdigest()
         with self.images_lock:
-            self.images[key] = image
+            entry = self.images.get(key)
+        if entry is None:
+            source.seek(0)
+            entry = InputImage(img2img.open_image(
+                source, room=lambda need: self.input_memory(need, 4 * img2img.KEPT_PIXELS)))
+        with self.images_lock:
+            entry = self.images.setdefault(key, entry)
             self.images.move_to_end(key)
             while len(self.images) > IMAGES_KEPT:
                 self.images.popitem(last=False)
-        width, height = img2img.fit_size(*image.size)
+        width, height = img2img.fit_size(*entry.pixels.size)
         return {"image": key, "width": width, "height": height}
+
+    def receive_image(self, stream, length):
+        """``add_image`` of a request's body, through a temporary file: none of it stays in RAM."""
+        if not 0 < length <= MAX_FILE:
+            raise ValueError(f"the image's file must be of {MAX_FILE >> 20} MB at most")
+        digest = hashlib.sha256()
+        with tempfile.TemporaryFile() as file:
+            while length:
+                part = stream.read(min(length, 2**20))
+                if not part:
+                    raise ValueError("the image did not arrive whole")
+                digest.update(part)
+                file.write(part)
+                length -= len(part)
+            return self.add_image(file, digest.hexdigest())
 
     def image(self, key):
         with self.images_lock:
@@ -448,19 +537,34 @@ class App:
             return self.images[key]
 
     def request(self, data):
-        """The request of the page's JSON; its ``image`` is the id ``add_image`` gave."""
+        """``(request, source)`` of the page's JSON. ``image`` is the id ``add_image`` gave:
+        the request is then without pixels (``Request.image_sha256``; "" when they were not
+        made at this size yet), and ``source`` is the ``InputImage`` to make them from, when
+        it runs (``_run``). ``made_from`` ([SHA-256, width, height]: what an earlier result
+        started from, as its PNG says) refuses any other input image, or none."""
         if not isinstance(data, dict):
             raise ValueError("expected a JSON object")
         data = dict(data)
-        key = data.pop("image", None)
+        key, made_from = data.pop("image", None), data.pop("made_from", None)
         request = Request.from_dict(data)
-        if key is None:
-            return request
-        source, prepared = self.image(key), (key, request.width, request.height)
-        with self.images_lock:  # the last one made: the page plans at every change
-            if self.prepared[0] != prepared:
-                self.prepared = prepared, img2img.prepare(source, request.width, request.height)
-            return replace(request, image=self.prepared[1]).check()
+        source = None if key is None else self.image(key)
+        if made_from is not None:
+            self._check_source(source, *made_from)
+        if source is None:
+            return request, None
+        digest = source.digests.get((request.width, request.height), "")
+        return replace(request, image_sha256=digest).check(), source
+
+    def _check_source(self, source, digest, width, height):
+        if source is None:
+            raise ValueError("these settings are of a result that started from an image: choose that image too")
+        replace(Request("a size to check"), width=width, height=height).check()
+        if (width, height) not in source.digests:
+            size = source.pixels.size
+            with self.input_memory(img2img.fit_bytes(size, width, height), wait=False):
+                source.at(width, height)
+        if source.digests[width, height] != digest:
+            raise ValueError("these settings are of a result that started from another image: choose that one")
 
     # ---- planning -------------------------------------------------------------------
 
@@ -471,7 +575,7 @@ class App:
         prompt = data.get("prompt")
         if prompt is None or isinstance(prompt, str) and not prompt.strip():
             data["prompt"] = PLAN_PLACEHOLDER
-        request = self.request(data)
+        request, _ = self.request(data)
         if self.engine is None:
             return {"ok": False, "reason": "the models are not installed yet, or this computer is not measured",
                     "needs": {"models": request.mode}, "minimum": {}}
@@ -511,10 +615,10 @@ class App:
     # ---- jobs -----------------------------------------------------------------------
 
     def submit(self, data):
-        request = self.request(data)
+        request, source = self.request(data)
         if self.engine is None:
             raise NotReady("install the models first (Models)")
-        job = Job(request)
+        job = Job(request, source)
         with self.changed:
             self.queue.append(job)
             self.changed.notify_all()
@@ -529,7 +633,7 @@ class App:
             for job in self.queue:
                 if job.id == job_id:
                     self.queue.remove(job)
-                    job.status = "cancelled"
+                    job.end("cancelled")
                     self.recent.appendleft(job)
                     break
             else:
@@ -544,6 +648,7 @@ class App:
                     self.changed.wait()
             with self.gpu_lock:  # not beside a conversion, the Triton test or the measure
                 with self.changed:
+                    self._after_inputs()
                     if not self.queue:  # cancelled while waiting
                         continue
                     job = self.current = self.queue.popleft()
@@ -555,6 +660,7 @@ class App:
                     traceback.print_exc()
                     job.status, job.error = "failed", f"{type(error).__name__}: {error}"
                 job.finished = time.monotonic()
+                job.end(job.status)
                 with self.changed:
                     self.current = None
                     self.recent.appendleft(job)
@@ -564,17 +670,26 @@ class App:
         def progress(event):
             job.phase = event["phase"]
             if event["phase"] == "plan":
-                job.plan = summarize(event["plan"])
+                plan = event["plan"]
+                job.plan = summarize(plan)
+                job.room = int(plan["request"]["ram_GiB"] * 2**30) - plan["memory"]["ram_peak_MiB"] * 2**20 - IMAGE_OWN_RAM
             elif event["phase"] == "step":
                 job.step = event["step"]
             elif event["phase"] == "retry":  # ConvRot failed: the image starts over without it
                 job.step = 0
+                with self.changed:  # planned again
+                    job.room = None
+                    self.changed.wait_for(lambda: not self.input_busy)
             self.notify()
 
         try:
             if self.warming():  # generate waits for the warm-up's end
                 progress({"phase": "warming"})
-            result = self.engine.generate(job.request, progress, cancel=lambda: job.cancel)
+            request = job.request
+            if job.source is not None:  # its pixels, before its plan: the plan counts the RAM they take
+                request = replace(request, image=job.source.at(request.width, request.height)).check()
+                job.request = request.released()
+            result = self.engine.generate(request, progress, cancel=lambda: job.cancel)
             path = result.save(self.out)
         except budget.Infeasible as error:
             job.status, job.error = "refused", error.reason
@@ -640,10 +755,13 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             raise ValueError("expected application/json")
-        length = int(self.headers.get("Content-Length") or 0)
-        if length < 0:
-            raise ValueError("negative Content-Length")
+        length = self._length()
+        if not 0 <= length <= MAX_JSON:
+            raise ValueError(f"the request's body must be of {MAX_JSON >> 20} MB at most")
         return json.loads(self.rfile.read(length) or b"{}")
+
+    def _length(self):
+        return int(self.headers.get("Content-Length") or 0)
 
     def do_GET(self):
         if not self._allowed():
@@ -677,14 +795,11 @@ class Handler(BaseHTTPRequestHandler):
             self._events()
         elif url.path.startswith("/api/image/"):  # a small JPEG of an input image
             try:
-                image = app.image(url.path.removeprefix("/api/image/")).convert("RGB")
+                small = app.image(url.path.removeprefix("/api/image/")).small
             except ValueError as error:
                 self._send(HTTPStatus.NOT_FOUND, {"error": str(error)})
                 return
-            image.thumbnail((320, 320))
-            small = io.BytesIO()
-            image.save(small, "JPEG", quality=85)
-            self._send(HTTPStatus.OK, small.getvalue(), "image/jpeg")
+            self._send(HTTPStatus.OK, small, "image/jpeg")
         elif url.path.startswith("/outputs/"):
             name = url.path.removeprefix("/outputs/")
             path = app.out / name
@@ -702,6 +817,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         app = self.app
         try:
+            if self.path == "/api/image" and self.headers.get("Content-Type") == "application/octet-stream":
+                self._send(HTTPStatus.OK, app.receive_image(self.rfile, self._length()))
+                return
             data = self._json()
             if self.path == "/api/plan":
                 self._send(HTTPStatus.OK, app.plan(data))
@@ -722,6 +840,7 @@ class Handler(BaseHTTPRequestHandler):
         except NotReady as error:
             self._send(HTTPStatus.CONFLICT, {"error": str(error)})
         except (ValueError, KeyError, TypeError, OverflowError) as error:
+            self.close_connection = True  # a body refused for its size is still on the way
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except Exception as error:  # a bug: answer it rather than drop the connection
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(error).__name__}: {error}"})

@@ -1078,12 +1078,17 @@ class ConsumerRuntime:
             self.image_cache.put(key, result)
         return result
 
+    def _vae_limit(self, weights, tensor):
+        """The planner's limit for this call (``budget.vae_limit``), or what is free when that is less."""
+        return min(budget.vae_limit(self.allocator_cap, weights, tensor.nbytes),
+                   max(0, self.allocator_cap - torch.cuda.memory_allocated()))
+
     def _encode_image(self, pixels):
         started = time.monotonic()
         buffer = self.engine.load_resident(self.vae_encoder_unit)
         record = {"phase": "vae_encode"}
         try:
-            limit = max(0, self.allocator_cap - torch.cuda.memory_allocated())
+            limit = self._vae_limit(budget.module_bytes(self.vae.encoder), pixels)
             if self.planned_encode is None:
                 self.planned_encode = PlannedEncode(self.vae.encoder)
             self.planned_encode.cap_fraction = self.cap_fraction
@@ -1134,7 +1139,7 @@ class ConsumerRuntime:
     def decode_exact(self, latents, record):
         """The full-frame decode planned operation by operation (``decode.py``), with
         the VRAM the budget leaves: the original's bits under any budget."""
-        limit = max(0, self.allocator_cap - torch.cuda.memory_allocated())
+        limit = self._vae_limit(self.vae_unit.device_bytes, latents)
         if self.planned_decode is None:
             self.planned_decode = PlannedDecode(self.vae.decoder)
         self.planned_decode.cap_fraction = self.cap_fraction

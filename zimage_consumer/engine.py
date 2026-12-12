@@ -114,21 +114,38 @@ class Request:
     # without one the strength is not used.
     image: object = field(default=None, repr=False)
     strength: float = img2img.STRENGTH
+    # The SHA-256 of the input image's pixels, taken by ``check``. With it and no ``image``,
+    # an image to image request whose pixels are not here: one to plan ("" before they were
+    # ever made), or one that has run (``released``).
+    image_sha256: str = None
+
+    @property
+    def from_image(self):
+        return self.image is not None or self.image_sha256 is not None
 
     @property
     def steps(self):
         """The denoising steps that run."""
-        return STEPS if self.image is None else img2img.steps_of(self.strength, STEPS)
+        return img2img.steps_of(self.strength, STEPS) if self.from_image else STEPS
 
     def image_key(self):
         """What the VAE encoder's output depends on: the input image's pixels and size."""
-        return None if self.image is None else (pixels_sha256(self.image), *self.image.size)
+        return (self._digest(), self.width, self.height) if self.from_image else None
+
+    def _digest(self):
+        return pixels_sha256(self.image) if self.image_sha256 is None else self.image_sha256
+
+    def released(self):
+        """This request as it is now, without the input image's pixels: what a result and a
+        finished job keep."""
+        return replace(self, image=None)
 
     def public(self):
         """The request as data: of the input image, the SHA-256 of its pixels."""
-        data = {name: getattr(self, name) for name in self.__dataclass_fields__ if name not in ("image", "strength")}
-        if self.image is not None:
-            data.update(strength=self.strength, image_sha256=pixels_sha256(self.image))
+        data = {name: getattr(self, name) for name in self.__dataclass_fields__
+                if name not in ("image", "strength", "image_sha256")}
+        if self.from_image:
+            data.update(strength=self.strength, image_sha256=self._digest())
         return data
 
     def check(self):
@@ -157,6 +174,10 @@ class Request:
         if self.image is not None and (getattr(self.image, "size", None) != (self.width, self.height)
                                        or self.image.mode != "RGB"):
             raise ValueError("the input image must be RGB, of the size of the result")
+        if self.from_image and self.steps < 1:
+            raise ValueError(f"the strength {self.strength!r} runs no step")
+        if self.image is not None:
+            self.image_sha256 = pixels_sha256(self.image)
         return self
 
     @classmethod
@@ -165,7 +186,7 @@ class Request:
         exact in JavaScript, so the page sends it as text. Fractions are refused."""
         if not isinstance(data, dict):
             raise ValueError("expected a JSON object")
-        known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
+        known = {name: data[name] for name in cls.__dataclass_fields__ if name in data and name != "image_sha256"}
         for name in ("width", "height", "seed"):
             if name in known:
                 value = known[name]
@@ -644,7 +665,7 @@ class Engine:
             raise ValueError("no request")
         for request in requests:
             request.check()
-        if len(requests) > 1 and any(request.image is not None for request in requests):
+        if len(requests) > 1 and any(request.from_image for request in requests):
             raise ValueError("image to image runs one image at a time")
         kinds = {(r.width, r.height, r.mode, r.vram_gib, r.ram_gib) for r in requests}
         if len(kinds) > 1:
@@ -670,9 +691,6 @@ class Engine:
         fresh = self._fresh(request)
         machine, held, source = self._held()
         options = self._plan_options(requests, fresh)
-        images = self._images_bytes(request, options["image_encoded"])
-        if images:  # the encoded input images, this one included
-            machine = replace(machine, base_rss=machine.base_rss + images)
         try:
             if max_group is not None:
                 return budget.plan_group(self.inventory, machine, request.width, request.height, request.vram_gib,
@@ -750,13 +768,9 @@ class Engine:
         rss = int(_rss_gib() * 2**30)
         return rss - self.start_rss - self.credit - cache - prompts, rss, cache, prompts
 
-    def _images_bytes(self, request=None, encoded=False):
-        """RAM of the runtime's encoded input images (``runtime.ImageCache``), now or, with
-        a ``request``, once it has run: its own image is added when not ``encoded`` yet."""
-        held = getattr(getattr(self.runtime, "image_cache", None), "nbytes", 0)
-        if request is not None and request.image is not None and not encoded:
-            held += budget.encoded_image_bytes(request.width, request.height)
-        return held
+    def _images_bytes(self):
+        """RAM of the runtime's encoded input images now (``runtime.ImageCache``)."""
+        return getattr(getattr(self.runtime, "image_cache", None), "nbytes", 0)
 
     def _grow(self, first_image=False):
         """The runtime's growth: what the process holds now above the RSS before its build,
@@ -890,10 +904,11 @@ class Engine:
         prompt_cached = (not fresh and self.prompt_cache[0] > 0
                          and all(request.prompt in self.encoded for request in requests))
         encoded_images = getattr(self.runtime, "image_cache", None)
-        image_encoded = (not fresh and requests[0].image is not None and encoded_images is not None
+        image_encoded = (not fresh and requests[0].from_image and encoded_images is not None
                          and requests[0].image_key() in encoded_images)
-        return {"mode": requests[0].mode, "img2img_steps": None if requests[0].image is None else requests[0].steps,
+        return {"mode": requests[0].mode, "img2img_steps": requests[0].steps if requests[0].from_image else None,
                 "prompt_cached": prompt_cached, "image_encoded": image_encoded,
+                "images_held": self._images_bytes(),
                 "caption_tokens": max(self.caption_tokens(request.prompt) for request in requests),
                 "first_image": fresh, "cached_now": set(self.cached_now), "fp8": self.fp8 if performance else None,
                 "loaded": None if fresh else self.loaded, "prompt_cache_entries": self.prompt_cache[0],
@@ -907,7 +922,7 @@ class Engine:
         (``_admitted``: the RAM held, the VRAM free, the RAM the machine has), so the
         group it chooses is one the group's own plan accepts (0.2.0's external reviews 5
         and 7). Raises ``budget.Infeasible`` when not even one fits."""
-        if any(request.image is not None for request in requests):
+        if any(request.from_image for request in requests):
             max_group = 1
         self._same_kind(requests[:1] if max_group <= 1 else requests)
         if len(requests) == 1 or max_group <= 1:
@@ -1118,9 +1133,11 @@ class Engine:
         """Plan and run one image. ``progress(event)`` receives dicts: ``{"phase": "plan",
         "plan": ...}``, then ``load``, ``encode``, ``step`` (with ``step``, the steps
         done, from 0 when the transformer starts, and ``steps``), ``decode``.
-        ``cancel()`` returning true stops the image between two steps (``Cancelled``).
+        ``cancel()`` returning true stops the image at the end of a step (``Cancelled``).
         Raises ``budget.Infeasible`` when the request does not fit."""
         request.check()
+        if request.from_image and request.image is None:
+            raise ValueError("the request's input image is missing")
         progress = progress or (lambda event: None)
         with self.lock:
             self.busy = True
@@ -1166,7 +1183,7 @@ class Engine:
 
         def on_step_end(pipeline, step, timestep, tensors):
             progress({"phase": "step", "step": step + 1, "steps": steps})
-            if step + 1 < steps and cancel is not None and cancel():
+            if cancel is not None and cancel():  # after the last step too: an image may have one only
                 raise Cancelled()
             if step + 1 == steps:
                 marks["decode"] = time.monotonic()
@@ -1222,8 +1239,9 @@ class Engine:
                    "decode": round(finished - marks.get("decode", finished), 2),
                    "total": round(finished - started, 2)}
         memory = _memory_report(report, rss)
-        return Result(request=request, image=image, plan=plan, seconds=seconds, pixels_sha256=pixels_sha256(image),
-                      exact=plan["exact"], memory=memory, created=datetime.now().isoformat(timespec="seconds"))
+        return Result(request=request.released(), image=image, plan=plan, seconds=seconds,
+                      pixels_sha256=pixels_sha256(image), exact=plan["exact"], memory=memory,
+                      created=datetime.now().isoformat(timespec="seconds"))
 
     def generate_group(self, requests, progress=None, cancel=None):
         """Plan and run ``requests`` as one group (docs/multi-image.md): the same size,
