@@ -50,6 +50,7 @@ class Element {
 let elements, storage, session, documentListeners, windowListeners, context, events;
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 let lostImages, deaf, uploads;  // the input images the server no longer has; see fetch; the ids asked for
+let tabOpen, tabSizes;  // the tab the user is in ("text", "image"), and the sizes typed in the others
 let refuseWrites = false;  // the browser refuses every write to its storage (full, or blocked)
 
 function newPage() {
@@ -82,6 +83,7 @@ function newPage() {
   // carry (INVALID: a value that must stop Generate). Kept by the user's actions below.
   typed = {};
   texts = {};  // the text typed into each field, as typed
+  tabOpen = "text"; tabSizes = {};
   const own = elements, ownListeners = windowListeners = {};
   const document = {
     visibilityState: "visible",
@@ -113,11 +115,16 @@ const INPUTS = ["prompt", "width", "height", "mode", "vram_gib", "ram_gib", "ima
 // What is wrong with sending `body` now: Generate's rule, checked from outside the page. The
 // plan on screen must answer exactly these inputs, fit, and nothing that can change the
 // request or its admission may be on its way (the comparison with Fastest may: it only offers
-// a shortcut). Every field must be what the user typed, never a value drawn over it.
+// a shortcut; an upload for the image tab may, in the text tab). Every field must be what the
+// user typed, never a value drawn over it. The text tab sends nothing of the input image, the
+// image tab nothing without one.
 function wrong(body) {
   const shown = run("plan");
   const problems = [];
-  const own = pending.filter((p) => !["compare", "check"].includes(p.kind) && !(p.signal && p.signal.aborted));
+  const own = pending.filter((p) => !["compare", "check"].includes(p.kind) && !(p.signal && p.signal.aborted)
+                                    && !(p.kind === "image" && tabOpen === "text"));
+  if (tabOpen === "text") for (const k of ["image", "strength", "made_from"]) if (k in body) problems.push(`${k}: sent by the text tab`);
+  if (tabOpen === "image" && !body.image) problems.push("the image tab without an image");
   if (own.length) problems.push(`${own.length} answer(s) still on their way`);
   const timer = run("planTimer");  // Node's own record of the timer: fired or cleared, it is destroyed
   if (timer && !timer._destroyed) problems.push("a plan still to be asked");
@@ -127,7 +134,7 @@ function wrong(body) {
     for (const k of INPUTS) if (String(shown.asked[k]) !== String(body[k])) problems.push(`${k}: sent ${body[k]}, planned ${shown.asked[k]}`);
   }
   for (const [key, value] of Object.entries(typed)) {
-    if (key === "strength" && !body.image) continue;  // not sent without an image
+    if (["image", "strength"].includes(key) && tabOpen === "text") continue;  // kept for the image tab
     if (value === INVALID) problems.push(`${key}: sent ${body[key]}, while the ${key} typed is not valid`);
     else if (body[key] !== value) problems.push(`${key}: sent ${body[key]}, typed ${value}`);
   }
@@ -226,6 +233,14 @@ function find(node, test) {
   for (const child of node.children) { const hit = find(child, test); if (hit) return hit; }
   return null;
 }
+// The user is in the tab `name` from now on.
+function entered(name) {
+  if (name === tabOpen) return;
+  tabSizes[tabOpen] = { width: typed.width, height: typed.height };
+  delete typed.width; delete typed.height;
+  for (const [key, value] of Object.entries(tabSizes[name] || {})) if (value !== undefined && value !== INVALID) typed[key] = value;
+  tabOpen = name;
+}
 const page = {
   get generateDisabled() { return elements.get("generate").disabled; },
   get estimate() { return elements.get("estimate").textContent; },
@@ -257,29 +272,35 @@ const page = {
   },
   check(on) { const box = elements.get("newSeed"); box.checked = on; box.onchange({ target: box }); },
   fix() { delete typed.vram_gib; delete typed.ram_gib; find(elements.get("estimate"), (n) => n.tagName === "button").onclick(); },
+  // A tab pressed, or opened by another choice (`entered`): each has its own size.
+  tab(name) { entered(name); elements.get("tabs").children.find((b) => b.dataset.task === name).onclick(); },
+  // An arrow key on the tabs, from the one open.
+  arrow(key) { entered(tabOpen === "text" ? "image" : "text"); elements.get("tabs").listeners.keydown({ key, preventDefault() {} }); },
   // "Use these settings" of the image shown: its request is what the user chose.
   restore() {
     const button = find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Use these settings");
     const r = historyItems.find((h) => h.file === run("selected")).metadata.request;
-    const image = r.image_sha256 ? { image: run("settings.image") ?? undefined, strength: r.strength } : { image: undefined };
+    const image = r.image_sha256 ? { image: run("settings.image") ?? undefined, strength: r.strength } : { image: typed.image, strength: typed.strength };
+    for (const key of Object.keys(image)) if (image[key] === undefined) delete image[key];
+    entered(r.image_sha256 ? "image" : "text");
     typed = { ...image, prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram_gib: r.vram_gib, ram_gib: r.ram_gib };
     button.onclick();
   },
   // An input image: picked, pasted or dropped, a result taken as one, removed. The size follows it.
   choose(file, how = "pick") {
-    if (file.size <= 64 * 2 ** 20) { typed.image = file.answer.image; delete typed.width; delete typed.height; }
+    if (file.size <= 64 * 2 ** 20) { entered("image"); typed.image = file.answer.image; delete typed.width; delete typed.height; }
     if (how === "pick") {
       let input = null;
       const document = run("document"), create = document.createElement;
       document.createElement = (tag) => { const node = create(tag); if (tag === "input") { input = node; node.click = () => {}; } return node; };
-      elements.get("pickImage").onclick();
+      elements.get(elements.get("pickImage").hidden ? "replaceImage" : "pickImage").onclick();
       document.createElement = create;
       input.files = [file]; input.onchange();
     } else if (how === "paste") for (const fn of documentListeners.paste) fn({ clipboardData: { files: [file] }, preventDefault() {} });
     else for (const fn of documentListeners.drop) fn({ dataTransfer: { files: [file] }, preventDefault() {} });
   },
   startFrom() {
-    typed.image = run("selected"); delete typed.width; delete typed.height;
+    entered("image"); typed.image = run("selected"); delete typed.width; delete typed.height;
     find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Start from this image").onclick();
   },
   remove() { typed.image = undefined; elements.get("dropImage").onclick(); },
@@ -337,9 +358,9 @@ async function reopen(meanwhile = null, discarded = false) {
     for (const fn of documentListeners.visibilitychange || []) fn({});
   } else for (const fn of windowListeners.pagehide || []) fn({ persisted: false });
   if (meanwhile) await meanwhile();
-  const kept = { storage, session, typed, texts, historyItems, posts, serverInfo };
+  const kept = { storage, session, typed, texts, tabOpen, tabSizes, historyItems, posts, serverInfo };
   newPage();
-  ({ storage, session, typed, texts, historyItems, posts, serverInfo } = kept);
+  ({ storage, session, typed, texts, tabOpen, tabSizes, historyItems, posts, serverInfo } = kept);
   run(source);
   await settle();
 }
@@ -453,10 +474,13 @@ const INPUT_ROWS = [
 // back while one is loading, Generate sends nothing but what the plan on screen answered for
 // the last choice. `start`: the settings saved; `shots`: the history; `act`: what the user
 // does, `tick()` letting every answer held so far in; `fail`: the uploads that fail; `want`:
-// the request sent at the end, or none (sent: false); `button`: the one offered instead.
+// the request sent at the end, or none (sent: false); `says`, `button`: what the estimate then
+// says and offers. An image chosen opens the image tab; the text tab never waits for it.
 const WITH_A = { ...CUSTOM, image: "A", strength: 4 };
 const OF_A = { ...FOX, width: 640, height: 512, image_sha256: "sha A", strength: 0.25 };  // a result made from A
 const FROM_A = ["sha A", 640, 512];
+const CHOOSE = "Choose the image to start from.", CHOOSE_THAT = "choose that image.", ANOTHER = "started from another image";
+const IN_TEXT = { ...WITH_A, task: "text", width: 768, sizes: { image: [1024, 1024] } };  // the image tab has A
 const IMAGE_ROWS = [
   { name: "another image", start: WITH_A, act: () => page.choose(picture("B")),
     want: { image: "B", width: 512, height: 768, strength: 0.5 } },
@@ -468,7 +492,7 @@ const IMAGE_ROWS = [
     act: () => { page.choose(picture("B")); page.choose(picture("C", 256, 256)); }, want: { image: "C", width: 256, height: 256 } },
   { name: "the same image twice", start: WITH_A,
     act: () => { page.choose(picture("B")); page.choose(picture("B")); }, want: { image: "B", width: 512, height: 768 } },
-  { name: "removed while another loads", start: WITH_A, act: () => { page.choose(picture("B")); page.remove(); }, want: { image: undefined } },
+  { name: "removed while another loads", start: WITH_A, act: () => { page.choose(picture("B")); page.remove(); }, want: { sent: false }, says: CHOOSE },
   { name: "an upload that fails", start: WITH_A, fail: ["B"],
     act: () => page.choose(picture("B")), want: { image: "A", width: 1024, height: 1024 } },
   { name: "a failed upload, then another", start: WITH_A, fail: ["B"],
@@ -487,29 +511,33 @@ const IMAGE_ROWS = [
   { name: "the settings of a result from the image on screen", start: WITH_A, shots: [shot(OF_A)], act: () => page.restore(),
     want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
   { name: "the settings of a result from another image", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
-    act: () => page.restore(), want: { sent: false }, button: "Use the image chosen" },
+    act: () => page.restore(), want: { sent: false }, says: ANOTHER, button: "Use the image chosen" },
   { name: "the settings of a result from an image, with none", start: CUSTOM, shots: [shot(OF_A)],
-    act: () => page.restore(), want: { sent: false }, button: "Go on without an image" },
+    act: () => page.restore(), want: { sent: false }, says: CHOOSE_THAT },
   { name: "then that image chosen", start: CUSTOM, shots: [shot(OF_A)],
     act: async (tick) => { page.restore(); await tick(); page.choose(picture("A")); },
     want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
   { name: "then that image chosen at once, before the refusal", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
     act: () => { page.restore(); page.choose(picture("A")); }, want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
   { name: "then a third image chosen", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
-    act: async (tick) => { page.restore(); await tick(); page.choose(picture("C")); }, want: { sent: false }, button: "Use the image chosen" },
+    act: async (tick) => { page.restore(); await tick(); page.choose(picture("C")); }, want: { sent: false }, says: ANOTHER, button: "Use the image chosen" },
+  { name: "then a result as the input, and another image while it loads: a new start", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.startFrom(); page.choose(picture("C")); },
+    want: { image: "C", made_from: undefined, width: 512, height: 768 } },
   { name: "then the user goes on with the image chosen", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
     act: async (tick) => { page.restore(); await tick(); page.estimateButton.onclick(); }, want: { image: "B", made_from: undefined, width: 640 } },
-  { name: "then the user goes on without one", start: CUSTOM, shots: [shot(OF_A)],
-    act: async (tick) => { page.restore(); await tick(); page.estimateButton.onclick(); }, want: { image: undefined, made_from: undefined } },
+  { name: "then the user goes back to the text tab", start: CUSTOM, shots: [shot(OF_A)],
+    act: async (tick) => { page.restore(); await tick(); page.tab("text"); },
+    want: { image: undefined, strength: undefined, made_from: undefined, width: 1024, height: 1024 } },
   { name: "then the image removed", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
-    act: async (tick) => { page.restore(); await tick(); page.remove(); }, want: { image: undefined, made_from: undefined } },
+    act: async (tick) => { page.restore(); await tick(); page.remove(); }, want: { sent: false }, says: CHOOSE },
   { name: "the settings accepted, then another image: a new start", start: WITH_A, shots: [shot(OF_A)],
     act: async (tick) => { page.restore(); await tick(); page.choose(picture("B")); },
     want: { image: "B", made_from: undefined, width: 512, height: 768 } },
   { name: "the settings accepted, then two images crossed", start: WITH_A, shots: [shot(OF_A)],
     act: async (tick) => { page.restore(); await tick(); page.choose(picture("B")); page.choose(picture("C")); },
     want: { image: "C", made_from: undefined, width: 512, height: 768 } },
-  { name: "an image the server lost", start: { ...WITH_A, image: "X" }, act: () => {}, want: { image: undefined } },
+  { name: "an image the server lost", start: { ...WITH_A, image: "X" }, act: () => {}, want: { sent: false }, says: CHOOSE },
   { name: "an image chosen while the start looks for one the server lost", start: { ...WITH_A, image: "X" }, check: true,
     act: () => page.choose(picture("B")), want: { image: "B" } },
   { name: "an image chosen and loaded before the start's answer", start: { ...WITH_A, image: "X" }, check: true,
@@ -518,6 +546,55 @@ const IMAGE_ROWS = [
       const upload = pending.find((q) => q.kind === "image");
       pending.splice(pending.indexOf(upload), 1); upload.release(); await settle();
     }, want: { image: "B" } },
+  // The tabs: each change is a new revision, with the size of the tab opened.
+  { name: "the image tab, with no image", start: CUSTOM, act: () => page.tab("image"), want: { sent: false }, says: CHOOSE },
+  { name: "the image tab, with no image, and back", start: CUSTOM, act: () => { page.tab("image"); page.tab("text"); },
+    want: { image: undefined, strength: undefined, width: 1024 } },
+  { name: "the image tab, its image kept", start: IN_TEXT, act: () => page.tab("image"),
+    want: { image: "A", strength: 0.5, width: 1024, height: 1024 } },
+  { name: "the text tab", start: WITH_A, act: () => page.tab("text"), want: { image: undefined, strength: undefined, width: 1024 } },
+  { name: "the tabs by an arrow key", start: IN_TEXT, act: () => page.arrow("ArrowRight"), want: { image: "A", width: 1024 } },
+  { name: "the tabs by the other arrow key", start: WITH_A, act: () => page.arrow("ArrowLeft"), want: { image: undefined } },
+  { name: "a tab changed while a plan is on its way", start: WITH_A,
+    act: async () => { page.type("a grey wolf at dusk"); await settle(); page.tab("text"); },
+    want: { image: undefined, prompt: "a grey wolf at dusk" } },
+  { name: "a tab changed twice while a plan is on its way", start: WITH_A,
+    act: async () => { page.type("a grey wolf at dusk"); await settle(); page.tab("text"); await settle(); page.tab("image"); },
+    want: { image: "A", prompt: "a grey wolf at dusk" } },
+  { name: "a size in each tab", start: WITH_A,
+    act: () => { page.size(768); page.tab("text"); page.fill("width", "512"); page.leave("width"); page.tab("image"); },
+    want: { image: "A", width: 768, height: 768 } },
+  { name: "a size in each tab, its field not left", start: IN_TEXT,
+    act: () => { page.fill("width", "512"); page.tab("image"); page.size(768); page.tab("text"); },
+    want: { image: undefined, width: 512, height: 1024 } },
+  { name: "the text tab while an image loads", start: WITH_A, act: () => { page.choose(picture("B")); page.tab("text"); },
+    want: { image: undefined, strength: undefined, made_from: undefined, width: 1024, height: 1024 } },
+  { name: "the text tab while an image loads, and back", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.tab("text"); page.tab("image"); }, want: { image: "B", width: 512, height: 768 } },
+  { name: "the text tab while an image loads, and back after", start: WITH_A,
+    act: async (tick) => { page.choose(picture("B")); page.tab("text"); await tick(); page.tab("image"); },
+    want: { image: "B", width: 512, height: 768 } },
+  { name: "the text tab while an image fails to load, and back after", start: WITH_A, fail: ["B"],
+    act: async (tick) => { page.choose(picture("B")); page.tab("text"); await tick(); page.tab("image"); }, want: { image: "A", width: 1024 } },
+  { name: "a width typed while it loads, then the text tab and back after", start: WITH_A,
+    act: async (tick) => { page.choose(picture("B")); page.fill("width", "768"); page.tab("text"); await tick(); page.tab("image"); },
+    want: { image: "B", width: 768, height: 1024 } },
+  { name: "an image dropped in the text tab", start: IN_TEXT, act: () => page.choose(picture("B"), "drop"),
+    want: { image: "B", width: 512, height: 768 } },
+  { name: "an image pasted in the text tab, and back", start: IN_TEXT,
+    act: () => { page.choose(picture("B"), "paste"); page.tab("text"); }, want: { image: undefined, width: 768, height: 1024 } },
+  { name: "an image dropped in the text tab while another loads", start: IN_TEXT,
+    act: () => { page.choose(picture("B"), "drop"); page.tab("text"); page.choose(picture("C", 256, 256), "drop"); },
+    want: { image: "C", width: 256, height: 256 } },
+  { name: "a result as the input, from the text tab", start: IN_TEXT, shots: [shot(LIGHTHOUSE)], act: () => page.startFrom(),
+    want: { image: "zic-1.png", width: 1024, height: 1024 } },
+  { name: "a text result's settings, and the image tab after", start: WITH_A, shots: [shot(LIGHTHOUSE)],
+    act: () => { page.restore(); page.tab("image"); }, want: { image: "A", prompt: LIGHTHOUSE.prompt, width: 1024, height: 1024 } },
+  { name: "the settings of a result from an image, from the text tab", start: IN_TEXT, shots: [shot(OF_A)], act: () => page.restore(),
+    want: { image: "A", made_from: FROM_A, width: 640, height: 512, strength: 0.25 } },
+  { name: "then the text tab while its image loads, and back", start: { ...IN_TEXT, image: "B" }, shots: [shot(OF_A)],
+    act: () => { page.restore(); page.choose(picture("A")); page.tab("text"); page.tab("image"); },
+    want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
 ];
 
 async function imageCase(row, timing) {
@@ -529,6 +606,7 @@ async function imageCase(row, timing) {
   held.check = Boolean(row.check);
   run(source);
   await settle();
+  tabOpen = row.start.task || (row.start.image ? "image" : "text");
   held.plan = held.image = true; deaf = timing === "deaf";
   const steps = [];
   const attempt = (label) => { steps.push(page.snapshot(label)); page.tryGenerate(); };
@@ -546,11 +624,13 @@ async function imageCase(row, timing) {
   await settle(); attempt("asked");
   const loading = page.estimate;
   await tick();
+  const said = elements.get("toast").textContent;
+  if (timing === "reloaded") await reopen();
   const before = posts.length;
   page.click(); page.ctrlEnter();
   const button = page.estimateButton;
   return { row: row.name, timing, steps, loading, uploads, sent: posts.slice(before), during: posts.slice(0, before),
-           button: button && button.textContent, estimate: page.estimate, toast: elements.get("toast").textContent };
+           button: button && button.textContent, estimate: page.estimate, toast: said };
 }
 
 // One input, its answers held. "late": released oldest first. "crossed": the prompt typed
@@ -905,10 +985,10 @@ const scenarios = {
     return { cases, wants: Object.fromEntries(INPUT_ROWS.map((r) => [r.name, r.want])), more: MORE_FREE };
   },
   // Every row of IMAGE_ROWS, its answers oldest first, newest first, or an upload's answer
-  // coming although it was given up.
+  // coming although it was given up; or the page loaded again after them.
   async images() {
     const cases = [];
-    for (const row of IMAGE_ROWS) for (const timing of ["late", "crossed", "deaf"]) cases.push(await imageCase(row, timing));
+    for (const row of IMAGE_ROWS) for (const timing of ["late", "crossed", "deaf", "reloaded"]) cases.push(await imageCase(row, timing));
     // A plan that fails for another reason offers nothing about the image.
     await load(WITH_A, undefined, [shot(OF_A)]);
     held.plan = true;
@@ -916,7 +996,50 @@ const scenarios = {
     pending.shift().release("no answer"); await settle();
     const other = { estimate: page.estimate, button: Boolean(page.estimateButton) };
     return { cases, other, wants: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, { ...r.want, none: Object.keys(r.want).filter((k) => r.want[k] === undefined) }])),
-             buttons: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, r.button || null])) };
+             buttons: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, r.button || null])),
+             says: Object.fromEntries(IMAGE_ROWS.map((r) => [r.name, r.says || ""])) };
+  },
+  // The tabs themselves: what each shows, the text tab while an image loads for the other, the
+  // page loaded again with an image on its way, and the settings of the page before the tabs.
+  async tabs() {
+    const shown = () => ({ tabs: elements.get("tabs").children.map((b) => [b.textContent, b.getAttribute("aria-selected"), b.tabIndex]),
+                           input: !elements.get("inputPart").hidden, drop: !elements.get("pickImage").hidden,
+                           preview: !elements.get("inputImage").hidden, estimate: page.estimate, disabled: page.generateDisabled });
+    const seen = {};
+    await load({ ...CUSTOM, task: "text" });
+    seen.text = shown();
+    const planned = requests.length;
+    page.tab("image"); await settle();
+    seen.empty = { ...shown(), plans: requests.length - planned };
+    page.choose(picture("A")); await settle();
+    seen.image = shown();
+    // B on its way, the text tab planned: Generate is free, and B's answer asks for no plan.
+    held.image = true;
+    page.choose(picture("B")); await settle();
+    const waiting = page.generateDisabled;
+    page.tab("text"); await settle();
+    const before = requests.length, free = !page.generateDisabled;
+    page.tryGenerate();
+    const during = posts.length;
+    pending.splice(0).forEach((q) => q.release()); await settle();
+    page.tryGenerate();
+    seen.pending = { waiting, free, during, after: posts.length, plans: requests.length - before, wrong: posts.flatMap((p) => p.wrong),
+                     image: run("settings.image"), sizes: run("JSON.stringify(settings.sizes)"), width: run("settings.width") };
+    // The page loaded again while C is on its way: the tab open comes back, with the image before.
+    held.image = true;
+    page.choose(picture("C")); await settle();
+    typed.image = "B"; typed.width = 512; typed.height = 768;
+    await reopen();
+    const count = posts.length;
+    page.tryGenerate();
+    seen.reloaded = { ...shown(), sent: posts.slice(count).map((p) => [p.image, p.width, p.height, p.wrong.length]) };
+    seen.saved = {};
+    for (const [name, saved] of Object.entries({ "an image, no tab": WITH_A, "no image, no tab": CUSTOM, "a tab unknown": { ...CUSTOM, task: "inpaint" },
+                                                 "sizes damaged": { ...WITH_A, task: "text", sizes: { image: "big" } } })) {
+      await load(saved);
+      seen.saved[name] = [run("settings.task"), elements.get("inputPart").hidden, page.generateDisabled];
+    }
+    return seen;
   },
   // A task of Models over, or the engine refreshed: planned again; an unchanged poll is not.
   async models() {

@@ -39,7 +39,7 @@ Measured on the target, a laptop with an RTX 3060 Laptop GPU (6 GB) and 24 GB of
 - **No silent loss of quality.** The exact mode never trades bits. The performance mode takes an approximation only when it saves enough time, labels the image *Approximate*, and says what it gave up.
 - **Models that download themselves.** The page's Models panel downloads only the mode you want: 14.4 GB for the performance mode, 32.8 GB for the exact one. Downloads resume, every file is checked against a pinned digest, and Verify and Repair fix a damaged file without downloading the rest ([models](docs/models.md)).
 - **More from the same weights.** A lossless DF11 copy of the transformer (8.3 GB instead of 12.3) decodes on the GPU into the same bytes. Groups of images read each streamed block once per step for the whole group: eight 512² images are estimated at 60 s instead of 289 s ([release notes](docs/release-notes-0.2.0.md#what-is-new)).
-- **Tested against its own past bugs.** About 845 tests run on the CPU, and 415 negative controls (408 on Windows) each bring back a past bug to show its test catches it. 0.2.0 went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in its [known limits](docs/release-notes-0.2.0.md#known-limits). The external review of 0.3.0's first candidate found two P1 and seven P2, fixed in this version.
+- **Tested against its own past bugs.** About 845 tests run on the CPU, and 427 negative controls (420 on Windows) each bring back a past bug to show its test catches it. 0.2.0 went through an internal review and ten rounds of external review; every P1 and P2 finding is fixed or listed in its [known limits](docs/release-notes-0.2.0.md#known-limits). The external review of 0.3.0's first candidate found two P1 and seven P2, fixed in this version.
 
 ## What it does
 
@@ -180,7 +180,7 @@ uv run python -m zimage_consumer serve --open
 The page opens at http://127.0.0.1:7860 (`--port` for another), and only this computer can
 reach it. In the page:
 - write a prompt, choose the mode and the size;
-- to start from an image, press **Start from an image…**, or drop or paste one, and set how much may change;
+- to start from an image, open the **Image to image** tab, choose, drop or paste one, and set how much may change;
 - check the estimated time above **Generate**: the planner's, before anything runs;
 - press **Generate** (or Ctrl+Enter).
 

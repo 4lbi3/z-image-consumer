@@ -34,12 +34,13 @@ uv run python -m zimage_consumer serve --open
 
 The page is at http://127.0.0.1:7860. It is one HTML file (`zimage_consumer/ui/index.html`) served by the Python standard library: there is no new dependency, and nothing is loaded from the internet.
 
-The request panel on the left is short: everything needed for an image is visible at once on the laptop's screen (1920×1080 at 125% or 150%), with no scrolling. The technical details are under **Advanced settings**, closed by default.
+The request panel on the left is short: everything needed for an image is visible at once on the laptop's screen (1920×1080 at 125% or 150%), with no scrolling; in the image tab, at 150%, the budget line and Advanced settings are reached by scrolling. The technical details are under **Advanced settings**, closed by default.
 
 ![The page: the compact request panel](images/ui-page.png)
 
 The main panel:
 
+- **Tabs.** *Text to image* and *Image to image* (the arrow keys move between them). They share one form; each keeps its own width and height, and the page remembers the tab open. The image tab adds the input image and *How much to change* above the prompt, and only it sends them: with no image it plans and generates nothing. The image stays there while the other tab is open. An image dropped or pasted on the page, or *Start from this image*, opens the image tab; *Use these settings* opens the tab of its result. An image still loading does not hold up *Text to image*. Changing tab is a new revision of the request, as any other input ([Image to image](img2img.md)).
 - **Prompt.** Ctrl+Enter generates, from anywhere on the page but the Models panel.
 - **Mode.** Exact or performance, with one line on what each gives. When a mode's models are missing, the line says what to install instead.
 - **Size.** Presets for common sizes and aspect ratios; *Custom* opens Advanced settings at the width and height. The size chosen is shown with its megapixels.

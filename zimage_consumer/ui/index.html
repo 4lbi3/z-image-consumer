@@ -52,9 +52,20 @@ textarea:focus-visible, input:focus-visible { outline: none; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .sizes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
 .sizes .chip { padding: 4px 0; text-align: center; white-space: nowrap; font-size: 12.5px; }
-.input-image { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
-.input-image img { width: 72px; height: 72px; object-fit: cover; border-radius: 7px; border: 1px solid var(--line); }
-.input-image .slider { flex: 1; margin: 0; }
+.tabs { flex: none; display: flex; gap: 18px; margin: 6px 18px 0; border-bottom: 1px solid var(--line); }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 7px 1px 9px;
+               cursor: pointer; color: var(--muted); font-weight: 600; }
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.drop { display: block; width: 100%; padding: 24px 12px; background: var(--panel-2); border: 1px dashed var(--line-2);
+        border-radius: var(--radius); cursor: pointer; color: var(--faint); font-size: 12.5px; text-align: center; }
+.drop b { display: block; color: var(--text); font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.drop:hover { border-color: var(--accent); }
+.input-image { display: flex; gap: 12px; align-items: center; background: var(--panel-2); border: 1px solid var(--line);
+               border-radius: var(--radius); padding: 8px; }
+.input-image img { flex: 1; min-width: 0; height: 80px; object-fit: contain; border-radius: 6px; }
+.input-image .actions { display: grid; gap: 6px; }
+.small-btn.on-panel { background: var(--panel); }
 .row { display: flex; gap: 8px; align-items: center; }
 input[type=number], input[type=text] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
                      width: 90px; outline: none; font-variant-numeric: tabular-nums; }
@@ -260,20 +271,29 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
       </div>
     </div>
 
-    <div class="scroll" id="scroll">
+    <div class="tabs" id="tabs" role="tablist" aria-label="What to make"></div>
+
+    <div class="scroll" id="scroll" role="tabpanel">
+      <div class="section" id="inputPart" hidden>
+        <div class="label">Input image</div>
+        <button class="drop" id="pickImage"><b>Choose an image</b>or drop or paste one here</button>
+        <div class="input-image" id="inputImage" hidden>
+          <img id="inputThumb" alt="The input image">
+          <div class="actions">
+            <button class="small-btn on-panel" id="replaceImage">Replace</button>
+            <button class="small-btn on-panel" id="dropImage">Remove</button>
+          </div>
+        </div>
+        <div class="slider">
+          <div class="top"><label class="name" for="strength">How much to change</label><span class="value num" id="strengthValue"></span></div>
+          <input type="range" id="strength" min="1" max="8" step="1">
+          <div class="sub" id="strengthSub" hidden>The input image no longer counts</div>
+        </div>
+      </div>
+
       <div class="section">
         <label class="label" for="prompt">Prompt <span class="hint">Ctrl+Enter to generate</span></label>
         <textarea id="prompt" rows="4" placeholder="Describe the image…" spellcheck="false"></textarea>
-        <button class="chip" id="pickImage" title="Image to image: the result starts from your image. You can also drop or paste one.">Start from an image…</button>
-        <div class="input-image" id="inputImage" hidden>
-          <img id="inputThumb" alt="The input image">
-          <div class="slider">
-            <div class="top"><label class="name" for="strength">How much to change</label><span class="value num" id="strengthValue"></span></div>
-            <input type="range" id="strength" min="1" max="8" step="1">
-            <div class="sub" id="strengthSub"></div>
-          </div>
-          <button class="icon-btn" id="dropImage" title="Remove the input image" aria-label="Remove the input image">×</button>
-        </div>
       </div>
 
       <div class="section">
@@ -410,12 +430,15 @@ const PRESETS = {
   custom: { name: "Custom", note: "Set by hand with the sliders." },
 };
 const DEFAULT_PRESET = "balanced";
+// The tabs, one form below them all: `parts` are the sections only some of them show.
+const TASKS = [{ id: "text", label: "Text to image", parts: [] },
+               { id: "image", label: "Image to image", parts: ["inputPart"] }];
 
 let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null, otherSource = false;
 let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
 // Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
 // plan applied last answers exactly them and nothing is on its way (asking: plans and the
-// presets' free memory; imageAsked: an input image chosen). Every input (the prompt, the size,
+// presets' free memory; imageAsked: an input image chosen, for the image tab). Every input (the prompt, the size,
 // the mode, a preset, chosen again too, a budget, and a budget Lightest follows) goes through
 // change(), a new revision (inputsRev); a plan asked for an older revision is dropped before it
 // touches anything, its minimum included. A preset's read of the free memory applies only if no
@@ -446,11 +469,17 @@ const stored = isObject(fromTab.settings) ? fromTab.settings : readObject(shared
 if (!PRESETS[stored.preset]) stored.preset = Number.isFinite(stored.vram) && Number.isFinite(stored.ram) ? "custom" : DEFAULT_PRESET;
 const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "42", newSeed: false, mode: "exact",
                                  preset: DEFAULT_PRESET, vram: null, ram: null,
-                                 image: null, madeFrom: null, strength: 6 }, stored);
+                                 task: null, sizes: null, image: null, madeFrom: null, strength: 6 }, stored);
 // Image to image: the id the server gave the input image, and the strength in eighths: with 8
 // steps only these eight differ (docs/img2img.md). madeFrom: what the result whose settings are
 // in the form started from ([SHA-256 of its pixels, width, height]); the server refuses another.
+// They are the image tab's, kept while another is open, and sent by it alone (request()).
 if (typeof settings.image !== "string") settings.image = null;
+// task: the tab open. The page before the tabs saved none: with an image, it is the image tab.
+if (!TASKS.some((t) => t.id === settings.task)) settings.task = settings.image ? "image" : "text";
+// width and height are the open tab's; sizes: the others', {task: [width, height]}.
+settings.sizes = Object.fromEntries(Object.entries(isObject(settings.sizes) ? settings.sizes : {})
+  .filter(([, size]) => Array.isArray(size) && size.length === 2 && size.every(Number.isInteger)));
 if (!Array.isArray(settings.madeFrom)) settings.madeFrom = null;
 if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 6;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
@@ -487,11 +516,12 @@ async function api(path, body, signal) {
 }
 
 // ---- controls ------------------------------------------------------------------
+const fromImage = () => settings.task === "image";
 function request() {
   return { prompt: settings.prompt, width: settings.width, height: settings.height, seed: settings.seed,
            vram_gib: settings.vram, ram_gib: settings.ram, mode: settings.mode,
-           ...(settings.image ? { image: settings.image, strength: settings.strength / 8 } : {}),
-           ...(settings.madeFrom ? { made_from: settings.madeFrom } : {}) };
+           ...(fromImage() ? { image: settings.image, strength: settings.strength / 8 } : {}),
+           ...(fromImage() && settings.madeFrom ? { made_from: settings.madeFrom } : {}) };
 }
 
 // What Fastest and Balanced give with the memory free now (info.defaults).
@@ -550,14 +580,14 @@ function render() {
                      : pack.needs_triton && !pack.plan.length ? "Install Triton to enable (Models)"
                      : `Download ${gb(pack.download_bytes)} to enable (Models)`) : MODE_TITLES[b.dataset.mode];
   }
+  renderTabs();
   $("inputImage").hidden = !settings.image; $("pickImage").hidden = Boolean(settings.image);
   if (settings.image) {
     const thumb = `/api/image/${settings.image}`;
     if ($("inputThumb").getAttribute("src") !== thumb) $("inputThumb").src = thumb;
-    $("strengthValue").textContent = fmt(settings.strength / 8, 3).replace(/0+$/, "").replace(/\.$/, "");
-    $("strengthSub").textContent = settings.strength === 8 ? "All 8 steps: the input image no longer counts"
-      : `${settings.strength} of 8 steps run`;
   }
+  $("strengthValue").textContent = `${fmt(settings.strength / 8, 3).replace(/0+$/, "").replace(/\.$/, "")} · ${settings.strength} of 8 steps`;
+  $("strengthSub").hidden = settings.strength !== 8;
   let note = NOTES[settings.mode];
   const missing = models && models.packs[settings.mode] && !models.packs[settings.mode].ready ? models.packs[settings.mode] : null;
   if (missing) note = missing.convrot_failed
@@ -589,6 +619,17 @@ function render() {
   }
 }
 
+// The open tab, and the sections that are its own.
+function renderTabs() {
+  for (const b of $("tabs").children) {
+    const on = b.dataset.task === settings.task;
+    b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
+  }
+  const { parts } = TASKS.find((t) => t.id === settings.task);
+  for (const part of TASKS.flatMap((t) => t.parts)) $(part).hidden = !parts.includes(part);
+  $("scroll").setAttribute("aria-labelledby", `tab-${settings.task}`);
+}
+
 // The main panel's one line on the budget: the preset and its values. It opens Advanced.
 function renderBudgetLine() {
   const line = $("budgetLine");
@@ -611,11 +652,18 @@ function paintTrack(input, least) {
 }
 
 // The one way in for every input: a new revision, planned again after a short pause (typing).
-// The seed and its checkbox change no plan (UNPLANNED).
-const UNPLANNED = ["seed", "newSeed"];
+// The seed and its checkbox change no plan (UNPLANNED), nor does the image tab's own
+// (IMAGE_ONLY) while another is open: an upload that ends then leaves its plan as it is.
+const UNPLANNED = ["seed", "newSeed", "sizes"], IMAGE_ONLY = ["image", "madeFrom", "strength"];
 function change(patch, delay = 120) {
-  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));
+  // Another tab: the size of the one left stays with it, as typed, and this one's comes back.
+  if (patch.task && patch.task !== settings.task) {
+    const left = ["width", "height"].map((id) => fieldValue(id) ?? settings[id]);
+    const [width, height] = settings.sizes[patch.task] || left;
+    patch = { width, height, ...patch, sizes: { ...settings.sizes, [settings.task]: left } };
+  }
   Object.assign(settings, patch); save();
+  const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k) && (fromImage() || !IMAGE_ONLY.includes(k)));
   // Every input, even one that sets what was already set (a preset chosen again): the plan on
   // screen no longer answers the inputs.
   if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
@@ -644,10 +692,12 @@ function showControls(patch, texts = {}) {
 }
 
 // The plan on screen answers the inputs as they are, and nothing is still to come (the
-// pause before a plan, a plan or the free memory asked, an input image): only then may Generate
-// send them.
+// pause before a plan, a plan or the free memory asked, the image tab's image): only then may
+// Generate send them. The image tab without an image has no plan (updatePlan).
+const imageComing = () => fromImage() && imageAsked !== null;
+const imageMissing = () => fromImage() && !settings.image;
 function planCurrent() {
-  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && imageAsked === null;
+  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageComing() && !imageMissing();
 }
 function canGenerate() { return planCurrent() && plan.ok; }
 
@@ -666,12 +716,19 @@ async function ask(path, body) {
 
 async function updatePlan() {
   if (!info) return;
-  const seq = ++planSeq, rev = inputsRev;
+  if (imageMissing()) {  // nothing to plan, and never a text to image in its place
+    plan = planError = null;
+    $("plan").className = "plan"; $("plan").replaceChildren(el("span", "warming", "Choose an image first."));
+    renderEstimate();
+    return;
+  }
+  const seq = ++planSeq, rev = inputsRev, madeFrom = settings.madeFrom;
   let answer;
   try { answer = await ask("/api/plan", request()); }
   catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message, error.otherSource); return; }
   if (seq !== planSeq || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
   minimum = answer.minimum || {}; planError = null;
+  if (fromImage()) sourceMet = madeFrom;  // planned: the image is the one these settings ask for
   plan = answer; plan.rev = rev;
   followLightest();  // a minimum that moves Lightest's budget is a new input: planned again
   render(); renderPlan(); renderEstimate(); compareFastest();
@@ -725,7 +782,7 @@ function renderEstimate() {
   const box = $("estimate");
   box.replaceChildren();
   $("generate").disabled = !canGenerate();  // the button's state, from the rule generate() keeps
-  if (imageAsked) {
+  if (imageComing()) {
     box.className = "estimate waiting";
     box.textContent = lastState && lastState.current ? "Loading the input image… It may have to wait for the image being made, which has the RAM."
                                                      : "Loading the input image…";
@@ -735,11 +792,17 @@ function renderEstimate() {
     box.className = "estimate refused";
     const div = el("div", "refusal", planError);
     if (otherSource && settings.madeFrom) {  // another input image is not what these settings gave: only if the user says so
-      const b = el("button", "small-btn", settings.image ? "Use the image chosen" : "Go on without an image");
+      const b = el("button", "small-btn", "Use the image chosen");
       b.onclick = () => change({ madeFrom: null });
       div.append(document.createElement("br"), b);
     }
     box.append(div);
+    return;
+  }
+  if (imageMissing()) {
+    box.className = "estimate waiting";
+    box.textContent = settings.madeFrom ? "These settings are of a result that started from an image: choose that image."
+                                        : "Choose the image to start from.";
     return;
   }
   const current = planCurrent();
@@ -817,8 +880,8 @@ function renderPlan() {
   box.append(head);
 
   const parts = [["load", s.load, "Runtime"], ["compile", s.compile || 0, "Compile (first ConvRot image of this server)"],
-                 ["encode", s.encode, settings.image ? "Prompt and input image" : "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
-                 ["denoise", s.denoise, settings.image ? `${settings.strength} of 8 steps` : "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
+                 ["encode", s.encode, fromImage() ? "Prompt and input image" : "Prompt"], ["tload", s.transformer_load, "Resident blocks"],
+                 ["denoise", s.denoise, fromImage() ? `${settings.strength} of 8 steps` : "8 steps"], ["decode", s.decode, "Decode"]].filter(([, v]) => v > 0.05);
   const total = parts.reduce((a, [, v]) => a + v, 0) || 1;
   const bar = el("div", "bar");
   const legend = el("div", "legend");
@@ -936,25 +999,29 @@ async function generate() {
 
 // ---- the input image (image to image) -------------------------------------------
 // The server keeps it in memory and gives its id; `source` is a file, or {file: a result's
-// name}. Until it answers, Generate waits (imageAsked) and the image before stays on screen; an
-// answer that is no longer the last choice (another image, or change() with one, or none) is
-// dropped. The size follows the image, unless it was changed meanwhile, or is that of the result
-// whose settings are in the form (madeFrom) and whose image this should be.
+// name}. It opens the image tab. Until the server answers, Generate waits there (imageAsked) and
+// the image before stays on screen; an answer that is no longer the last choice (another image,
+// or change() with one, or none) is dropped. The image tab's size follows the image, unless it
+// was changed meanwhile, or is that of the result whose settings are in the form (madeFrom) and
+// whose image this should be.
 const MAX_FILE = 64 * 2 ** 20;  // server.MAX_FILE
+let sourceMet = null;  // the madeFrom whose image was chosen: a plan answered with it
 async function chooseImage(source) {
   if (source.size > MAX_FILE) { toast("The image's file must be of 64 MB at most."); return; }
-  const sizeTyped = () => `${$("width").value}x${$("height").value}`, size = sizeTyped();
-  // A plan on screen: the image it had was the one its settings ask for. This is a new start
-  // (and so is another choice while one is loading).
-  const madeFrom = source.file || planCurrent() ? null : imageAsked ? imageAsked.madeFrom : settings.madeFrom;
+  if (!fromImage()) change({ task: "image" });
+  const sizeTyped = () => (fromImage() ? [$("width").value, $("height").value] : settings.sizes.image).join("x"), size = sizeTyped();
+  // The image these settings ask for was there already: this one is a new start (and so is
+  // another choice while one is loading).
+  const madeFrom = source.file ? null : imageAsked ? imageAsked.madeFrom : settings.madeFrom === sourceMet ? null : settings.madeFrom;
   if (imageAsked) imageAsked.abort();
   const asked = imageAsked = Object.assign(new AbortController(), { madeFrom });
   renderEstimate();
   try {
     const answer = await api("/api/image", source, asked.signal);
     if (asked !== imageAsked) return;
-    change({ image: answer.image, madeFrom,
-             ...(madeFrom || sizeTyped() !== size ? {} : { width: answer.width, height: answer.height }) });
+    const { width, height } = answer;
+    change({ image: answer.image, madeFrom, ...(madeFrom || sizeTyped() !== size ? {}
+      : fromImage() ? { width, height } : { sizes: { ...settings.sizes, image: [width, height] } }) });
   } catch (error) {
     if (asked !== imageAsked) return;
     imageAsked = null;
@@ -1077,11 +1144,11 @@ function showImage(file) {
   const reuse = el("button", "small-btn", "Use these settings");
   reuse.title = "Puts this image's prompt, size, seed, mode and budgets back in the form (the budgets in Advanced settings)";
   // The image's budget, as Custom: kept as it is, never raised to a preset's at the next load.
-  // The input image is not in the PNG, its SHA-256 is: the one on screen stays, if any, and the
-  // server refuses it when it is not that one (madeFrom).
+  // It opens the result's tab. The input image is not in the PNG, its SHA-256 is: the one of the
+  // image tab stays, if any, and the server refuses it when it is not that one (madeFrom).
   reuse.onclick = () => change({
-    ...(r.image_sha256 ? { image: settings.image, madeFrom: [r.image_sha256, r.width, r.height], strength: Math.max(1, Math.ceil(r.strength * 8)) }
-                       : { image: null, madeFrom: null }),
+    ...(r.image_sha256 ? { task: "image", image: settings.image, madeFrom: [r.image_sha256, r.width, r.height], strength: Math.max(1, Math.ceil(r.strength * 8)) }
+                       : { task: "text" }),
     prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
     ram: r.ram_gib, newSeed: false, preset: "custom" });
   const again = el("button", "small-btn", "Start from this image");
@@ -1373,6 +1440,23 @@ async function start() {
   events.onopen = () => { if (lost) reloadPage(); };
 }
 
+for (const { id, label } of TASKS) {
+  const b = el("button", "", label);
+  b.id = `tab-${id}`; b.dataset.task = id;
+  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "scroll");
+  b.onclick = () => { if (id !== settings.task) change({ task: id }); };
+  $("tabs").append(b);
+}
+renderTabs();  // the saved one, before the server answers
+$("tabs").addEventListener("keydown", (e) => {
+  const at = TASKS.findIndex((t) => t.id === settings.task), last = TASKS.length - 1;
+  const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  const b = $("tabs").children[to];
+  b.onclick(); b.focus();
+});
+
 // The settings, before anything can be typed, and the texts not valid this tab kept: their
 // fields are in Advanced settings, opened to show them.
 const keptTexts = isObject(fromTab.texts) ? fromTab.texts : {};
@@ -1399,7 +1483,7 @@ for (const b of $("mode").children) b.onclick = () => change({ mode: b.dataset.m
 $("vram").addEventListener("input", (e) => change({ vram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFixed(1), preset: "custom" }));
 $("strength").addEventListener("input", (e) => change({ strength: +e.target.value }));
-$("pickImage").onclick = () => {
+$("pickImage").onclick = $("replaceImage").onclick = () => {
   const input = el("input");
   input.type = "file"; input.accept = "image/jpeg,image/png,image/webp,image/bmp,image/gif";  // img2img.FORMATS
   input.onchange = () => { if (input.files[0]) chooseImage(input.files[0]); };

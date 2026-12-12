@@ -15,7 +15,7 @@ Since version 0.3. The result starts from an input image instead of pure noise. 
 uv run python -m zimage_consumer generate "a watercolor painting" --image photo.jpg --strength 0.875
 ```
 
-On the page: **Start from an image…** (or drop or paste one), or **Start from this image** under a result. While the image chosen is on its way to the server, Generate waits for it: no image starts from the one before it.
+On the page: the **Image to image** tab, where you choose, drop or paste an image; or **Start from this image** under a result, which opens it. While the image chosen is on its way to the server, Generate waits for it there: no image starts from the one before it. Without an image the tab generates nothing. The **Text to image** tab neither sends the image nor waits for it; the image stays in its own tab ([the page](ui.md)).
 
 ## The input image
 
@@ -24,7 +24,7 @@ On the page: **Start from an image…** (or drop or paste one), or **Start from 
 - **The size proposed** is the picture's own, up to one megapixel (1024 × 1024), with both sides from 256 to 2048 in steps of 16. Of the sizes around it on that grid, the page and the command line take the one nearest its proportions, so the crop is small: a 4000×600 panorama gets 2048×304. A picture longer than 8:1 is always cropped, because no size has its proportions.
 - **Where it stays.** The server keeps the last four input images, in memory only, and the PNG records the strength and the SHA-256 of the input pixels, not the image. A queued job keeps its own until it has run, then only the digest. While it arrives, the file goes through a temporary file of the system, deleted when it has been read: nothing of it waits in RAM.
 - **Within the RAM budget.** Reading a picture takes RAM: 183 MiB for a progressive JPEG of 48 megapixels, for example. The server reads one at a time, and while an image is being made only within what that image's plan leaves free. A picture that needs more waits until the image is done, and Generate on the page waits with it. The next image is then planned with what the picture took.
-- **The settings of an earlier result** (*Use these settings*) bring back its size and strength, and expect the input image it started from, known by the digest. With another image chosen, or none, the server refuses and the page says which of the two it is, with a button to go on anyway. Through the API it is `made_from`: `[SHA-256, width, height]`.
+- **The settings of an earlier result** (*Use these settings*) bring back its size and strength, and expect the input image it started from, known by the digest. With another image chosen, the server refuses and the page says so, with a button to go on with that one. With none, the page asks for that image. Through the API it is `made_from`: `[SHA-256, width, height]`.
 
 ## The encode
 

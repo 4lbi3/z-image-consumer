@@ -153,7 +153,7 @@ class Submission(unittest.TestCase):
     it touches anything. Read from the script's text here; run by Node in ``PageScript``."""
 
     def test_one_rule_for_both_ways(self):
-        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && imageAsked === null;",
+        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageComing() && !imageMissing();",
                       function("planCurrent"))
         self.assertIn("return planCurrent() && plan.ok;", function("canGenerate"))
         self.assertRegex(function("generate"),
@@ -172,9 +172,10 @@ class Submission(unittest.TestCase):
         self.assertIn("if (replan) schedulePlan(delay);", change)
         self.assertEqual(script().count("inputsRev++"), 1)
         # The only keys that do not replan, decided in change() from the patch: the seed and its
-        # checkbox (no plan depends on them). No caller passes a flag.
-        self.assertIn('const UNPLANNED = ["seed", "newSeed"];', script())
-        self.assertIn("const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k));", change)
+        # checkbox (no plan depends on them), the other tabs' sizes, and the image tab's own while
+        # another is open. No caller passes a flag.
+        self.assertIn('const UNPLANNED = ["seed", "newSeed", "sizes"], IMAGE_ONLY = ["image", "madeFrom", "strength"];', script())
+        self.assertIn("const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k) && (fromImage() || !IMAGE_ONLY.includes(k)));", change)
         self.assertEqual(re.findall(r"change\([^;]*, (?:true|false)\)", script()), [])
         self.assertIn('$("prompt").addEventListener("input", (e) => change({ prompt: e.target.value }));', script())
         choose = function("choosePreset")
@@ -265,7 +266,7 @@ class Submission(unittest.TestCase):
 
     def test_an_older_answer_touches_nothing(self):
         update = re.sub(r"\s+", " ", function("updatePlan"))
-        self.assertIn("const seq = ++planSeq, rev = inputsRev;", update)
+        self.assertIn("const seq = ++planSeq, rev = inputsRev, madeFrom = settings.madeFrom;", update)
         drop = update.index("if (seq !== planSeq || rev !== inputsRev) return;")
         self.assertLess(drop, update.index("minimum = answer.minimum"))
         self.assertIn('answer = await ask("/api/plan", request());', update)
@@ -381,11 +382,12 @@ class PageScript(unittest.TestCase):
         # External review of 0.3.0, P1-1: a photo picked and Generate pressed at once sent the
         # image before it, an older upload that ended last replaced the newer one, and the
         # start's check of a lost image removed one just chosen. P2-2: "Use these settings" of a
-        # result made from A kept B. Every way the input image changes (IMAGE_ROWS) x the order
-        # of the answers x both ways of generating, tried at every step: every request sent is
-        # the one the plan on screen answered, of the image chosen last, or none is sent.
+        # result made from A kept B. Every way the input image and the tab change (IMAGE_ROWS) x
+        # the order of the answers, or a reload after them, x both ways of generating, tried at
+        # every step: every request sent is the one the plan on screen answered, of the image
+        # chosen last in the image tab and of none in the text tab, or none is sent.
         seen = self.scenario("images")
-        self.assertEqual(len(seen["cases"]), 3 * len(seen["wants"]))
+        self.assertEqual(len(seen["cases"]), 4 * len(seen["wants"]))
         for case in seen["cases"]:
             want = dict(seen["wants"][case["row"]])
             none = want.pop("none")
@@ -395,7 +397,7 @@ class PageScript(unittest.TestCase):
                 self.assertEqual(case["button"], seen["buttons"][case["row"]])
                 if not want.pop("sent", True):
                     self.assertEqual(case["sent"], [])
-                    self.assertIn("started from an", case["estimate"])
+                    self.assertIn(seen["says"][case["row"]], case["estimate"])
                     continue
                 self.assertEqual([p["way"] for p in case["sent"]], ["button", "keys"], case["steps"])
                 for post in case["sent"]:
@@ -407,6 +409,24 @@ class PageScript(unittest.TestCase):
         self.assertIn("no longer on the server", toasts["an image the server lost"])
         # A button about the image only when the image is why the settings were refused.
         self.assertEqual(seen["other"], {"estimate": "no answer", "button": False})
+
+    def test_the_tabs(self):
+        # Image to image has its own tab: the text tab shows and waits for nothing of the input
+        # image, the image tab with no image plans and sends nothing.
+        seen = self.scenario("tabs")
+        text, image = [["Text to image", "true", 0], ["Image to image", "false", -1]], \
+                      [["Text to image", "false", -1], ["Image to image", "true", 0]]
+        self.assertEqual((seen["text"]["tabs"], seen["text"]["input"], seen["text"]["disabled"]), (text, False, False))
+        empty = seen["empty"]
+        self.assertEqual((empty["tabs"], empty["input"], empty["drop"], empty["preview"]), (image, True, True, False))
+        self.assertEqual((empty["estimate"], empty["disabled"], empty["plans"]), ("Choose the image to start from.", True, 0))
+        self.assertEqual((seen["image"]["drop"], seen["image"]["preview"], seen["image"]["disabled"]), (False, True, False))
+        self.assertEqual(seen["pending"], {"waiting": True, "free": True, "during": 2, "after": 4, "plans": 0, "wrong": [],
+                                           "image": "B", "sizes": '{"text":[1024,1024],"image":[512,768]}', "width": 1024})
+        self.assertEqual((seen["reloaded"]["tabs"], seen["reloaded"]["sent"]), (image, [["B", 512, 768, 0]] * 2))
+        # The page before the tabs saved an image and no tab.
+        self.assertEqual(seen["saved"], {"an image, no tab": ["image", False, False], "no image, no tab": ["text", True, False],
+                                         "a tab unknown": ["text", True, False], "sizes damaged": ["text", True, False]})
 
     def test_generate_does_not_wait_for_the_comparison(self):
         # External review 7, P2-11: the rule covers what can change the request or its
