@@ -50,7 +50,7 @@ At 2048², strength 0.625, 5.5 GiB, the second image: 52.3 s before and 49.5 aft
 
 ## Choices
 
-- **No step cache.** It skips step 7 of 8; with fewer steps each one weighs more. Not planned for image to image until its quality is measured.
+- **No step cache.** It skips step 7 of 8; with fewer steps each one weighs more. Measured, not planned ([below](#the-step-cache-measured-only)).
 - **The decode may be tiled** in the performance mode, as in text to image; the encode is always the full frame.
 - **Out of scope for 0.3:** inpainting, several input images, ControlNet, groups of images.
 
@@ -94,6 +94,22 @@ The performance mode with each profile forced (`--dit`, `--text`, `--decode`), 5
 The images at 0.75 find the prompt and the input image already encoded; the others are the first of their process, loads included. The exact profile is identical, and no picture has artifacts. An FP8 transformer saves no time here, where the weights fit the RAM: it is for machines where they do not. The lossless weights are not on the VAST, so they were not run in this table. ConvRot at 2048² still takes 6 to 10 s more than planned.
 
 Through the server's API (`/api/image`, `/api/plan`, `/api/generate`), both modes at 0.625 and 0.75: the exact images identical to the original, the performance ones on ConvRot at 41.5 dB, the encode planned at 0 s from each mode's second image on. An image the server no longer holds and a strength of 0 are refused.
+
+### The step cache, measured only
+
+The planner does not take it for image to image. ConvRot at 1024², with each step skipped in turn, against the exact mode: five input images, two seeds, the mean and the worst of ten; the prompt and the input image already encoded.
+
+| Steps run (strength) | ConvRot alone | Skip the next to last | The other steps, mean |
+|---|---|---|---|
+| 5 (0.625) | 40.5 dB (worst 33.2), SSIM 0.991, 7.3 s | 34.0 dB (worst 31.5), SSIM 0.971, 6.2 s | 2: 31.5, 3: 33.5, 5: 32.2 dB |
+| 6 (0.75) | 37.5 dB (worst 31.9), SSIM 0.984, 8.5 s | 32.9 dB (worst 30.7), SSIM 0.965, 7.3 s | 2: 28.2, 3: 31.7, 4: 32.8, 6: 31.4 dB |
+| 7 (0.875) | 34.2 dB (worst 22.6), SSIM 0.964, 9.7 s | 31.3 dB (worst 22.5), SSIM 0.947, 8.5 s | 2: 23.3, 3: 28.4, 4: 30.7, 5: 31.3, 7: 30.0 dB |
+| 8 (1) | 27.8 dB (worst 17.8), SSIM 0.930, 10.9 s | 26.8 dB (worst 17.7), SSIM 0.917, 9.7 s | 2: 20.2, 3: 23.5, 4: 25.7, 5: 26.6, 6: 26.9, 8: 26.1 dB |
+
+- **It saves 1.1 s** at any strength: 13% of an image at 0.75.
+- **The step to skip is the next to last**, the same step 7 of the schedule as in text to image, or the one before it, which is as good. The first ones cost the most: skipping the second changes the picture.
+- **The loss** is 1 dB at 8 steps, 3 at 7, 4.6 at 6 and 6.5 at 5: the fewer the steps, the more one weighs. But it starts from closer to the exact image: at 6 steps ConvRot with the skip (32.9 dB) is still closer than ConvRot alone at 8 (27.8 dB). By eye, at 6 and 8 steps the pictures keep their composition, text and detail.
+- **Recommended** for a later version, from 6 steps up, as one more choice of the performance mode. Below that, 1.1 s does not seem worth it.
 
 ### On the laptop
 
