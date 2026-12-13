@@ -50,7 +50,7 @@ class Planner(unittest.TestCase):
         self.assertLess(times["lossless"], 0.8 * times["bf16"])
         # Without a compressed copy the plan is the bf16 one, as before.
         alone = budget.plan(self.bf16, self.vast, 512, 512, 5.5, 6)
-        self.assertNotIn("alternatives", alone)
+        self.assertEqual([a["dit"] for a in alone["alternatives"]], ["bf16"])
         self.assertEqual(alone["seconds"]["total"], times["bf16"])
 
     def test_measured_changes_are_predicted(self):

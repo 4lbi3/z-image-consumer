@@ -2,7 +2,7 @@
 the planned VAE encode against diffusers' encoder. The server's side: test_input_images.py."""
 
 from collections import OrderedDict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import io
 from pathlib import Path
@@ -12,7 +12,8 @@ import threading
 import unittest
 from unittest import mock
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageOps
 import torch
 
 from zimage_consumer import budget, img2img
@@ -34,35 +35,52 @@ def file_of(image, kind, **options):
     return file
 
 
-# A picture opened in a process of its own: the RAM asked for its pixels, and the RSS's peak.
+# Three pictures sent one after the other to a server in a process of its own: the most RAM taken beyond what was asked for one, and what the three take in the end
+# beyond what the server counts.
 MEASURE = """
-import sys, tempfile, threading, time
-import psutil
+import gc, sys, tempfile, threading, time
+import numpy, psutil
 from PIL import Image
-from contextlib import nullcontext
-from zimage_consumer import img2img
+from zimage_consumer import server
 size, kind, options = eval(sys.argv[1])
-def file(size):
-    made = tempfile.TemporaryFile()
-    kept = {k: v for k, v in options.items() if k not in ("turned", "mode")}
-    if options.get("turned"):
+mode, process = options.pop("mode", "RGB"), psutil.Process()
+def held():
+    info = process.memory_info()
+    return getattr(info, "private", None) or info.rss
+def file(size, seed):
+    made, kept = tempfile.TemporaryFile(), {"compress_level": 1, "method": 0, **options}  # the quick ones
+    if kept.pop("turned", False):
         kept["exif"] = Image.Exif()
         kept["exif"][274] = 6
-    Image.effect_noise((size[0] // 8, size[1] // 8), 60).resize(size).convert(options.get("mode", "RGB")).save(made, kind, **kept)
+    image = Image.effect_noise((size[0] // 8, size[1] // 8), 60 + seed)
+    image = Image.fromarray(numpy.asarray(image).astype(numpy.uint16) * 257) if mode == "I;16" else image.convert(mode)
+    image.resize(size).save(made, kind, **kept)
+    made.seek(0)
     return made
-img2img.open_image(file((256, 256)))  # the decoder's library
-source, asked, process = file(size), [], psutil.Process()
-base, peak, over = process.memory_info().rss, [0], threading.Event()
-def watch():
-    while not over.is_set():
-        peak[0] = max(peak[0], process.memory_info().rss)
-        time.sleep(0.0005)
-thread = threading.Thread(target=watch)
-thread.start()
-image = img2img.open_image(source, lambda need, keeps=0: asked.append(need) or nullcontext())
-over.set()
-thread.join()
-print(asked[1], peak[0] - base)
+out = tempfile.TemporaryDirectory()
+app, asked = server.App(None, out.name), []
+room = app.input_memory
+app.input_memory = lambda need, keeps=0, wait=True: asked.append(need) or room(need, keeps, wait)
+app.add_image(file((256, 256), 0))  # the libraries
+app.images.clear()
+files = [file(size, seed) for seed in range(3)]
+gc.collect()
+start, beyond = held(), []
+for source in files:
+    asked.clear()
+    base, peak, over = held(), [0], threading.Event()
+    def watch():
+        while not over.is_set():
+            peak[0] = max(peak[0], held())
+            time.sleep(0.0005)
+    thread = threading.Thread(target=watch)
+    thread.start()
+    app.add_image(source)
+    over.set()
+    thread.join()
+    beyond.append(peak[0] - base - asked[1])
+gc.collect()
+print(max(beyond), held() - start - sum(image.nbytes for image in app.images.values()))
 """
 
 
@@ -123,12 +141,17 @@ class Input(unittest.TestCase):
         whole = file_of(picture(), "PNG").getvalue()
         with self.assertRaises(ValueError):
             img2img.open_image(io.BytesIO(whole[:len(whole) // 2]))
+        webp = file_of(picture(), "WEBP").getvalue()
+        for end in (12, 16, 24, 29, len(webp) // 2):
+            for data in (webp[:end], webp[:end] + bytes(64)):
+                with self.subTest(webp=end), self.assertRaises(ValueError):
+                    img2img.open_image(io.BytesIO(data))
 
     def test_only_the_formats_named(self):
-        for kind in ("JPEG", "PNG", "WEBP", "BMP", "GIF"):
+        for kind in ("JPEG", "PNG", "WEBP", "BMP"):
             made = img2img.open_image(file_of(picture((64, 48)), kind))
             self.assertEqual((made.mode, made.size), ("RGB", (64, 48)), kind)
-        for kind in ("TIFF", "PPM", "ICO"):
+        for kind in ("GIF", "TIFF", "PPM", "ICO"):
             with self.assertRaises(ValueError, msg=kind):
                 img2img.open_image(file_of(picture((64, 48)), kind))
 
@@ -148,28 +171,105 @@ class Input(unittest.TestCase):
         made = img2img.open_image(file_of(Image.new("RGB", (4000, 3000), "red"), "PNG"), room)
         self.assertEqual(made.size, (3344, 2508))
         self.assertLessEqual(made.width * made.height, img2img.KEPT_PIXELS)
-        self.assertEqual(asked[1][1], 4 * 3344 * 2508)
+        self.assertEqual(asked[1][1], img2img.kept_bytes((3344, 2508)))
         # 48 megapixels: a JPEG's decoder reads it at half the size
         made = img2img.open_image(file_of(Image.new("L", (8000, 6000)), "JPEG"), room)
-        self.assertEqual((made.size, asked[3][0] < 128 << 20), ((3344, 2508), True))
+        self.assertEqual((made.size, asked[3][0] < 160 << 20), ((3344, 2508), True))
         asked.clear()
         with self.assertRaisesRegex(ValueError, "60 megapixels"):
             img2img.open_image(file_of(Image.new("1", (10000, 6000)), "PNG"), room)
         self.assertEqual(len(asked), 1)  # the header only
 
+    def test_what_is_kept_is_plain_pixels(self):
+        # External review of 034d0bb, P1-2: an opaque WebP kept its decoder, as large as the
+        # image three times over. Every format x mode, below and above the size reduced.
+        for size in ((64, 48), (3600, 2400)):
+            for kind, modes in (("JPEG", ("RGB", "L", "CMYK")), ("PNG", ("RGB", "RGBA", "L", "LA", "P", "1", "I;16")),
+                                ("WEBP", ("RGB", "RGBA")), ("BMP", ("RGB", "L", "P", "1"))):
+                for mode in modes:
+                    with self.subTest(size=size, kind=kind, mode=mode):
+                        image = Image.new("I;16", size, 0x4000) if mode == "I;16" else Image.new("RGB", size, "red").convert(mode)
+                        made = img2img.open_image(file_of(image, kind))
+                        self.assertEqual((type(made), made.mode, made.info), (Image.Image, "RGB", {}))
+
+    def test_transparency_is_over_white_before_anything_is_resized(self):
+        # External review of 034d0bb, P2-3: above 8.4 megapixels a PNG's transparent colour was
+        # mixed into the edges first, and stayed there.
+        for size in ((400, 300), (3600, 2400)):
+            inside = [side // 4 for side in size] + [side * 3 // 4 + 1 for side in size]
+            for name in ("a colour", "a palette's", "alpha"):
+                with self.subTest(size=size, transparency=name):
+                    image = Image.new("RGB", size, (0, 255, 0))
+                    image.paste("black", inside)
+                    options = {"transparency": (0, 255, 0)}
+                    if name == "a palette's":
+                        image = image.quantize(2)
+                        options = {"transparency": image.getpixel((0, 0))}
+                    elif name == "alpha":
+                        image.putalpha(Image.eval(image.getchannel("G"), lambda value: 255 - value))
+                        options = {}
+                    made = np.asarray(img2img.open_image(file_of(image, "PNG", **options))).astype(int)
+                    self.assertEqual((made.max(2) - made.min(2)).max(), 0)  # grey throughout
+                    self.assertEqual((made[0, 0].tolist(), made[made.shape[0] // 2, made.shape[1] // 2].tolist()),
+                                     ([255] * 3, [0] * 3))
+        grey = Image.new("I;16", (8, 8), 0x4000)
+        self.assertEqual(img2img.open_image(file_of(grey, "PNG", transparency=0x4000)).getpixel((0, 0)), (255,) * 3)
+
+    def test_the_order_of_the_turns(self):
+        image = Image.new("RGB", (3, 2))
+        image.putdata([(value * 40, 0, 0) for value in range(6)])
+        for value in range(1, 9):
+            turned = Image.Exif()
+            turned[274] = value
+            with self.subTest(orientation=value):
+                file = file_of(image, "PNG", exif=turned)
+                self.assertEqual(img2img.open_image(file).tobytes(), ImageOps.exif_transpose(Image.open(file)).tobytes())
+
+    def test_it_is_kept_inside_the_room_and_nothing_is_after_a_failure(self):
+        seen, inside = [], []
+
+        @contextmanager
+        def room(need, keeps=0):
+            inside.append(1)
+            try:
+                yield
+            finally:
+                inside.pop()
+        kept = img2img.open_image(file_of(picture((64, 48)), "WEBP"), room, lambda image: seen.append(len(inside)) or "kept")
+        self.assertEqual((kept, seen, inside), ("kept", [1], []))
+        whole = file_of(picture(), "PNG").getvalue()
+        with self.assertRaises(ValueError) as caught:
+            img2img.open_image(io.BytesIO(whole[:len(whole) // 2]), room, seen.append)
+        self.assertEqual((seen, inside), ([1], []))
+        # Nor does the error hold the picture it was reading.
+        self.assertEqual((caught.exception.__cause__, caught.exception.__context__), (None, None))
+
+    def test_a_webps_size_is_known_before_it_is_opened(self):
+        # Its decoder takes the RAM of the pixels as it is opened.
+        for options in ({}, {"lossless": True}, {"exif": b"Exif\0\0"}):
+            for mode in ("RGB", "RGBA"):
+                data = file_of(picture((640, 336)).convert(mode), "WEBP", **options)
+                with self.subTest(options=options, mode=mode), mock.patch.object(img2img, "_opened", side_effect=AssertionError):
+                    self.assertEqual(img2img._needs(data)[0], (640, 336))
+        self.assertIsNone(img2img._webp_size(file_of(picture((64, 48)), "PNG").getvalue()[:30]))
+
     def test_it_takes_no_more_ram_than_it_asked_for(self):
-        # External review of 0.3.0, P1-2: what the server lets in beside an image being made.
-        for name, size, kind, options in (
-                ("a photo turned", (4000, 3000), "JPEG", {"turned": True}), ("a screenshot", (4000, 3000), "PNG", {}),
-                ("transparent", (2500, 2000), "PNG", {"mode": "RGBA"}), ("WebP", (3000, 2000), "WEBP", {}),
-                ("progressive", (8000, 6000), "JPEG", {"progressive": True}),
-                ("progressive, 4:4:4", (3000, 2000), "JPEG", {"progressive": True, "subsampling": 0})):
-            with self.subTest(name):
-                done = subprocess.run([sys.executable, "-c", MEASURE, repr((size, kind, options))], capture_output=True,
+        # External reviews of 0.3.0 and of 034d0bb, P1-2: what the server lets in beside an image
+        # being made, and what it counts of it after. Each format x what is done with it.
+        small, large = (1400, 1050), (4000, 3000)
+        cases = [(size, kind, options) for size in (small, large) for kind, options in (
+                     ("JPEG", {"turned": True}), ("JPEG", {"mode": "CMYK"}), ("PNG", {}), ("PNG", {"mode": "RGBA"}),
+                     ("PNG", {"transparency": (0, 255, 0)}), ("PNG", {"mode": "P", "transparency": 3}),
+                     ("PNG", {"mode": "I;16"}), ("WEBP", {}), ("WEBP", {"mode": "RGBA", "lossless": True}), ("BMP", {}))]
+        cases += [((8000, 6000), "JPEG", {"progressive": True}), ((3000, 2000), "JPEG", {"progressive": True, "subsampling": 0})]
+        for case in cases:
+            with self.subTest(case):
+                done = subprocess.run([sys.executable, "-c", MEASURE, repr(case)], capture_output=True,
                                       text=True, timeout=300, cwd=Path(__file__).resolve().parents[1])
                 self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-                asked, taken = map(int, done.stdout.split())
-                self.assertLess(taken, asked + (8 << 20))
+                beyond, uncounted = map(int, done.stdout.split())
+                self.assertLess(beyond, 2 << 20)
+                self.assertLess(uncounted, 8 << 20)  # for the three
 
 
 class Requests(unittest.TestCase):
@@ -331,6 +431,7 @@ class Placement(unittest.TestCase):
         from zimage_consumer.runtime import ConsumerRuntime
         inventory, machine, (width, height) = synthetic.inventory(), synthetic.laptop(), self.SIZE
         runtime = ConsumerRuntime.__new__(ConsumerRuntime)
+        runtime.group = None
         hosts, vae = set(), budget._meta_vae(inventory.vae_config)
         pixels = torch.empty(1, 3, height, width, dtype=torch.bfloat16, device="meta")
         latents = torch.empty(1, 16, height // 8, width // 8, dtype=torch.bfloat16, device="meta")
@@ -358,11 +459,36 @@ class Placement(unittest.TestCase):
                 budget._encode_plan(inventory.vae_config, width, height, planned["encode"])))
         self.assertEqual(hosts, {True, False})
 
+    def test_one_limit_for_a_group(self):
+        # External review of 034d0bb, P2-4: the plan left 16 MiB for all the images of a group,
+        # whose latents and prompts are all there when the first is decoded.
+        from zimage_consumer.runtime import ConsumerRuntime
+        inventory, machine = synthetic.inventory(), synthetic.laptop()
+        runtime = ConsumerRuntime.__new__(ConsumerRuntime)
+        weights, latents = inventory.vae.device_bytes, torch.empty(1, 16, 128, 128, dtype=torch.bfloat16, device="meta")
+        hosts = {}
+        for images in (1, 2, 8):
+            runtime.group = {"images": images, "caption_tokens": 512} if images > 1 else None
+            # What was measured: the prompt and 7 times the latents for each image (groups.json).
+            live = images * (512 * 2560 * 2 + 7 * latents.nbytes)
+            for vram in [3 + step / 100 for step in range(0, 21)]:
+                runtime.allocator_cap = budget.allocator_cap(vram, machine.context_bytes)
+                with mock.patch.object(budget, "_decode_plan", side_effect=budget._decode_plan) as planned:
+                    result = budget.evaluate(inventory, machine, 1024, 1024, vram, 0, 0, caption_tokens=512, images=images)
+                with mock.patch.object(torch.cuda, "memory_allocated", return_value=weights + latents.nbytes + live):
+                    self.assertEqual(runtime._vae_limit(weights, latents) // budget.MiB, planned.call_args.args[-1], (images, vram))
+                hosts.setdefault(images, []).append(result["memory"]["decode_host_MiB"])
+        for seen in hosts.values():  # both sides of a boundary
+            self.assertGreater(len(set(seen)), 1)
+        self.assertGreater(hosts[8][5], hosts[1][5])  # the review's: 3.05 GiB
+        self.assertEqual(budget.vae_live(latents.nbytes), 16 * budget.MiB)
+
     def test_the_runtime_places_with_that_limit(self):
         from zimage_consumer import runtime as module
         made = module.ConsumerRuntime.__new__(module.ConsumerRuntime)
         made.engine, made.vae, made.vae_encoder_unit, made.vae_unit = (mock.MagicMock() for _ in range(4))
         made.vae_unit.device_bytes, made.allocator_cap, made.cap_fraction, made.plans = 100 << 20, 2000 << 20, 1.0, []
+        made.group = None
         made.planned_encode, made.planned_decode = mock.MagicMock(), mock.MagicMock()
         made.planned_encode.report.return_value = made.planned_decode.report.return_value = {}
         made._empty_cache = lambda: None
@@ -378,6 +504,22 @@ class Placement(unittest.TestCase):
 
 
 class EncodedImages(unittest.TestCase):
+    def test_a_change_to_the_only_weights_left_is_a_new_runtime(self):
+        # External review of 034d0bb, P2-5: with only the bf16 weights eligible, the plan of a
+        # runtime that holds others counted the encoded images, which go with it.
+        options = dict(images_held=16 << 20, allowed={"dit": {"bf16"}, "text": {"bf16"}})
+        inventory, machine = synthetic.inventory(), synthetic.laptop()
+
+        def least(**change):
+            with self.assertRaises(budget.Infeasible) as refused:
+                budget.plan(inventory, machine, 512, 512, 4, 1, **options, **change)
+            return refused.exception.needs["ram_GiB"]
+        compressed, bf16 = {"dit": "lossless", "text": "bf16"}, {"dit": "bf16", "text": "bf16"}
+        self.assertEqual(least(loaded=compressed), least(loaded=None, first_image=True))
+        self.assertAlmostEqual(least(loaded=bf16) - least(loaded=compressed), 16 / 1024)
+        switched = budget.plan(inventory, machine, 512, 512, 4, 8, **options, loaded=compressed)
+        self.assertEqual(switched["seconds"]["rebuild"], machine.rebuild_s)
+
     """The encoder's output kept per input image (runtime.ImageCache)."""
 
     def runtime(self):

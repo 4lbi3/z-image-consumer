@@ -1472,9 +1472,14 @@ HELD_SLACK = 128 * 2**20
 
 def release_host_memory():
     """Before an image: Python's garbage collected, and the C heap's free memory given
-    back to the system (Windows: the CRT's ``_heapmin``; Linux: glibc's
-    ``malloc_trim``). What is still held after it, ``Engine.held_extra`` counts."""
+    back to the system. What is still held after it, ``Engine.held_extra`` counts."""
     gc.collect()
+    trim_heap()
+
+
+def trim_heap():
+    """The C heap's free memory given back to the system (Windows: the CRT's ``_heapmin``;
+    Linux: glibc's ``malloc_trim``): the RSS counts it until then."""
     try:
         import ctypes
         if os.name == "nt":

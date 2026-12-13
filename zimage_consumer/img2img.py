@@ -9,11 +9,14 @@ import math
 from pathlib import Path
 
 STRENGTH = 0.75  # diffusers' 0.6 changes little with these 8 steps (docs/img2img.md)
-FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF")
+FORMATS = ("JPEG", "PNG", "WEBP", "BMP")
 # A larger picture is reduced to this as it is read: enough for every result (2048 x 2048 at
 # most) of a picture up to 2:1, and a bound on what the server keeps of it.
 KEPT_PIXELS = 2 * 2048 * 2048
 MAX_PIXELS = 50_000_000  # decoded at once (a JPEG's decoder reduces a larger one by itself)
+TEXT_BYTES = 2 * 2**20  # of text in a PNG (a workflow, a prompt); more is refused
+HEADER_BYTES = 12 * 2**20  # the most that text takes once expanded, as Python keeps it
+SMALL_BYTES = 6 * 2**20  # the most that making a small copy of the picture takes (server.InputImage)
 
 
 def steps_of(strength, steps):
@@ -24,15 +27,23 @@ def steps_of(strength, steps):
 
 
 def _flat(image):
-    """RGB, transparency over white."""
+    """A new RGB image of ``image``, transparency over white: plain pixels, with nothing of the
+    file (its decoder, its metadata). Every input image passes here before it is resized."""
     from PIL import Image
     if image.mode.startswith("I"):  # 16 bits a pixel, one channel: convert() would clip it to white
         import numpy as np
-        image = Image.fromarray((np.asarray(image) // 256).astype(np.uint8))
+        key, image = image.info.get("transparency"), np.asarray(image)
+        grey = (image >> 8).astype(np.uint8)
+        if key is not None:
+            grey[image == key] = 255
+        image = Image.fromarray(grey)
+    flat = Image.new("RGB", image.size, "white")
     if image.has_transparency_data:
         image = image.convert("RGBA")
-        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
-    return image if image.mode == "RGB" else image.convert("RGB")
+        flat.paste(image, mask=image)
+    else:
+        flat.paste(image)
+    return flat
 
 
 def fit(image, width, height):
@@ -62,74 +73,129 @@ def _reduced(width, height):
     return (width, height) if scale >= 1 else (max(1, int(width * scale)), max(1, int(height * scale)))
 
 
-def _open_bytes(image, full, size, file_bytes):
-    """The most RAM ``open_image`` takes to read ``image`` (opened, its pixels not read yet;
-    ``full``: its size before a JPEG's reduction) and make it ``size``, from the steps it
-    runs: at most two of them hold memory at a time."""
-    width, height = image.size
-    alpha = image.has_transparency_data
-    whole, made = 4 * width * height, 4 * size[0] * size[1]
-    read = whole
-    if image.format == "WEBP":  # its decoder holds the file, two canvases and the frame beside the image
-        read = 5 * whole + 2 * file_bytes
-    elif image.mode == "P":
-        read = 2 * whole
-    elif image.info.get("progressive"):  # a JPEG's coefficients, 2 bytes each, at its full size
-        layers = [h * v for _, h, v, _ in image.layer]
-        read += 2 * full[0] * full[1] * sum(layers) // max(layers)
-    resize = whole * (2 if alpha else 1) + 4 * size[0] * height + made if tuple(size) != (width, height) else 0
-    return max(read, resize, (5 if alpha else 3 if image.mode.startswith("I") else 2) * made)
+def kept_bytes(size):
+    """What the server keeps of an input image of ``size``: its pixels and their small copy."""
+    return 4 * size[0] * size[1] + 2**17
 
 
-def open_image(source, room=lambda need, keeps=0: nullcontext()):
-    """The image of a path or a binary file: upright, RGB, transparency over white, at most
-    ``KEPT_PIXELS``. ValueError when it is not one this program reads.
+def _webp_size(head):
+    """The size in the first 30 bytes of a WebP file, or None: opening one allocates its
+    decoder's canvases, and no other format read here takes its pixels' RAM so early."""
+    def number(start, end):
+        return int.from_bytes(head[start:end], "little")
+    if head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+        return None
+    kind = head[12:16]
+    if kind == b"VP8X":
+        return number(24, 27) + 1, number(27, 30) + 1
+    if kind == b"VP8L":
+        return (number(21, 25) & 0x3FFF) + 1, (number(21, 25) >> 14 & 0x3FFF) + 1
+    return number(26, 28) & 0x3FFF, number(28, 30) & 0x3FFF
 
-    ``room(need, keeps)`` is entered before the file's header is read (a decoder may read the
-    whole file there) and again before its pixels are, whose size the header says: ``need``,
-    the most RAM taken inside; ``keeps``, what stays after. Nothing is held in between."""
-    from PIL import Image, ImageOps, UnidentifiedImageError
-    try:
-        if hasattr(source, "seek"):
-            file_bytes = source.seek(0, 2)
-        else:
-            file_bytes = Path(source).stat().st_size
 
-        def opened():
-            if hasattr(source, "seek"):
-                source.seek(0)
-            image = Image.open(source, formats=FORMATS)
-            full, size = image.size, _reduced(*image.size)
-            image.draft(None, size)  # a JPEG: decoded at 1/2, 1/4 or 1/8 where that still covers it
-            return image, full, size
+def _opened(file):
+    """The PIL image of ``file``, its pixels not read yet, and its full size: a large JPEG is
+    then decoded at 1/2, 1/4 or 1/8 where that still covers what is kept of it."""
+    from PIL import Image, PngImagePlugin
+    PngImagePlugin.MAX_TEXT_MEMORY = TEXT_BYTES
+    file.seek(0)
+    image = Image.open(file, formats=FORMATS)
+    full = image.size
+    image.draft(None, _reduced(*full))
+    return image, full
 
-        with room(file_bytes):
-            image, full, size = opened()
-            with image:
-                pixels = image.width * image.height
-                need = _open_bytes(image, full, size, file_bytes)
-            del image
-        if pixels > MAX_PIXELS:
-            raise ValueError(f"the input image has {pixels / 1e6:.0f} megapixels, {MAX_PIXELS / 1e6:.0f} at most: "
-                             f"reduce it first")
-        with room(need, 4 * size[0] * size[1]):
-            image, full, size = opened()
-            with image:
-                image.load()
-                made = image
-                if image.size != size:
-                    if made.mode in ("1", "P"):  # resized as colours, not as a palette's numbers
-                        made = made.convert("RGBA" if made.has_transparency_data else "RGB")
-                    made = made.resize(size, Image.Resampling.LANCZOS)
-                    image.close()  # its pixels, before the copies below
-                ImageOps.exif_transpose(made, in_place=True)
-                return _flat(made)
-    except FileNotFoundError:
-        raise
-    except UnidentifiedImageError:
-        raise ValueError(f"the input is not an image this program can read ({', '.join(FORMATS)})") from None
-    except (OSError, SyntaxError, Image.DecompressionBombError) as error:
-        raise ValueError(f"cannot read the input image: {error}") from None
+
+def _needs(file):
+    """``(full size, pixels to decode, the most RAM _read takes for them)``, from the header."""
+    file.seek(0)
+    full = _webp_size(file.read(30))
+    if full is not None:
+        pixels = full[0] * full[1]
+        if not pixels:
+            raise ValueError("its header is damaged")
+        width, height = full
+        read, held, converted = 16 * pixels, 12 * pixels, False  # the decoder's two canvases, a copy, the image
+    else:
+        image, full = _opened(file)
+        with image:
+            width, height = image.size
+            pixels = width * height
+            read = held = {"1": 1, "L": 1, "P": 1, "I;16": 4}.get(image.mode, 4) * pixels
+            if image.mode == "P":
+                read = 3 * pixels  # a BMP's runs are expanded in Python
+            elif image.info.get("progressive"):  # a JPEG's coefficients, 2 bytes each, at its full size
+                layers = [h * v for _, h, v, _ in image.layer]
+                read += 2 * full[0] * full[1] * sum(layers) // max(layers)
+            converted = image.mode != ("RGBA" if image.has_transparency_data else "RGB")
+    size = _reduced(*full)
+    made = 4 * size[0] * size[1]
+    flat = held + (8 if converted else 4) * pixels
+    resized = 4 * pixels + 4 * size[0] * height + made if size != (width, height) else 0
+    return full, pixels, max(read, flat, resized, made + max(made, SMALL_BYTES))
+
+
+def _read(file, size):
+    """The picture of ``file``: flat, then at ``size``, then upright. When it returns, its
+    pixels are all that is left."""
+    from PIL import Image
+    turns = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+             5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+             8: Image.Transpose.ROTATE_90}
+    image, _ = _opened(file)
+    with image:
+        image.load()
+        turn = turns.get(image.getexif().get(274))
+        made = _flat(image)
+    del image
+    if made.size != size:
+        made = made.resize(size, Image.Resampling.LANCZOS)
+    return made if turn is None else made.transpose(turn)
+
+
+def open_image(source, room=lambda need, keeps=0: nullcontext(), keep=lambda image: image):
+    """``keep`` of the image of a path or a binary file: upright, RGB, transparency over white,
+    at most ``KEPT_PIXELS``. ValueError when it is not one this program reads.
+
+    ``room(need, keeps)`` is entered before the file's header is read (its metadata may be as
+    large as the file) and again before its pixels are, whose size the header says: ``need``,
+    the most RAM taken inside, what is not freed before the end included; ``keeps``, what stays
+    after (``kept_bytes``). ``keep`` runs inside the second; nothing is held in between."""
+    from PIL import Image, UnidentifiedImageError
+    if not hasattr(source, "seek"):
+        try:
+            file = open(source, "rb")
+        except FileNotFoundError:
+            raise
+        except OSError as error:
+            raise ValueError(f"cannot read the input image: {error}") from None
+        with file:
+            return open_image(file, room, keep)
+
+    def tried(step, *args):
+        """``step``'s answer and None, or None and why not: an error holds what was read until
+        it is gone, which is here, inside the room."""
+        try:
+            return step(*args), None
+        except UnidentifiedImageError:
+            return None, f"the input is not an image this program can read ({', '.join(FORMATS)})"
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            return None, f"cannot read the input image: {error}"
+
+    header = 3 * source.seek(0, 2) + HEADER_BYTES
+    with room(header):
+        found, reason = tried(_needs, source)
+    if reason is not None:
+        raise ValueError(reason)
+    full, pixels, need = found
+    if pixels > MAX_PIXELS:
+        raise ValueError(f"the input image has {pixels / 1e6:.0f} megapixels, {MAX_PIXELS / 1e6:.0f} at most: "
+                         f"reduce it first")
+    size = _reduced(*full)
+    with room(header + need, kept_bytes(size)):
+        image, reason = tried(_read, source, size)
+        if reason is not None:
+            raise ValueError(reason)
+        return keep(image)
 
 
 def fit_size(width, height, pixels=1024 * 1024, multiple=16, least=256, most=2048):

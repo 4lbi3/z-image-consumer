@@ -153,7 +153,7 @@ class Submission(unittest.TestCase):
     it touches anything. Read from the script's text here; run by Node in ``PageScript``."""
 
     def test_one_rule_for_both_ways(self):
-        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageComing() && !imageMissing();",
+        self.assertIn("return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageMissing();",
                       function("planCurrent"))
         self.assertIn("return planCurrent() && plan.ok;", function("canGenerate"))
         self.assertRegex(function("generate"),
@@ -194,7 +194,7 @@ class Submission(unittest.TestCase):
         callers = {name for name in re.findall(r"^\s*(?:async )?function (\w+)\(", text, re.M)
                    if "showControls(" in function(name) and name != "showControls"}
         self.assertEqual(callers, {"change", "start"})
-        self.assertIn("showControls(patch);", function("change"))
+        self.assertIn("showControls(patch, texts);", function("change"))
         # Generate reads every field, and an invalid one stops it.
         self.assertIn('const FIELDS = ["prompt", "width", "height", "seed"];', text)
         self.assertIn("for (const id of FIELDS) if (!commitField(id))", function("commitFields"))
@@ -246,7 +246,7 @@ class Submission(unittest.TestCase):
         # still answered and Generate sent an unplanned prompt; a damaged value stopped the page.
         text = re.sub(r"//[^\n]*", "", script())
         self.assertEqual(re.findall(r"(?:localStorage|sessionStorage)\.", text), [])
-        self.assertIn("try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error)",
+        self.assertIn("try { if (text === null) store().removeItem(key); else store().setItem(key, text); }\n  catch (error)",
                       function("writeStore"))
         self.assertIn("try { return store().getItem(key); } catch (error) { return null; }", function("readStore"))
         self.assertIn("return isObject(value) ? value : {};", function("readObject"))
@@ -266,10 +266,10 @@ class Submission(unittest.TestCase):
 
     def test_an_older_answer_touches_nothing(self):
         update = re.sub(r"\s+", " ", function("updatePlan"))
-        self.assertIn("const seq = ++planSeq, rev = inputsRev, madeFrom = settings.madeFrom;", update)
-        drop = update.index("if (seq !== planSeq || rev !== inputsRev) return;")
+        self.assertIn("const asked = planAsked = new AbortController(), rev = inputsRev, madeFrom = settings.madeFrom;", update)
+        drop = update.index("if (asked !== planAsked || rev !== inputsRev) return;")
         self.assertLess(drop, update.index("minimum = answer.minimum"))
-        self.assertIn('answer = await ask("/api/plan", request());', update)
+        self.assertIn('answer = await ask("/api/plan", request(), asked.signal);', update)
         self.assertIn("asking++; renderEstimate();", function("ask"))
         self.assertIn("finally { asking--; renderEstimate(); }", function("ask"))
 
@@ -383,17 +383,21 @@ class PageScript(unittest.TestCase):
         # image before it, an older upload that ended last replaced the newer one, and the
         # start's check of a lost image removed one just chosen. P2-2: "Use these settings" of a
         # result made from A kept B. Every way the input image and the tab change (IMAGE_ROWS) x
-        # the order of the answers, or a reload after them, x both ways of generating, tried at
+        # the order of the answers, or a reload after or before them, x both ways of generating, tried at
         # every step: every request sent is the one the plan on screen answered, of the image
         # chosen last in the image tab and of none in the text tab, or none is sent.
         seen = self.scenario("images")
-        self.assertEqual(len(seen["cases"]), 4 * len(seen["wants"]))
+        self.assertEqual(len(seen["cases"]), 5 * len(seen["wants"]))
         for case in seen["cases"]:
             want = dict(seen["wants"][case["row"]])
             none = want.pop("none")
             with self.subTest(row=case["row"], timing=case["timing"]):
                 for post in case["during"] + case["sent"]:
                     self.assertEqual(post["wrong"], [], post)
+                if case["cut"]:  # external review of 034d0bb, P1: the image before came back
+                    self.assertEqual((case["sent"], case["button"]), ([], None))
+                    self.assertIn("hoose th", case["estimate"])
+                    continue
                 self.assertEqual(case["button"], seen["buttons"][case["row"]])
                 if not want.pop("sent", True):
                     self.assertEqual(case["sent"], [])
@@ -403,7 +407,7 @@ class PageScript(unittest.TestCase):
                 for post in case["sent"]:
                     self.assertEqual({key: post.get(key) for key in want}, want)
                     self.assertEqual([key for key in none if key in post], [])
-        toasts = {case["row"]: case["toast"] for case in seen["cases"]}
+        toasts = {case["row"]: case["toast"] for case in seen["cases"] if case["timing"] == "late"}
         self.assertEqual(toasts["an upload that fails"], "cannot read the input image")
         self.assertIn("64 MB", toasts["a file too large"])
         self.assertIn("no longer on the server", toasts["an image the server lost"])
@@ -422,8 +426,11 @@ class PageScript(unittest.TestCase):
         self.assertEqual((empty["estimate"], empty["disabled"], empty["plans"]), ("Choose the image to start from.", True, 0))
         self.assertEqual((seen["image"]["drop"], seen["image"]["preview"], seen["image"]["disabled"]), (False, True, False))
         self.assertEqual(seen["pending"], {"waiting": True, "free": True, "during": 2, "after": 4, "plans": 0, "wrong": [],
-                                           "image": "B", "sizes": '{"text":[1024,1024],"image":[512,768]}', "width": 1024})
-        self.assertEqual((seen["reloaded"]["tabs"], seen["reloaded"]["sent"]), (image, [["B", 512, 768, 0]] * 2))
+                                           "image": "B", "sizes": '{"text":["1024","1024"],"image":[512,768]}', "width": 1024})
+        self.assertEqual(seen["plan"], {"free": True, "estimate": "Estimated time"})
+        self.assertEqual((seen["reloaded"]["tabs"], seen["reloaded"]["sent"], seen["reloaded"]["estimate"]),
+                         (image, [], "Choose the image to start from."))
+        self.assertIsNone(seen["full"])
         # The page before the tabs saved an image and no tab.
         self.assertEqual(seen["saved"], {"an image, no tab": ["image", False, False], "no image, no tab": ["text", True, False],
                                          "a tab unknown": ["text", True, False], "sizes damaged": ["text", True, False]})

@@ -51,7 +51,7 @@ let elements, storage, session, documentListeners, windowListeners, context, eve
 let held, pending, posts, requests, serverInfo, defaults, planFor, way, modelsState, reloaded, historyItems, reads, typed, texts, refuse;
 let lostImages, deaf, uploads;  // the input images the server no longer has; see fetch; the ids asked for
 let tabOpen, tabSizes;  // the tab the user is in ("text", "image"), and the sizes typed in the others
-let refuseWrites = false;  // the browser refuses every write to its storage (full, or blocked)
+let refuseWrites = false;  // the browser refuses every write to its storage (blocked), or "new": new values only (full)
 
 function newPage() {
   elements = new Map();
@@ -95,7 +95,7 @@ function newPage() {
   const refused = () => { if (refuseWrites) throw new Error("QuotaExceededError: the storage is full"); };
   const store = (map) => ({ getItem: (k) => map().has(k) ? map().get(k) : null,
                             setItem: (k, v) => { refused(); map().set(k, String(v)); },
-                            removeItem: (k) => { refused(); map().delete(k); } });
+                            removeItem: (k) => { if (refuseWrites !== "new") refused(); map().delete(k); } });
   const localStorage = store(() => storage), sessionStorage = store(() => session);
   class EventSource { constructor() { this.onmessage = null; events = this; } }
   // The page's timers run FAST times faster, the harness's waits too (settle): their order is
@@ -167,6 +167,18 @@ function otherSource(body) {
     return failure(body.image ? "started from another image" : "started from an image", { other_source: true });
   return body.image && lostImages.has(body.image) ? failure("the input image is no longer on the server", { other_source: false }) : null;
 }
+// An answer held until its release(), or failed by release(error). Aborted, the request fails at
+// once; `deaf`: its answer was already on its way, and comes.
+function hold(waiting, answer, deaf = false) {
+  return new Promise((resolve, reject) => {
+    waiting.release = (error) => resolve(error ? failure(error) : answer());
+    pending.push(waiting);
+    if (waiting.signal && !deaf) waiting.signal.addEventListener("abort", () => {
+      if (pending.includes(waiting)) pending.splice(pending.indexOf(waiting), 1);
+      reject(new Error("aborted"));
+    });
+  });
+}
 function fetch(path, options = {}) {
   const file = options.body instanceof Blob;
   if (options.body && options.headers["Content-Type"] !== (file ? "application/octet-stream" : "application/json"))
@@ -175,17 +187,9 @@ function fetch(path, options = {}) {
   if (path === "/api/image") {
     const answer = file ? body.answer : { image: body.file, width: 1024, height: 1024 };
     uploads.push(answer.image);
-    if (!held.image) return Promise.resolve(respond(answer));
-    // Aborted, a request fails at once; `deaf`: its answer was already on its way, and comes.
-    return new Promise((resolve, reject) => {
-      const waiting = { kind: "image", body, signal: options.signal,
-                        release: (error) => resolve(error ? failure(error) : respond(answer)) };
-      pending.push(waiting);
-      if (!deaf) options.signal.addEventListener("abort", () => {
-        if (pending.includes(waiting)) pending.splice(pending.indexOf(waiting), 1);
-        reject(new Error("aborted"));
-      });
-    });
+    const kept = () => { lostImages.delete(answer.image); return respond(answer); };
+    if (!held.image) return Promise.resolve(kept());
+    return hold({ kind: "image", body, signal: options.signal }, kept, deaf);
   }
   if (path.startsWith("/api/image/")) {  // does the server still have it?
     const answer = { ok: !lostImages.has(path.slice("/api/image/".length)) };
@@ -215,8 +219,7 @@ function fetch(path, options = {}) {
     const free = { ...defaults };  // the free memory when it was asked
     const answer = () => kind === "defaults" ? respond(free) : otherSource(body) || respond({ ...planFor(body), asked: body });
     if (!held[kind]) return Promise.resolve(answer());
-    // release(error): the answer fails with that error.
-    return new Promise((resolve) => pending.push({ kind, body, release: (error) => resolve(error ? failure(error) : answer()) }));
+    return hold({ kind, body, signal: options.signal }, answer);
   }
   return Promise.reject(new Error(`unexpected ${path}`));
 }
@@ -238,7 +241,7 @@ function entered(name) {
   if (name === tabOpen) return;
   tabSizes[tabOpen] = { width: typed.width, height: typed.height };
   delete typed.width; delete typed.height;
-  for (const [key, value] of Object.entries(tabSizes[name] || {})) if (value !== undefined && value !== INVALID) typed[key] = value;
+  for (const [key, value] of Object.entries(tabSizes[name] || {})) if (value !== undefined) typed[key] = value;
   tabOpen = name;
 }
 const page = {
@@ -280,7 +283,7 @@ const page = {
   restore() {
     const button = find(elements.get("infoMeta"), (n) => n.tagName === "button" && n.textContent === "Use these settings");
     const r = historyItems.find((h) => h.file === run("selected")).metadata.request;
-    const image = r.image_sha256 ? { image: run("settings.image") ?? undefined, strength: r.strength } : { image: typed.image, strength: typed.strength };
+    const image = r.image_sha256 ? { image: typed.image ?? run("settings.image") ?? undefined, strength: r.strength } : { image: typed.image, strength: typed.strength };
     for (const key of Object.keys(image)) if (image[key] === undefined) delete image[key];
     entered(r.image_sha256 ? "image" : "text");
     typed = { ...image, prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram_gib: r.vram_gib, ram_gib: r.ram_gib };
@@ -288,7 +291,8 @@ const page = {
   },
   // An input image: picked, pasted or dropped, a result taken as one, removed. The size follows it.
   choose(file, how = "pick") {
-    if (file.size <= 64 * 2 ** 20) { entered("image"); typed.image = file.answer.image; delete typed.width; delete typed.height; }
+    entered("image"); typed.image = file.size <= 64 * 2 ** 20 ? file.answer.image : undefined;
+    delete typed.width; delete typed.height;
     if (how === "pick") {
       let input = null;
       const document = run("document"), create = document.createElement;
@@ -471,7 +475,7 @@ const INPUT_ROWS = [
 ];
 
 // The input image (external review of 0.3.0, P1-1 and P2-2): whatever is chosen, removed or put
-// back while one is loading, Generate sends nothing but what the plan on screen answered for
+// back while one is loading, and a reload meanwhile, Generate sends nothing but what the plan on screen answered for
 // the last choice. `start`: the settings saved; `shots`: the history; `act`: what the user
 // does, `tick()` letting every answer held so far in; `fail`: the uploads that fail; `want`:
 // the request sent at the end, or none (sent: false); `says`, `button`: what the estimate then
@@ -494,10 +498,12 @@ const IMAGE_ROWS = [
     act: () => { page.choose(picture("B")); page.choose(picture("B")); }, want: { image: "B", width: 512, height: 768 } },
   { name: "removed while another loads", start: WITH_A, act: () => { page.choose(picture("B")); page.remove(); }, want: { sent: false }, says: CHOOSE },
   { name: "an upload that fails", start: WITH_A, fail: ["B"],
-    act: () => page.choose(picture("B")), want: { image: "A", width: 1024, height: 1024 } },
+    act: () => page.choose(picture("B")), want: { sent: false }, says: CHOOSE },
   { name: "a failed upload, then another", start: WITH_A, fail: ["B"],
     act: async (tick) => { page.choose(picture("B")); await tick(); page.choose(picture("C")); }, want: { image: "C" } },
-  { name: "a file too large", start: WITH_A, act: () => page.choose(picture("B", 512, 768, 65 * 2 ** 20)), want: { image: "A" } },
+  { name: "a file too large", start: WITH_A, act: () => page.choose(picture("B", 512, 768, 65 * 2 ** 20)), want: { sent: false }, says: CHOOSE },
+  { name: "a file too large while another loads", start: WITH_A,
+    act: () => { page.choose(picture("B")); page.choose(picture("C", 512, 768, 65 * 2 ** 20)); }, want: { sent: false }, says: CHOOSE },
   { name: "a width typed while it loads", start: WITH_A,
     act: () => { page.choose(picture("B")); page.fill("width", "768"); page.leave("width"); }, want: { image: "B", width: 768, height: 1024 } },
   { name: "a width typed while it loads, its field not left", start: WITH_A,
@@ -507,7 +513,9 @@ const IMAGE_ROWS = [
   { name: "a text result's settings while it loads", start: WITH_A, shots: [shot(LIGHTHOUSE)],
     act: () => { page.choose(picture("B")); page.restore(); }, want: { ...LIGHTHOUSE, image: undefined } },
   { name: "the settings of a result from the image on screen, while another loads", start: WITH_A, shots: [shot(OF_A)],
-    act: () => { page.choose(picture("B")); page.restore(); }, want: { image: "A", made_from: FROM_A, width: 640, height: 512, strength: 0.25 } },
+    act: () => { page.choose(picture("B")); page.restore(); }, want: { sent: false }, says: ANOTHER, button: "Use the image chosen" },
+  { name: "the settings of a result from the image that loads", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
+    act: () => { page.choose(picture("A")); page.restore(); }, want: { image: "A", made_from: FROM_A, width: 640, height: 512, strength: 0.25 } },
   { name: "the settings of a result from the image on screen", start: WITH_A, shots: [shot(OF_A)], act: () => page.restore(),
     want: { image: "A", made_from: FROM_A, width: 640, height: 512 } },
   { name: "the settings of a result from another image", start: { ...WITH_A, image: "B" }, shots: [shot(OF_A)],
@@ -546,6 +554,12 @@ const IMAGE_ROWS = [
       const upload = pending.find((q) => q.kind === "image");
       pending.splice(pending.indexOf(upload), 1); upload.release(); await settle();
     }, want: { image: "B" } },
+  { name: "the image the server lost chosen again before the start's answer", start: { ...WITH_A, image: "X" }, check: true,
+    act: async () => {
+      page.choose(picture("X")); await settle();
+      const upload = pending.find((q) => q.kind === "image");
+      pending.splice(pending.indexOf(upload), 1); upload.release(); await settle();
+    }, want: { image: "X" } },
   // The tabs: each change is a new revision, with the size of the tab opened.
   { name: "the image tab, with no image", start: CUSTOM, act: () => page.tab("image"), want: { sent: false }, says: CHOOSE },
   { name: "the image tab, with no image, and back", start: CUSTOM, act: () => { page.tab("image"); page.tab("text"); },
@@ -567,6 +581,12 @@ const IMAGE_ROWS = [
   { name: "a size in each tab, its field not left", start: IN_TEXT,
     act: () => { page.fill("width", "512"); page.tab("image"); page.size(768); page.tab("text"); },
     want: { image: undefined, width: 512, height: 1024 } },
+  { name: "a width not valid, the image tab and back", start: IN_TEXT,
+    act: () => { page.fill("width", "513"); page.leave("width"); page.tab("image"); page.tab("text"); }, want: { sent: false } },
+  { name: "a width not valid in the text tab", start: IN_TEXT, act: () => { page.fill("width", "513"); page.tab("image"); },
+    want: { image: "A", width: 1024, height: 1024 } },
+  { name: "a width not valid when the image tab is first opened", start: CUSTOM,
+    act: () => { page.fill("width", "513"); page.tab("image"); page.choose(picture("B")); }, want: { image: "B", width: 512, height: 768 } },
   { name: "the text tab while an image loads", start: WITH_A, act: () => { page.choose(picture("B")); page.tab("text"); },
     want: { image: undefined, strength: undefined, made_from: undefined, width: 1024, height: 1024 } },
   { name: "the text tab while an image loads, and back", start: WITH_A,
@@ -575,7 +595,8 @@ const IMAGE_ROWS = [
     act: async (tick) => { page.choose(picture("B")); page.tab("text"); await tick(); page.tab("image"); },
     want: { image: "B", width: 512, height: 768 } },
   { name: "the text tab while an image fails to load, and back after", start: WITH_A, fail: ["B"],
-    act: async (tick) => { page.choose(picture("B")); page.tab("text"); await tick(); page.tab("image"); }, want: { image: "A", width: 1024 } },
+    act: async (tick) => { page.choose(picture("B")); page.tab("text"); await tick(); page.tab("image"); },
+    want: { sent: false }, says: CHOOSE },
   { name: "a width typed while it loads, then the text tab and back after", start: WITH_A,
     act: async (tick) => { page.choose(picture("B")); page.fill("width", "768"); page.tab("text"); await tick(); page.tab("image"); },
     want: { image: "B", width: 768, height: 1024 } },
@@ -615,7 +636,7 @@ async function imageCase(row, timing) {
     for (let round = 0; round < 20 && pending.length; round++) {
       const q = timing === "crossed" ? pending.pop() : pending.shift();
       const fails = q.kind === "image" && (row.fail || []).includes(q.body.answer && q.body.answer.image);
-      if (fails) typed.image = row.start.image;  // the image before stays
+      if (fails) typed.image = undefined;  // the image before does not come back
       q.release(fails ? "cannot read the input image" : undefined);
       await settle(); attempt(`answer ${round + 1}`);
     }
@@ -623,13 +644,16 @@ async function imageCase(row, timing) {
   const acting = row.act(tick); attempt("input"); await acting;
   await settle(); attempt("asked");
   const loading = page.estimate;
-  await tick();
+  // "cut": the page loaded again with every answer still on its way: an upload is lost.
+  const cut = timing === "cut" && pending.some((q) => q.kind === "image" && !q.signal.aborted);
+  if (timing === "cut") await reopen();
+  else await tick();
   const said = elements.get("toast").textContent;
   if (timing === "reloaded") await reopen();
   const before = posts.length;
   page.click(); page.ctrlEnter();
   const button = page.estimateButton;
-  return { row: row.name, timing, steps, loading, uploads, sent: posts.slice(before), during: posts.slice(0, before),
+  return { row: row.name, timing, cut: cut && tabOpen === "image", steps, loading, uploads, sent: posts.slice(before), during: posts.slice(0, before),
            button: button && button.textContent, estimate: page.estimate, toast: said };
 }
 
@@ -985,10 +1009,10 @@ const scenarios = {
     return { cases, wants: Object.fromEntries(INPUT_ROWS.map((r) => [r.name, r.want])), more: MORE_FREE };
   },
   // Every row of IMAGE_ROWS, its answers oldest first, newest first, or an upload's answer
-  // coming although it was given up; or the page loaded again after them.
+  // coming although it was given up; or the page loaded again after them, or before them all.
   async images() {
     const cases = [];
-    for (const row of IMAGE_ROWS) for (const timing of ["late", "crossed", "deaf", "reloaded"]) cases.push(await imageCase(row, timing));
+    for (const row of IMAGE_ROWS) for (const timing of ["late", "crossed", "deaf", "reloaded", "cut"]) cases.push(await imageCase(row, timing));
     // A plan that fails for another reason offers nothing about the image.
     await load(WITH_A, undefined, [shot(OF_A)]);
     held.plan = true;
@@ -1025,14 +1049,30 @@ const scenarios = {
     page.tryGenerate();
     seen.pending = { waiting, free, during, after: posts.length, plans: requests.length - before, wrong: posts.flatMap((p) => p.wrong),
                      image: run("settings.image"), sizes: run("JSON.stringify(settings.sizes)"), width: run("settings.width") };
-    // The page loaded again while C is on its way: the tab open comes back, with the image before.
+    // A plan of the image tab still on its way (the check of a result's source may be slow): the
+    // text tab, with its own plan, does not wait for it.
+    page.tab("image"); await settle();
+    held.plan = true;
+    page.type("a grey wolf at dusk"); await settle();
+    page.tab("text"); await settle();
+    pending.pop().release(); await settle();
+    seen.plan = { free: !page.generateDisabled, estimate: page.estimate.slice(0, 14) };
+    held.plan = false; page.tab("image"); await settle();
+    // The page loaded again while C is on its way: the tab open comes back, without an image.
     held.image = true;
     page.choose(picture("C")); await settle();
-    typed.image = "B"; typed.width = 512; typed.height = 768;
     await reopen();
     const count = posts.length;
     page.tryGenerate();
     seen.reloaded = { ...shown(), sent: posts.slice(count).map((p) => [p.image, p.width, p.height, p.wrong.length]) };
+    // The storage full when an image is chosen: the one before does not come back from it.
+    await load(WITH_A);
+    page.fill("seed", "8"); page.leave("seed"); await settle();
+    refuseWrites = "new";
+    page.choose(picture("B")); await settle();
+    await reopen();
+    refuseWrites = false;
+    seen.full = run("settings.image");
     seen.saved = {};
     for (const [name, saved] of Object.entries({ "an image, no tab": WITH_A, "no image, no tab": CUSTOM, "a tab unknown": { ...CUSTOM, task: "inpaint" },
                                                  "sizes damaged": { ...WITH_A, task: "text", sizes: { image: "big" } } })) {

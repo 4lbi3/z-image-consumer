@@ -134,7 +134,7 @@ COMPILED_GRAPH = "blocks-dynamic"
 
 # Image to image: the VAE encode's time in VRAM against the decode's (docs/img2img.md).
 ENCODE_DECODE_RATIO = 0.6
-VAE_LIVE = 16 * MiB  # see vae_limit
+VAE_LIVE = 16 * MiB  # see vae_live
 
 
 def _round_up(value, multiple):
@@ -709,7 +709,7 @@ def evaluate(inventory, machine, width, height, vram_gib, ram_cache_bytes, dit_c
     cached = fill_cache(cache_priority(inventory.dit, inventory.refiners, inventory.vae, inventory.base,
                                        inventory.text, dit_cache_blocks), ram_cache_bytes)
     cache_bytes, names = sum(u.host_bytes for u in cached), {u.name for u in cached}
-    limit = vae_limit(cap, inventory.vae.device_bytes, _latent_bytes(width, height))
+    limit = vae_limit(cap, inventory.vae.device_bytes, _latent_bytes(width, height), images)
     if vae_tiling == "exact":
         decodes = [(width * height, decode_plan(inventory, width, height, limit))]
     elif vae_tiling == "tiles":
@@ -766,12 +766,20 @@ def encoded_image_bytes(width, height):
     return 2 * _latent_bytes(width, height)
 
 
-def vae_limit(cap, weights, tensors):
+def vae_live(tensors, images=1):
+    """Device bytes held beside an encode or a decode whose input takes ``tensors``: the
+    image's own prompt embeddings and latents and, in a group, those of the others, which
+    wait for their turn to decode: 512 tokens of embeddings at most and, measured, 7 times
+    the latents each (docs/evidence/img2img/vast-review/groups.json)."""
+    return VAE_LIVE + max(0, images - 1) * (8 * tensors + 512 * 2560 * 2)
+
+
+def vae_limit(cap, weights, tensors, images=1):
     """The VRAM an encode or an exact decode may use beyond the module's ``weights`` and its
     input (``tensors`` bytes): the planner's figure, and the runtime's (unless less is free),
-    so that both place the same tensors in host RAM. ``VAE_LIVE`` is left for what the
-    pipeline holds beside them (the prompt's embeddings, the latents)."""
-    return max(0, cap - weights - tensors - VAE_LIVE) // MiB * MiB
+    so that both place the same tensors in host RAM. ``vae_live`` is left for what the
+    pipelines of the group's ``images`` hold beside them."""
+    return max(0, cap - weights - tensors - vae_live(tensors, images)) // MiB * MiB
 
 
 def module_bytes(module):
@@ -981,12 +989,6 @@ def plan(inventory, machine, width, height, vram_gib, ram_gib, mode="exact", pro
         if not dits or not texts:
             what = " and ".join(name for name, kinds in (("transformer", dits), ("text encoder", texts)) if not kinds)
             raise Infeasible(f"the {mode} mode has no {what} installed", {"models": mode})
-    if mode == "exact" and dits == texts == ["bf16"]:
-        result = _plan_profile(inventory, holding(first_image), width, height, vram_gib, ram_gib, "exact", prompt_cached,
-                               caption_tokens, first_image, cached_now, prompt_cache_entries, slots, staging,
-                               images, img2img_steps=img2img_steps, image_encoded=image_encoded)
-        result["request"]["mode"] = mode
-        return result
     single_tile = mode == "exact" or len(_tile_shapes(inventory, width, height)) == 1
     caches = [()] + ([STEP_CACHE_STEPS] if mode == "performance" and step_cache and images == 1
                        and img2img_steps is None else [])
@@ -1125,9 +1127,9 @@ def _plan_profile(inventory, machine, width, height, vram_gib, ram_gib, vae_tili
     if need and need + 64 * MiB > machine.device_total - machine.context_bytes:
         # A cuDNN workspace that does not fit the budget goes to host RAM, but PyTorch
         # counts it against the device: more VRAM keeps it in VRAM instead.
+        latents = _latent_bytes(width, height)
         least = (machine.context_bytes + OVERHEAD_MARGIN_MIB * MiB + inventory.vae.device_bytes
-                 + _latent_bytes(width, height) + VAE_LIVE + probe["decode_plan"]["scratch_peak_bytes"] * MiB
-                 + 128 * MiB)
+                 + latents + vae_live(latents, images) + probe["decode_plan"]["scratch_peak_bytes"] * MiB + 128 * MiB)
         what = "exact decode" if vae_tiling == "exact" else "tiled decode"
         raise Infeasible(f"VRAM: the {what} of {width}x{height} needs at least {math.ceil(least / GiB * 10) / 10:.1f} GiB "
                          f"(its largest cuDNN workspace)", {"vram_GiB": least / GiB})

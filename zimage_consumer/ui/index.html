@@ -434,16 +434,20 @@ const DEFAULT_PRESET = "balanced";
 const TASKS = [{ id: "text", label: "Text to image", parts: [] },
                { id: "image", label: "Image to image", parts: ["inputPart"] }];
 
-let info = null, plan = null, planSeq = 0, planTimer = null, lastState = null, planError = null, otherSource = false;
+let info = null, plan = null, planTimer = null, lastState = null, planError = null, otherSource = false;
 let selected = null, history = [], minimum = {}, lightestRounds = 0, faster = null;
 // Generate's one rule (canGenerate): the button and Ctrl+Enter send the inputs only when the
-// plan applied last answers exactly them and nothing is on its way (asking: plans and the
-// presets' free memory; imageAsked: an input image chosen, for the image tab). Every input (the prompt, the size,
-// the mode, a preset, chosen again too, a budget, and a budget Lightest follows) goes through
-// change(), a new revision (inputsRev); a plan asked for an older revision is dropped before it
-// touches anything, its minimum included. A preset's read of the free memory applies only if no
-// budget was replaced since it was asked (budgetRev, advanced by change() alone).
-let inputsRev = 0, asking = 0, budgetRev = 0, imageAsked = null;
+// plan applied last answers exactly them and nothing is on its way (asking: the last plan asked
+// and the presets' free memory). Every input (the prompt, the size, the mode, the input image, a
+// preset, chosen again too, a budget, and a budget Lightest follows) goes through change(), a new
+// revision (inputsRev); a plan asked for an older revision is dropped before it touches anything,
+// its minimum included. A preset's read of the free memory applies only if no budget was replaced
+// since it was asked (budgetRev, advanced by change() alone).
+let inputsRev = 0, asking = 0, budgetRev = 0, planAsked = null;
+// The input image: settings.image is the one chosen last, or null until the server has it.
+// imageRev: advanced by change() with every choice; what was asked before one changes nothing.
+// imageAsked: the upload on its way.
+let imageRev = 0, imageAsked = null;
 // The browser's storage, read and written here alone, never in the way: a value that is not an
 // object (damaged, edited by hand) reads as none, and a write the browser refuses (its storage
 // full, or blocked) is left out while the page goes on as if it had been kept.
@@ -454,7 +458,8 @@ function readObject(store, key) {
   try { const value = JSON.parse(readStore(store, key)); return isObject(value) ? value : {}; } catch (error) { return {}; }
 }
 function writeStore(store, key, text) {
-  try { if (text === null) store().removeItem(key); else store().setItem(key, text); } catch (error) { /* not kept */ }
+  try { if (text === null) store().removeItem(key); else store().setItem(key, text); }
+  catch (error) { if (text !== null) writeStore(store, key, null); }  // nor is an older value: it would come back
 }
 // This tab's own copy (TAB, its session storage): its settings, saved with every change, and
 // the texts not valid, kept when the page is left (keepTab). A load of this tab (its own reload,
@@ -477,9 +482,9 @@ const settings = Object.assign({ prompt: "", width: 1024, height: 1024, seed: "4
 if (typeof settings.image !== "string") settings.image = null;
 // task: the tab open. The page before the tabs saved none: with an image, it is the image tab.
 if (!TASKS.some((t) => t.id === settings.task)) settings.task = settings.image ? "image" : "text";
-// width and height are the open tab's; sizes: the others', {task: [width, height]}.
+// width and height are the open tab's; sizes: the others', as typed, {task: ["1024", "768"]}.
 settings.sizes = Object.fromEntries(Object.entries(isObject(settings.sizes) ? settings.sizes : {})
-  .filter(([, size]) => Array.isArray(size) && size.length === 2 && size.every(Number.isInteger)));
+  .filter(([, size]) => Array.isArray(size) && size.length === 2).map(([task, size]) => [task, size.map(String)]));
 if (!Array.isArray(settings.madeFrom)) settings.madeFrom = null;
 if (!(Number.isInteger(settings.strength) && settings.strength >= 1 && settings.strength <= 8)) settings.strength = 6;
 // The seed stays a decimal string: JavaScript numbers are exact only up to 2^53, the
@@ -656,29 +661,33 @@ function paintTrack(input, least) {
 // (IMAGE_ONLY) while another is open: an upload that ends then leaves its plan as it is.
 const UNPLANNED = ["seed", "newSeed", "sizes"], IMAGE_ONLY = ["image", "madeFrom", "strength"];
 function change(patch, delay = 120) {
+  let texts = {};
   // Another tab: the size of the one left stays with it, as typed, and this one's comes back.
   if (patch.task && patch.task !== settings.task) {
-    const left = ["width", "height"].map((id) => fieldValue(id) ?? settings[id]);
-    const [width, height] = settings.sizes[patch.task] || left;
-    patch = { width, height, ...patch, sizes: { ...settings.sizes, [settings.task]: left } };
+    const left = [$("width").value, $("height").value], back = settings.sizes[patch.task], [width, height] = back || left;
+    if (back && !("width" in patch)) texts = { width, height };
+    patch = { width: fieldValue("width", width) ?? settings.width, height: fieldValue("height", height) ?? settings.height,
+              ...patch, sizes: { ...settings.sizes, [settings.task]: left } };
   }
-  Object.assign(settings, patch); save();
+  Object.assign(settings, patch);
   const replan = Object.keys(patch).some((k) => !UNPLANNED.includes(k) && (fromImage() || !IMAGE_ONLY.includes(k)));
   // Every input, even one that sets what was already set (a preset chosen again): the plan on
   // screen no longer answers the inputs.
   if (replan) { inputsRev++; lightestRounds = 0; faster = null; }
   // A budget replaced: a preset's read of the free memory on its way no longer applies.
   if (["preset", "vram", "ram"].some((k) => k in patch)) budgetRev++;
-  // The input image set or removed: one still loading is an older choice, dropped.
-  if ("image" in patch && imageAsked) { imageAsked.abort(); imageAsked = null; }
-  showControls(patch);
+  // The input image chosen, set or removed: an upload on its way was for an older choice.
+  if ("image" in patch) { imageRev++; if (imageAsked) imageAsked.abort(); imageAsked = null; }
+  showControls(patch, texts);
+  save();  // with the texts on screen now
   render();
   if (replan) schedulePlan(delay);
 }
 
 // The controls are written here alone, with the values change() was given (a preset, Lightest,
 // the fix, Use these settings, a chip, the dice) and once with the saved ones before anything
-// can be typed, with a field's text kept over a reload (`texts`, not valid). render() writes
+// can be typed, with a field's text kept (`texts`: over a reload, or in the other tab; valid or
+// not). render() writes
 // none, so what is drawn again (a plan's answer, a Models poll, an event) never replaces what
 // is being typed; Generate reads the fields (commitFields). A field is marked by what it holds.
 const CONTROLS = { prompt: "value", width: "value", height: "value", seed: "value", newSeed: "checked", vram: "value", ram: "value", strength: "value" };
@@ -692,12 +701,11 @@ function showControls(patch, texts = {}) {
 }
 
 // The plan on screen answers the inputs as they are, and nothing is still to come (the
-// pause before a plan, a plan or the free memory asked, the image tab's image): only then may
-// Generate send them. The image tab without an image has no plan (updatePlan).
-const imageComing = () => fromImage() && imageAsked !== null;
+// pause before a plan, a plan or the free memory asked): only then may Generate send them. The
+// image tab without an image, or with one still on its way, has no plan (updatePlan).
 const imageMissing = () => fromImage() && !settings.image;
 function planCurrent() {
-  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageComing() && !imageMissing();
+  return Boolean(plan) && plan.rev === inputsRev && asking === 0 && planTimer === null && !imageMissing();
 }
 function canGenerate() { return planCurrent() && plan.ok; }
 
@@ -708,25 +716,27 @@ function schedulePlan(delay = 120) {
 }
 
 // A request Generate waits for: counted while on its way, the estimate drawn again after.
-async function ask(path, body) {
+async function ask(path, body, signal) {
   asking++; renderEstimate();
-  try { return await api(path, body); }
+  try { return await api(path, body, signal); }
   finally { asking--; renderEstimate(); }
 }
 
 async function updatePlan() {
   if (!info) return;
+  if (planAsked) planAsked.abort();  // asked for older inputs, or of the server as it was: not waited for
+  planAsked = null;
   if (imageMissing()) {  // nothing to plan, and never a text to image in its place
     plan = planError = null;
     $("plan").className = "plan"; $("plan").replaceChildren(el("span", "warming", "Choose an image first."));
     renderEstimate();
     return;
   }
-  const seq = ++planSeq, rev = inputsRev, madeFrom = settings.madeFrom;
+  const asked = planAsked = new AbortController(), rev = inputsRev, madeFrom = settings.madeFrom;
   let answer;
-  try { answer = await ask("/api/plan", request()); }
-  catch (error) { if (seq === planSeq && rev === inputsRev) showPlanError(error.message, error.otherSource); return; }
-  if (seq !== planSeq || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
+  try { answer = await ask("/api/plan", request(), asked.signal); }
+  catch (error) { if (asked === planAsked && rev === inputsRev) showPlanError(error.message, error.otherSource); return; }
+  if (asked !== planAsked || rev !== inputsRev) return;  // asked for older inputs, or a newer plan is coming
   minimum = answer.minimum || {}; planError = null;
   if (fromImage()) sourceMet = madeFrom;  // planned: the image is the one these settings ask for
   plan = answer; plan.rev = rev;
@@ -782,7 +792,7 @@ function renderEstimate() {
   const box = $("estimate");
   box.replaceChildren();
   $("generate").disabled = !canGenerate();  // the button's state, from the rule generate() keeps
-  if (imageComing()) {
+  if (fromImage() && imageAsked) {
     box.className = "estimate waiting";
     box.textContent = lastState && lastState.current ? "Loading the input image… It may have to wait for the image being made, which has the RAM."
                                                      : "Loading the input image…";
@@ -959,8 +969,7 @@ function openAdvanced(open) {
 const FIELD_ERRORS = { width: "The width is a multiple of 16 from 256 to 2048.",
                        height: "The height is a multiple of 16 from 256 to 2048.",
                        seed: "The seed is a whole number from 0 to 9223372036854775807." };
-function fieldValue(id) {
-  const text = $(id).value;
+function fieldValue(id, text = $(id).value) {
   if (id === "prompt") return text;
   if (id === "seed") return seedText(text);
   const n = String(text).trim() === "" ? NaN : Number(text);
@@ -999,31 +1008,27 @@ async function generate() {
 
 // ---- the input image (image to image) -------------------------------------------
 // The server keeps it in memory and gives its id; `source` is a file, or {file: a result's
-// name}. It opens the image tab. Until the server answers, Generate waits there (imageAsked) and
-// the image before stays on screen; an answer that is no longer the last choice (another image,
-// or change() with one, or none) is dropped. The image tab's size follows the image, unless it
-// was changed meanwhile, or is that of the result whose settings are in the form (madeFrom) and
-// whose image this should be.
+// name}. It opens the image tab, and the image before goes at once, from the storage too: what
+// fails, or is cut by a reload, leaves none, never the one before. The image tab's size follows
+// the image, unless it was changed meanwhile, or is that of the result whose settings are in the
+// form (madeFrom) and whose image this should be.
 const MAX_FILE = 64 * 2 ** 20;  // server.MAX_FILE
 let sourceMet = null;  // the madeFrom whose image was chosen: a plan answered with it
 async function chooseImage(source) {
+  // The image these settings ask for was there already, or a result is the input: a new start.
+  change({ task: "image", image: null, madeFrom: source.file || settings.madeFrom === sourceMet ? null : settings.madeFrom });
   if (source.size > MAX_FILE) { toast("The image's file must be of 64 MB at most."); return; }
-  if (!fromImage()) change({ task: "image" });
   const sizeTyped = () => (fromImage() ? [$("width").value, $("height").value] : settings.sizes.image).join("x"), size = sizeTyped();
-  // The image these settings ask for was there already: this one is a new start (and so is
-  // another choice while one is loading).
-  const madeFrom = source.file ? null : imageAsked ? imageAsked.madeFrom : settings.madeFrom === sourceMet ? null : settings.madeFrom;
-  if (imageAsked) imageAsked.abort();
-  const asked = imageAsked = Object.assign(new AbortController(), { madeFrom });
+  const rev = imageRev;
+  imageAsked = new AbortController();
   renderEstimate();
   try {
-    const answer = await api("/api/image", source, asked.signal);
-    if (asked !== imageAsked) return;
-    const { width, height } = answer;
-    change({ image: answer.image, madeFrom, ...(madeFrom || sizeTyped() !== size ? {}
+    const { image, width, height } = await api("/api/image", source, imageAsked.signal);
+    if (rev !== imageRev) return;
+    change({ image, ...(settings.madeFrom || sizeTyped() !== size ? {}
       : fromImage() ? { width, height } : { sizes: { ...settings.sizes, image: [width, height] } }) });
   } catch (error) {
-    if (asked !== imageAsked) return;
+    if (rev !== imageRev) return;
     imageAsked = null;
     toast(error.message);
     renderEstimate();
@@ -1031,8 +1036,8 @@ async function chooseImage(source) {
 }
 // An input image kept over a reload that the server no longer has (it restarted): said, removed.
 async function checkInputImage() {
-  const image = settings.image;
-  if (!image || (await fetch(`/api/image/${image}`)).ok || settings.image !== image || imageAsked) return;
+  const rev = imageRev;
+  if (!settings.image || (await fetch(`/api/image/${settings.image}`)).ok || rev !== imageRev) return;
   change({ image: null });
   toast("The input image is no longer on the server: choose it again.");
 }
@@ -1147,7 +1152,7 @@ function showImage(file) {
   // It opens the result's tab. The input image is not in the PNG, its SHA-256 is: the one of the
   // image tab stays, if any, and the server refuses it when it is not that one (madeFrom).
   reuse.onclick = () => change({
-    ...(r.image_sha256 ? { task: "image", image: settings.image, madeFrom: [r.image_sha256, r.width, r.height], strength: Math.max(1, Math.ceil(r.strength * 8)) }
+    ...(r.image_sha256 ? { task: "image", madeFrom: [r.image_sha256, r.width, r.height], strength: Math.max(1, Math.ceil(r.strength * 8)) }
                        : { task: "text" }),
     prompt: r.prompt, width: r.width, height: r.height, seed: r.seed, mode: r.mode, vram: r.vram_gib,
     ram: r.ram_gib, newSeed: false, preset: "custom" });
@@ -1485,7 +1490,7 @@ $("ram").addEventListener("input", (e) => change({ ram: +(+e.target.value).toFix
 $("strength").addEventListener("input", (e) => change({ strength: +e.target.value }));
 $("pickImage").onclick = $("replaceImage").onclick = () => {
   const input = el("input");
-  input.type = "file"; input.accept = "image/jpeg,image/png,image/webp,image/bmp,image/gif";  // img2img.FORMATS
+  input.type = "file"; input.accept = "image/jpeg,image/png,image/webp,image/bmp";  // img2img.FORMATS
   input.onchange = () => { if (input.files[0]) chooseImage(input.files[0]); };
   input.click();
 };

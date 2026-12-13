@@ -4,6 +4,7 @@
     python tools/img2img_check.py ours --images DIR --reference runs/img2img-reference --vram 5.5 --ram 9
     python tools/img2img_check.py encoder --images DIR --out runs/img2img-encoder
     python tools/img2img_check.py limits --images DIR --ram 14 --out runs/img2img-limits
+    python tools/img2img_check.py groups --images DIR --ram 14 --out runs/img2img-groups
 
 ``reference`` runs the unmodified diffusers ``ZImageImg2ImgPipeline`` (block-level group
 offload, as tools/capture.py; ``--runtime disk``: the blocks read from disk, tools/oracle.py,
@@ -12,7 +13,9 @@ where the RAM cannot hold the weights) on every case; ``ours`` runs the same cas
 differs. ``encoder`` runs only the VAE encoder: the original's, then ours at every limit of
 ``LIMITS``, and compares the outputs. ``limits`` makes images at sizes where the VAE does not
 fit the budget, and compares the VRAM and the host RAM of the encode and the decode with the
-planner's. Both: exit code 1 at a difference. ``--images`` holds the inputs of ``CASES``, such
+planner's. ``groups`` does so for the decode of text to image groups, which is the same code,
+on both sides of a budget where it needs more host RAM, with the VRAM every image's latents
+and prompt take then. All three: exit code 1 at a difference. ``--images`` holds the inputs of ``CASES``, such
 as the images of benchmarks/corpus.json made by tools/capture.py (``<name>/image.png``).
 
 ``--dit``, ``--text`` and ``--decode`` leave the planner only that choice, to run every
@@ -124,6 +127,55 @@ def limits(args):
     return rows
 
 
+def groups(args):
+    """Groups of 1024x1024 images with 512 tokens of prompt: what the allocator holds at each
+    decode beside the VAE and its input (the most: the first image's), what ``budget.vae_live``
+    leaves for it, the limit and the host RAM planned and run, and the pixels against the
+    same image made alone."""
+    engine, rows, seen = Engine(args.snapshot, args.machine), [], []
+    engine.allowed = {role: {"bf16"} for role in engine.allowed}
+    decode, side, ram = ConsumerRuntime.decode_exact, 1024, args.ram
+
+    def noted(runtime, latents, record):
+        live = torch.cuda.memory_allocated() - runtime.vae_unit.device_bytes - latents.nbytes
+        result = decode(runtime, latents, record)
+        seen.append((live, record["device_limit_MiB"], record["host_peak_MiB"] + record["scratch_peak_MiB"]))
+        return result
+    ConsumerRuntime.decode_exact = noted
+
+    def host(images, vram):
+        plan = budget.evaluate(engine.inventory, engine.machine, side, side, vram, 0, 0, images=images)["decode_plan"]
+        return plan["host_peak_bytes"] + plan["scratch_peak_bytes"]  # MiB, in the plan
+    alone = {}
+    for images in (1, 2, 8):
+        # The two budgets, 1 MiB apart, between which the decode moves more to host RAM.
+        steps = range(2900, 1, -1)
+        least = next(step for step in steps if host(images, (step - 1) / 1024) > host(images, step / 1024))
+        for vram in (least / 1024, (least - 1) / 1024):
+            seen.clear()
+            requests = [Request(f"number {i}, " + "a cat wearing a red scarf " * 90, side, side, 42 + i, vram, ram, "exact")
+                        for i in range(images)]
+            results = engine.generate_group(requests)
+            plan, latents = results[0].plan, budget._latent_bytes(side, side)
+            limit = budget.vae_limit(budget.allocator_cap(vram, engine.machine.context_bytes),
+                                     engine.inventory.vae.device_bytes, latents, images)
+            for i, result in enumerate(results):
+                alone.setdefault(i, result.pixels_sha256)  # image 0 alone, the others from the first group with them
+            rows.append({"images": images, "vram_gib": round(vram, 4),
+                         "live_MiB": [round(budget.vae_live(latents, images) / 2**20, 1), round(max(s[0] for s in seen) / 2**20, 1)],
+                         "limit_MiB": [limit >> 20, sorted({s[1] for s in seen})],
+                         "host_MiB": [plan["decode_plan"]["host_peak_bytes"] + plan["decode_plan"]["scratch_peak_bytes"],
+                                      sorted({s[2] for s in seen})],
+                         "ram_peak_GiB": [round(plan["memory"]["ram_peak_MiB"] / 1024, 2),
+                                          results[-1].memory["process_rss_peak_GiB"]],
+                         "pixels": all(result.pixels_sha256 == alone[i] for i, result in enumerate(results))})
+            row = rows[-1]
+            row["same"] = (row["pixels"] and row["live_MiB"][1] <= row["live_MiB"][0]
+                           and all([pair[0]] == pair[1] for pair in (row["limit_MiB"], row["host_MiB"])))
+            print(json.dumps(row), flush=True)
+    return rows
+
+
 def name_of(case):
     item, _, width, height, strength, seed = case
     return f"{item}-{width}x{height}-{strength:g}-s{seed}"
@@ -136,7 +188,7 @@ def psnr(a, b):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("which", choices=["reference", "ours", "encoder", "limits"])
+    parser.add_argument("which", choices=["reference", "ours", "encoder", "limits", "groups"])
     parser.add_argument("--snapshot", type=Path, default=Path("models/Z-Image-Turbo"))
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="the output of the reference run, to compare with")
@@ -157,8 +209,8 @@ def main():
     args = parser.parse_args()
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
-    if args.which in ("encoder", "limits"):
-        rows = {"encoder": encoder, "limits": limits}[args.which](args)
+    if args.which in ("encoder", "limits", "groups"):
+        rows = {"encoder": encoder, "limits": limits, "groups": groups}[args.which](args)
         if args.out:
             (args.out / "results.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
         sys.exit(0 if all(row["same"] for row in rows) else 1)

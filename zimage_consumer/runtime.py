@@ -1080,7 +1080,8 @@ class ConsumerRuntime:
 
     def _vae_limit(self, weights, tensor):
         """The planner's limit for this call (``budget.vae_limit``), or what is free when that is less."""
-        return min(budget.vae_limit(self.allocator_cap, weights, tensor.nbytes),
+        images = self.group["images"] if self.group is not None else 1
+        return min(budget.vae_limit(self.allocator_cap, weights, tensor.nbytes, images),
                    max(0, self.allocator_cap - torch.cuda.memory_allocated()))
 
     def _encode_image(self, pixels):

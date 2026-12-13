@@ -62,7 +62,7 @@ import os
 import webbrowser
 
 from . import budget, img2img
-from .engine import STEPS, Cancelled, Request, pixels_sha256, read_metadata
+from .engine import STEPS, Cancelled, Request, pixels_sha256, read_metadata, trim_heap
 
 SETUP_DEFAULTS = {"vram_gib": 5.5, "ram_gib": 8.0, "device_total_gib": 6.0, "ram_total_gib": 16.0,
                   "ram_available_gib": 8.0}  # before the engine exists: only to draw the sliders
@@ -191,7 +191,7 @@ class InputImage:
 
     def __init__(self, pixels):
         self.pixels, self.digests = pixels, {}
-        self.nbytes = 4 * pixels.width * pixels.height
+        self.nbytes = img2img.kept_bytes(pixels.size)
         small = io.BytesIO()
         pixels.resize([max(1, round(side * min(1, 320 / max(pixels.size)))) for side in pixels.size],
                       reducing_gap=2.0).save(small, "JPEG", quality=85)
@@ -470,28 +470,28 @@ class App:
         ``keeps`` of them after. One at a time, and never beyond the budget of the image
         being made: what its plan leaves (``Job.room``) is all there is until it ends. With
         more to take, wait for its end (the next image starts after, and is planned with
-        what this one kept), or raise NotReady when not to ``wait``."""
-        def fits():
-            return not self.input_busy and allowed()
-
+        what this one kept), or raise NotReady when not to ``wait``: only for the one being
+        read then, which takes what it needs of the room first."""
         def allowed():
             job = self.current
             return job is None or job.room is not None and need <= job.room
 
         with self.changed:
-            if not wait and not allowed():
-                raise NotReady("the input image is checked when the image being made is done")
             self.inputs_waiting += 1
             try:
-                self.changed.wait_for(fits)
+                self.changed.wait_for(lambda: not self.input_busy and (allowed() or not wait))
             finally:
                 self.inputs_waiting -= 1
+            if not allowed():
+                self.changed.notify_all()  # it no longer waits: the next image may start (_after_inputs)
+                raise NotReady("the input image is checked when the image being made is done")
             self.input_busy = True
         kept = 0
         try:
             yield
             kept = keeps
         finally:
+            trim_heap()  # what was freed leaves the process before the next is let in
             with self.changed:
                 self.input_busy = False
                 if self.current is not None and self.current.room is not None:
@@ -523,15 +523,19 @@ class App:
         key = key or hashlib.file_digest(source, "sha256").hexdigest()
         with self.images_lock:
             entry = self.images.get(key)
-        if entry is None:
-            source.seek(0)
-            entry = InputImage(img2img.open_image(
-                source, room=self.input_memory))
-        with self.images_lock:
-            entry = self.images.setdefault(key, entry)
-            self.images.move_to_end(key)
-            while len(self.images) > IMAGES_KEPT:
-                self.images.popitem(last=False)
+
+        def keep(entry):
+            with self.images_lock:
+                entry = self.images.setdefault(key, entry)
+                self.images.move_to_end(key)
+                while len(self.images) > IMAGES_KEPT:
+                    self.images.popitem(last=False)
+            return entry
+
+        if entry is not None:
+            keep(entry)
+        else:  # its small copy made and itself among those held (_inputs_held) before the gate frees
+            entry = img2img.open_image(source, self.input_memory, lambda pixels: keep(InputImage(pixels)))
         width, height = img2img.fit_size(*entry.pixels.size)
         return {"image": key, "width": width, "height": height}
 

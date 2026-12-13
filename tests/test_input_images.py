@@ -2,6 +2,7 @@
 the RAM they take beside an image being made, and what a job keeps once it is over."""
 
 from datetime import datetime
+from contextlib import contextmanager
 import gc
 import http.client
 import io
@@ -65,6 +66,9 @@ class Engine:
         return Result(request=request.released(), image=Image.new("RGB", (16, 16)), seconds={"total": 1.0},
                       plan={"profile": {"dit": "bf16", "text": "bf16", "decode": "exact"}, "seconds": {"total": 1.0}},
                       pixels_sha256="0" * 64, exact=True, created=datetime.now().isoformat(timespec="seconds"))
+
+
+KEPT = img2img.kept_bytes((512, 512))
 
 
 class Base(unittest.TestCase):
@@ -182,15 +186,15 @@ class OneGate(Base):
         # 4 GiB asked, 3 of peak, less the image's own (64 MiB, and 36 bytes a pixel)
         self.assertEqual(room, 1024 * MiB - 64 * MiB - 36 * 256 * 256)
         self.app.add_image(file_of(picture((512, 512))))
-        self.assertEqual(self.app.current.room, room - 4 * 512 * 512)  # what it keeps
+        self.assertEqual(self.app.current.room, room - KEPT)  # what it keeps
         with self.assertRaises(ValueError):
             self.app.add_image(io.BytesIO(b"not an image"))
-        self.assertEqual((self.app.current.room, self.app.input_busy), (room - 4 * 512 * 512, False))
+        self.assertEqual((self.app.current.room, self.app.input_busy), (room - KEPT, False))
 
     def test_what_does_not_waits_for_the_images_end(self):
         self.engine.peak = 4 * 1024 - 256  # the planner's margin: 128 MiB or so for the rest
         opened = []
-        with mock.patch.object(img2img, "open_image", side_effect=lambda source, room: self.hold(room, opened)):
+        with mock.patch.object(img2img, "open_image", side_effect=lambda source, room, keep: self.hold(room, opened, keep)):
             self.start()
             done, answer = self.background(lambda: self.app.add_image(file_of(picture())))
             self.waits(done)
@@ -203,17 +207,33 @@ class OneGate(Base):
         self.assertEqual(self.app.recent[0].id, second)
         self.assertEqual(answer[0]["width"], 256)
 
-    def hold(self, room, opened):
+    def hold(self, room, opened, keep):
         with room(300 * MiB, 4 * 256 * 256):
             opened.append(self.app.current)
             time.sleep(0.05)
-        return picture()
+            return keep(picture())
+
+    def test_an_image_is_among_those_held_before_the_next_is_let_in(self):
+        # External review of 034d0bb, P1-2: the small copy was made, and the image counted,
+        # after the gate had let the next one in.
+        kept, small, leave = [], server.InputImage, self.app.input_memory
+
+        @contextmanager
+        def gate(need, keeps=0, wait=True):
+            with leave(need, keeps, wait):
+                yield
+                kept.append((len(made), len(self.app.images)))
+        made = []
+        with mock.patch.object(self.app, "input_memory", gate), \
+                mock.patch.object(server, "InputImage", lambda pixels: made.append(1) or small(pixels)):
+            self.app.add_image(file_of(picture()))
+        self.assertEqual(kept, [(0, 0), (1, 1)])  # the header, the pixels
 
     def test_the_images_held_and_not_planned_are_taken_from_the_room(self):
         key = self.app.add_image(file_of(picture((512, 512))))["image"]
         self.start(image=key)
         own = 64 * MiB + 44 * 256 * 256
-        self.assertEqual(self.app.current.room, 1024 * MiB - own - 4 * 512 * 512)
+        self.assertEqual(self.app.current.room, 1024 * MiB - own - KEPT)
 
     def test_before_the_plan_nothing_is_let_in(self):
         self.engine.plans = False
@@ -243,6 +263,15 @@ class OneGate(Base):
         self.engine.plan_now(self.engine.progress)
         self.assertTrue(done.wait(10))
 
+    def test_what_was_freed_leaves_the_process_before_the_next_is_let_in(self):
+        # On Linux the C heap kept 100 MiB after three photos, which nothing counted.
+        seen = []
+        with mock.patch.object(server, "trim_heap", lambda: seen.append(self.app.input_busy)):
+            self.app.add_image(file_of(picture()))
+            with self.assertRaises(ValueError):
+                self.app.add_image(io.BytesIO(b"not an image"))
+        self.assertEqual(seen, [True] * 3)  # the header and the pixels, and the file refused
+
     def test_one_at_a_time(self):
         inside, most = [], []
 
@@ -261,6 +290,50 @@ class OneGate(Base):
             self.app.submit(GOOD)
             self.assertFalse(self.engine.running.wait(0.1))
         self.assertTrue(self.engine.running.wait(10))
+
+    def test_the_check_of_a_results_source_never_waits_for_the_job(self):
+        # External review of 034d0bb, P2-6: it fitted when asked, not after the image being read
+        # then, and waited for the end of the job, the page's plan with it.
+        image = picture((512, 512))
+        key = self.app.add_image(file_of(image))["image"]
+        data = {**GOOD, "image": key, "made_from": [pixels_sha256(image), 512, 512]}
+        self.start()
+        inside, leave = threading.Event(), threading.Event()
+        room = self.app.current.room
+
+        def read():
+            with self.app.input_memory(MiB, room - MiB // 4):
+                inside.set()
+                leave.wait(10)
+        self.background(read)
+        self.assertTrue(inside.wait(10))
+        done, answer = self.background(lambda: self.app.request(data))
+        self.waits(done)  # for the one being read only
+        leave.set()
+        self.assertTrue(done.wait(5))
+        self.assertIsInstance(answer[0], server.NotReady)
+        self.assertIsNotNone(self.app.current)
+        self.assertEqual((self.app.inputs_waiting, self.app.input_busy), (0, False))
+
+    def test_a_check_refused_lets_the_next_image_start(self):
+        # The next image waits until no input image does (_after_inputs): one that gives up says so.
+        with self.app.changed:
+            self.app.input_busy, self.app.current = True, mock.Mock(room=0)
+
+        def check():
+            with self.app.input_memory(MiB, wait=False):
+                pass
+        done, answer = self.background(check)
+        self.waits(done)
+        said, say = [], self.app.changed.notify_all
+        with mock.patch.object(self.app.changed, "notify_all", lambda: said.append(self.app.inputs_waiting) or say()):
+            with self.app.changed:
+                self.app.input_busy = False
+                say()
+            self.assertTrue(done.wait(5))
+        self.app.current = None
+        self.assertIsInstance(answer[0], server.NotReady)
+        self.assertEqual(said, [0])
 
     def test_the_check_of_a_results_source(self):
         # A plan with ``made_from`` may make the image at that size: it does not wait for the job.
