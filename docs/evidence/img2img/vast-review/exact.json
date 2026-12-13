@@ -21,11 +21,11 @@
     "exact": true,
     "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
     "seconds": {
-     "load": 1.2,
-     "encode": 4.35,
-     "denoise": 7.77,
-     "decode": 1.35,
-     "total": 15.24
+     "load": 1.25,
+     "encode": 4.57,
+     "denoise": 6.97,
+     "decode": 1.32,
+     "total": 14.66
     },
     "predicted_seconds": 14.71,
     "memory": {
@@ -43,8 +43,8 @@
     },
     "steps": 2,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:36:04",
-    "wall_seconds": 15.48,
+    "created": "2026-12-12T21:34:43",
+    "wall_seconds": 14.9,
     "psnr": Infinity,
     "same": true
    },
@@ -70,9 +70,9 @@
     "seconds": {
      "load": 0.0,
      "encode": 0.02,
-     "denoise": 10.77,
-     "decode": 1.25,
-     "total": 12.3
+     "denoise": 10.94,
+     "decode": 1.23,
+     "total": 12.46
     },
     "predicted_seconds": 13.39,
     "memory": {
@@ -82,16 +82,16 @@
      "torch_max_allocated_GiB": 4.54,
      "torch_max_reserved_GiB": 4.64,
      "ram_cache_GiB": 5.17,
-     "process_rss_GiB": 7.75,
-     "process_rss_peak_GiB": 7.75,
-     "process_rss_start_GiB": 7.69,
-     "process_private_peak_GiB": 1.34,
+     "process_rss_GiB": 7.73,
+     "process_rss_peak_GiB": 7.73,
+     "process_rss_start_GiB": 7.68,
+     "process_private_peak_GiB": 1.33,
      "rss_metric": "rss"
     },
     "steps": 4,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:36:16",
-    "wall_seconds": 12.33,
+    "created": "2026-12-12T21:34:56",
+    "wall_seconds": 12.49,
     "psnr": Infinity,
     "same": true
    },
@@ -117,9 +117,9 @@
     "seconds": {
      "load": 0.0,
      "encode": 0.02,
-     "denoise": 13.36,
-     "decode": 1.26,
-     "total": 14.9
+     "denoise": 13.59,
+     "decode": 1.25,
+     "total": 15.12
     },
     "predicted_seconds": 16.06,
     "memory": {
@@ -131,14 +131,14 @@
      "ram_cache_GiB": 5.17,
      "process_rss_GiB": 7.74,
      "process_rss_peak_GiB": 7.74,
-     "process_rss_start_GiB": 7.69,
+     "process_rss_start_GiB": 7.68,
      "process_private_peak_GiB": 1.33,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:36:32",
-    "wall_seconds": 14.93,
+    "created": "2026-12-12T21:35:11",
+    "wall_seconds": 15.15,
     "psnr": Infinity,
     "same": true
    },
@@ -163,10 +163,10 @@
     "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 16.02,
-     "decode": 1.26,
-     "total": 17.56
+     "encode": 0.05,
+     "denoise": 16.22,
+     "decode": 1.24,
+     "total": 17.8
     },
     "predicted_seconds": 18.73,
     "memory": {
@@ -184,8 +184,8 @@
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:36:50",
-    "wall_seconds": 17.58,
+    "created": "2026-12-12T21:35:29",
+    "wall_seconds": 17.83,
     "psnr": Infinity,
     "same": true
    },
@@ -211,9 +211,9 @@
     "seconds": {
      "load": 0.0,
      "encode": 0.02,
-     "denoise": 18.65,
-     "decode": 1.26,
-     "total": 20.2
+     "denoise": 18.88,
+     "decode": 1.25,
+     "total": 20.42
     },
     "predicted_seconds": 21.4,
     "memory": {
@@ -223,16 +223,16 @@
      "torch_max_allocated_GiB": 4.54,
      "torch_max_reserved_GiB": 4.64,
      "ram_cache_GiB": 5.17,
-     "process_rss_GiB": 7.74,
-     "process_rss_peak_GiB": 7.74,
-     "process_rss_start_GiB": 7.68,
-     "process_private_peak_GiB": 1.33,
+     "process_rss_GiB": 7.76,
+     "process_rss_peak_GiB": 7.76,
+     "process_rss_start_GiB": 7.69,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:37:10",
-    "wall_seconds": 20.22,
+    "created": "2026-12-12T21:35:50",
+    "wall_seconds": 20.45,
     "psnr": Infinity,
     "same": true
    },
@@ -257,10 +257,10 @@
     "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 21.27,
-     "decode": 1.25,
-     "total": 22.8
+     "encode": 0.06,
+     "denoise": 21.52,
+     "decode": 1.29,
+     "total": 23.15
     },
     "predicted_seconds": 24.07,
     "memory": {
@@ -270,16 +270,16 @@
      "torch_max_allocated_GiB": 4.54,
      "torch_max_reserved_GiB": 4.64,
      "ram_cache_GiB": 5.17,
-     "process_rss_GiB": 7.74,
-     "process_rss_peak_GiB": 7.74,
-     "process_rss_start_GiB": 7.69,
-     "process_private_peak_GiB": 1.33,
+     "process_rss_GiB": 7.75,
+     "process_rss_peak_GiB": 7.75,
+     "process_rss_start_GiB": 7.68,
+     "process_private_peak_GiB": 1.34,
      "rss_metric": "rss"
     },
     "steps": 8,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:37:34",
-    "wall_seconds": 22.83,
+    "created": "2026-12-12T21:36:14",
+    "wall_seconds": 23.17,
     "psnr": Infinity,
     "same": true
    },
@@ -304,10 +304,10 @@
     "pixels_sha256": "fee27dabdbb2b20bccda28852b973a0c4f64b67e03d1af535b0b89c6e4f78ce8",
     "seconds": {
      "load": 0.0,
-     "encode": 2.67,
-     "denoise": 8.37,
-     "decode": 0.43,
-     "total": 12.34
+     "encode": 2.6,
+     "denoise": 8.98,
+     "decode": 0.49,
+     "total": 13.29
     },
     "predicted_seconds": 13.07,
     "memory": {
@@ -320,13 +320,13 @@
      "process_rss_GiB": 7.7,
      "process_rss_peak_GiB": 7.7,
      "process_rss_start_GiB": 3.96,
-     "process_private_peak_GiB": 1.3,
+     "process_private_peak_GiB": 1.29,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:37:46",
-    "wall_seconds": 12.34,
+    "created": "2026-12-12T21:36:28",
+    "wall_seconds": 13.29,
     "psnr": Infinity,
     "same": true
    },
@@ -351,10 +351,10 @@
     "pixels_sha256": "09014b363159e1c9c9fdc46a8396bd18ca3228836ef2718b2dd15f8b19e7265b",
     "seconds": {
      "load": 0.0,
-     "encode": 2.54,
-     "denoise": 12.25,
+     "encode": 2.75,
+     "denoise": 12.36,
      "decode": 1.69,
-     "total": 16.74
+     "total": 17.12
     },
     "predicted_seconds": 18.12,
     "memory": {
@@ -372,8 +372,8 @@
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:38:03",
-    "wall_seconds": 16.76,
+    "created": "2026-12-12T21:36:45",
+    "wall_seconds": 17.14,
     "psnr": Infinity,
     "same": true
    },
@@ -398,10 +398,10 @@
     "pixels_sha256": "221db4fcefe3437f341dd1f789a25a2db0a4ecfe8ac209370d85901f2901eda7",
     "seconds": {
      "load": 0.0,
-     "encode": 2.53,
-     "denoise": 15.12,
-     "decode": 1.72,
-     "total": 19.64
+     "encode": 2.67,
+     "denoise": 15.24,
+     "decode": 1.75,
+     "total": 20.02
     },
     "predicted_seconds": 21.02,
     "memory": {
@@ -419,8 +419,8 @@
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:38:23",
-    "wall_seconds": 19.66,
+    "created": "2026-12-12T21:37:06",
+    "wall_seconds": 20.05,
     "psnr": Infinity,
     "same": true
    },
@@ -445,10 +445,10 @@
     "pixels_sha256": "cab901658f60049eeaa33435a3c4461a609c3100e7d3817eec211f93173b2133",
     "seconds": {
      "load": 0.0,
-     "encode": 4.02,
-     "denoise": 68.08,
-     "decode": 9.83,
-     "total": 82.95
+     "encode": 4.81,
+     "denoise": 68.73,
+     "decode": 11.36,
+     "total": 86.01
     },
     "predicted_seconds": 82.61,
     "memory": {
@@ -458,7 +458,7 @@
      "torch_max_allocated_GiB": 4.25,
      "torch_max_reserved_GiB": 4.73,
      "ram_cache_GiB": 1.1,
-     "process_rss_GiB": 3.73,
+     "process_rss_GiB": 3.72,
      "process_rss_peak_GiB": 7.77,
      "process_rss_start_GiB": 3.69,
      "process_private_peak_GiB": 1.49,
@@ -466,8 +466,8 @@
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:39:47",
-    "wall_seconds": 83.05,
+    "created": "2026-12-12T21:38:32",
+    "wall_seconds": 86.11,
     "psnr": Infinity,
     "same": true
    },
@@ -492,10 +492,10 @@
     "pixels_sha256": "0397d56ccf94dedf924f953d5a342c7f83acd85ead0a1e0f3e1abf6202295011",
     "seconds": {
      "load": 0.0,
-     "encode": 0.05,
-     "denoise": 18.87,
-     "decode": 1.22,
-     "total": 20.4
+     "encode": 0.17,
+     "denoise": 23.84,
+     "decode": 1.09,
+     "total": 25.45
     },
     "predicted_seconds": 22.98,
     "memory": {
@@ -505,16 +505,16 @@
      "torch_max_allocated_GiB": 4.53,
      "torch_max_reserved_GiB": 4.62,
      "ram_cache_GiB": 1.78,
-     "process_rss_GiB": 4.42,
-     "process_rss_peak_GiB": 4.42,
+     "process_rss_GiB": 4.41,
+     "process_rss_peak_GiB": 4.41,
      "process_rss_start_GiB": 3.67,
-     "process_private_peak_GiB": 1.4,
+     "process_private_peak_GiB": 1.39,
      "rss_metric": "rss"
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:40:09",
-    "wall_seconds": 20.43,
+    "created": "2026-12-12T21:39:00",
+    "wall_seconds": 25.48,
     "psnr": Infinity,
     "same": true
    }
@@ -540,11 +540,11 @@
     "exact": true,
     "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
     "seconds": {
-     "load": 1.21,
-     "encode": 3.65,
-     "denoise": 7.66,
-     "decode": 1.09,
-     "total": 14.16
+     "load": 1.98,
+     "encode": 7.97,
+     "denoise": 20.4,
+     "decode": 1.25,
+     "total": 32.61
     },
     "predicted_seconds": 14.71,
     "memory": {
@@ -555,15 +555,15 @@
      "torch_max_reserved_GiB": 2.36,
      "ram_cache_GiB": 5.16,
      "process_rss_GiB": 7.67,
-     "process_rss_peak_GiB": 7.72,
+     "process_rss_peak_GiB": 7.73,
      "process_rss_start_GiB": 0.99,
-     "process_private_peak_GiB": 1.32,
+     "process_private_peak_GiB": 1.33,
      "rss_metric": "rss"
     },
     "steps": 2,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:40:32",
-    "wall_seconds": 14.4,
+    "created": "2026-12-12T21:39:47",
+    "wall_seconds": 33.0,
     "psnr": Infinity,
     "same": true
    },
@@ -589,9 +589,9 @@
     "seconds": {
      "load": 0.0,
      "encode": 0.02,
-     "denoise": 10.47,
-     "decode": 1.05,
-     "total": 11.82
+     "denoise": 13.81,
+     "decode": 1.07,
+     "total": 15.45
     },
     "predicted_seconds": 12.84,
     "memory": {
@@ -609,8 +609,8 @@
     },
     "steps": 4,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:40:44",
-    "wall_seconds": 11.84,
+    "created": "2026-12-12T21:40:03",
+    "wall_seconds": 15.48,
     "psnr": Infinity,
     "same": true
    },
@@ -635,10 +635,10 @@
     "pixels_sha256": "fd1493ca0aa8029547f632da6d18642d3213fc42c79a1cb3e2226c318e87d6bc",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 13.12,
+     "encode": 0.1,
+     "denoise": 17.19,
      "decode": 1.09,
-     "total": 14.49
+     "total": 18.95
     },
     "predicted_seconds": 15.51,
     "memory": {
@@ -648,16 +648,16 @@
      "torch_max_allocated_GiB": 2.18,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.16,
-     "process_rss_GiB": 7.74,
-     "process_rss_peak_GiB": 7.74,
+     "process_rss_GiB": 7.75,
+     "process_rss_peak_GiB": 7.75,
      "process_rss_start_GiB": 7.68,
-     "process_private_peak_GiB": 1.34,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:40:59",
-    "wall_seconds": 14.52,
+    "created": "2026-12-12T21:40:23",
+    "wall_seconds": 18.97,
     "psnr": Infinity,
     "same": true
    },
@@ -682,10 +682,10 @@
     "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 15.72,
-     "decode": 1.06,
-     "total": 17.07
+     "encode": 0.1,
+     "denoise": 20.71,
+     "decode": 1.11,
+     "total": 22.51
     },
     "predicted_seconds": 18.18,
     "memory": {
@@ -695,16 +695,16 @@
      "torch_max_allocated_GiB": 2.18,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.16,
-     "process_rss_GiB": 7.76,
-     "process_rss_peak_GiB": 7.76,
+     "process_rss_GiB": 7.75,
+     "process_rss_peak_GiB": 7.75,
      "process_rss_start_GiB": 7.68,
-     "process_private_peak_GiB": 1.36,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:41:17",
-    "wall_seconds": 17.1,
+    "created": "2026-12-12T21:40:47",
+    "wall_seconds": 22.59,
     "psnr": Infinity,
     "same": true
    },
@@ -729,10 +729,10 @@
     "pixels_sha256": "a9e361bb27b82a6852ca1f3c1d15b69a5e7abf6a5068c81629825297b31f7eb8",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 18.36,
-     "decode": 1.05,
-     "total": 19.7
+     "encode": 0.11,
+     "denoise": 23.07,
+     "decode": 1.12,
+     "total": 25.07
     },
     "predicted_seconds": 20.84,
     "memory": {
@@ -742,16 +742,16 @@
      "torch_max_allocated_GiB": 2.18,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.16,
-     "process_rss_GiB": 7.74,
-     "process_rss_peak_GiB": 7.74,
+     "process_rss_GiB": 7.75,
+     "process_rss_peak_GiB": 7.75,
      "process_rss_start_GiB": 7.68,
-     "process_private_peak_GiB": 1.34,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:41:37",
-    "wall_seconds": 19.72,
+    "created": "2026-12-12T21:41:13",
+    "wall_seconds": 25.1,
     "psnr": Infinity,
     "same": true
    },
@@ -776,10 +776,10 @@
     "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 20.96,
-     "decode": 1.06,
-     "total": 22.32
+     "encode": 0.1,
+     "denoise": 28.33,
+     "decode": 1.18,
+     "total": 30.3
     },
     "predicted_seconds": 23.51,
     "memory": {
@@ -797,8 +797,8 @@
     },
     "steps": 8,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:42:00",
-    "wall_seconds": 22.34,
+    "created": "2026-12-12T21:41:44",
+    "wall_seconds": 30.32,
     "psnr": Infinity,
     "same": true
    },
@@ -823,10 +823,10 @@
     "pixels_sha256": "fee27dabdbb2b20bccda28852b973a0c4f64b67e03d1af535b0b89c6e4f78ce8",
     "seconds": {
      "load": 0.0,
-     "encode": 2.36,
-     "denoise": 10.12,
-     "decode": 0.39,
-     "total": 13.55
+     "encode": 10.1,
+     "denoise": 18.94,
+     "decode": 0.59,
+     "total": 31.29
     },
     "predicted_seconds": 14.56,
     "memory": {
@@ -844,8 +844,8 @@
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:42:14",
-    "wall_seconds": 13.56,
+    "created": "2026-12-12T21:42:16",
+    "wall_seconds": 31.29,
     "psnr": Infinity,
     "same": true
    }
@@ -873,11 +873,11 @@
     "exact": true,
     "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
     "seconds": {
-     "load": 1.09,
-     "encode": 4.61,
-     "denoise": 6.45,
-     "decode": 1.44,
-     "total": 14.16
+     "load": 2.31,
+     "encode": 7.98,
+     "denoise": 17.43,
+     "decode": 1.66,
+     "total": 30.56
     },
     "predicted_seconds": 13.78,
     "memory": {
@@ -895,8 +895,8 @@
     },
     "steps": 2,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:42:36",
-    "wall_seconds": 14.4,
+    "created": "2026-12-12T21:43:07",
+    "wall_seconds": 31.01,
     "psnr": Infinity,
     "same": true
    },
@@ -921,10 +921,10 @@
     "pixels_sha256": "6cb36e7eaf32e02bd974fd67a30160badd067774a0a0694742027591e35fd191",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 10.4,
-     "decode": 1.35,
-     "total": 12.07
+     "encode": 0.11,
+     "denoise": 10.87,
+     "decode": 1.45,
+     "total": 13.05
     },
     "predicted_seconds": 12.99,
     "memory": {
@@ -942,8 +942,8 @@
     },
     "steps": 4,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:42:49",
-    "wall_seconds": 12.09,
+    "created": "2026-12-12T21:43:21",
+    "wall_seconds": 13.17,
     "psnr": Infinity,
     "same": true
    },
@@ -968,10 +968,10 @@
     "pixels_sha256": "fd1493ca0aa8029547f632da6d18642d3213fc42c79a1cb3e2226c318e87d6bc",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 13.1,
-     "decode": 1.35,
-     "total": 14.77
+     "encode": 0.1,
+     "denoise": 13.58,
+     "decode": 1.51,
+     "total": 15.78
     },
     "predicted_seconds": 15.73,
     "memory": {
@@ -989,8 +989,8 @@
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:43:04",
-    "wall_seconds": 14.79,
+    "created": "2026-12-12T21:43:38",
+    "wall_seconds": 15.8,
     "psnr": Infinity,
     "same": true
    },
@@ -1015,10 +1015,10 @@
     "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 15.81,
-     "decode": 1.35,
-     "total": 17.46
+     "encode": 0.1,
+     "denoise": 16.28,
+     "decode": 1.44,
+     "total": 18.34
     },
     "predicted_seconds": 18.47,
     "memory": {
@@ -1036,8 +1036,8 @@
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:43:22",
-    "wall_seconds": 17.49,
+    "created": "2026-12-12T21:43:57",
+    "wall_seconds": 18.45,
     "psnr": Infinity,
     "same": true
    },
@@ -1062,10 +1062,10 @@
     "pixels_sha256": "a9e361bb27b82a6852ca1f3c1d15b69a5e7abf6a5068c81629825297b31f7eb8",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 18.58,
-     "decode": 1.35,
-     "total": 20.25
+     "encode": 0.11,
+     "denoise": 19.1,
+     "decode": 1.42,
+     "total": 21.12
     },
     "predicted_seconds": 21.21,
     "memory": {
@@ -1075,16 +1075,16 @@
      "torch_max_allocated_GiB": 4.68,
      "torch_max_reserved_GiB": 4.78,
      "ram_cache_GiB": 5.11,
-     "process_rss_GiB": 7.49,
-     "process_rss_peak_GiB": 7.49,
+     "process_rss_GiB": 7.48,
+     "process_rss_peak_GiB": 7.48,
      "process_rss_start_GiB": 7.41,
-     "process_private_peak_GiB": 1.36,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:43:43",
-    "wall_seconds": 20.27,
+    "created": "2026-12-12T21:44:19",
+    "wall_seconds": 21.14,
     "psnr": Infinity,
     "same": true
    },
@@ -1109,10 +1109,10 @@
     "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 21.28,
-     "decode": 1.33,
-     "total": 22.93
+     "encode": 0.03,
+     "denoise": 21.89,
+     "decode": 1.42,
+     "total": 23.98
     },
     "predicted_seconds": 23.94,
     "memory": {
@@ -1122,16 +1122,16 @@
      "torch_max_allocated_GiB": 4.68,
      "torch_max_reserved_GiB": 4.78,
      "ram_cache_GiB": 5.11,
-     "process_rss_GiB": 7.49,
-     "process_rss_peak_GiB": 7.49,
+     "process_rss_GiB": 7.48,
+     "process_rss_peak_GiB": 7.48,
      "process_rss_start_GiB": 7.41,
-     "process_private_peak_GiB": 1.36,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 8,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:44:06",
-    "wall_seconds": 22.95,
+    "created": "2026-12-12T21:44:44",
+    "wall_seconds": 24.0,
     "psnr": Infinity,
     "same": true
    },
@@ -1156,10 +1156,10 @@
     "pixels_sha256": "fee27dabdbb2b20bccda28852b973a0c4f64b67e03d1af535b0b89c6e4f78ce8",
     "seconds": {
      "load": 0.0,
-     "encode": 3.45,
-     "denoise": 7.67,
-     "decode": 0.41,
-     "total": 12.2
+     "encode": 4.05,
+     "denoise": 8.76,
+     "decode": 0.52,
+     "total": 14.58
     },
     "predicted_seconds": 10.21,
     "memory": {
@@ -1169,16 +1169,16 @@
      "torch_max_allocated_GiB": 4.67,
      "torch_max_reserved_GiB": 4.7,
      "ram_cache_GiB": 5.15,
-     "process_rss_GiB": 7.48,
-     "process_rss_peak_GiB": 7.48,
+     "process_rss_GiB": 7.47,
+     "process_rss_peak_GiB": 7.47,
      "process_rss_start_GiB": 4.96,
      "process_private_peak_GiB": 1.3,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:44:19",
-    "wall_seconds": 12.2,
+    "created": "2026-12-12T21:44:59",
+    "wall_seconds": 14.59,
     "psnr": Infinity,
     "same": true
    },
@@ -1203,10 +1203,10 @@
     "pixels_sha256": "09014b363159e1c9c9fdc46a8396bd18ca3228836ef2718b2dd15f8b19e7265b",
     "seconds": {
      "load": 0.0,
-     "encode": 3.49,
-     "denoise": 12.72,
-     "decode": 1.49,
-     "total": 18.01
+     "encode": 2.72,
+     "denoise": 12.95,
+     "decode": 1.64,
+     "total": 17.78
     },
     "predicted_seconds": 17.68,
     "memory": {
@@ -1216,16 +1216,16 @@
      "torch_max_allocated_GiB": 4.67,
      "torch_max_reserved_GiB": 4.78,
      "ram_cache_GiB": 5.15,
-     "process_rss_GiB": 7.54,
-     "process_rss_peak_GiB": 7.54,
+     "process_rss_GiB": 7.53,
+     "process_rss_peak_GiB": 7.53,
      "process_rss_start_GiB": 7.47,
      "process_private_peak_GiB": 1.36,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:44:37",
-    "wall_seconds": 18.03,
+    "created": "2026-12-12T21:45:17",
+    "wall_seconds": 17.86,
     "psnr": Infinity,
     "same": true
    },
@@ -1250,10 +1250,10 @@
     "pixels_sha256": "221db4fcefe3437f341dd1f789a25a2db0a4ecfe8ac209370d85901f2901eda7",
     "seconds": {
      "load": 0.0,
-     "encode": 3.49,
-     "denoise": 15.68,
-     "decode": 1.52,
-     "total": 20.98
+     "encode": 3.13,
+     "denoise": 15.87,
+     "decode": 1.69,
+     "total": 21.5
     },
     "predicted_seconds": 20.65,
     "memory": {
@@ -1271,8 +1271,8 @@
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:44:59",
-    "wall_seconds": 21.01,
+    "created": "2026-12-12T21:45:40",
+    "wall_seconds": 21.58,
     "psnr": Infinity,
     "same": true
    },
@@ -1297,10 +1297,10 @@
     "pixels_sha256": "cab901658f60049eeaa33435a3c4461a609c3100e7d3817eec211f93173b2133",
     "seconds": {
      "load": 0.0,
-     "encode": 6.0,
-     "denoise": 69.02,
-     "decode": 9.14,
-     "total": 85.17
+     "encode": 6.22,
+     "denoise": 69.56,
+     "decode": 12.73,
+     "total": 90.38
     },
     "predicted_seconds": 82.79,
     "memory": {
@@ -1310,16 +1310,16 @@
      "torch_max_allocated_GiB": 4.4,
      "torch_max_reserved_GiB": 4.83,
      "ram_cache_GiB": 1.12,
-     "process_rss_GiB": 3.57,
+     "process_rss_GiB": 3.59,
      "process_rss_peak_GiB": 7.62,
      "process_rss_start_GiB": 3.5,
-     "process_private_peak_GiB": 1.52,
+     "process_private_peak_GiB": 1.6,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:46:24",
-    "wall_seconds": 85.27,
+    "created": "2026-12-12T21:47:11",
+    "wall_seconds": 90.65,
     "psnr": Infinity,
     "same": true
    },
@@ -1344,10 +1344,10 @@
     "pixels_sha256": "0397d56ccf94dedf924f953d5a342c7f83acd85ead0a1e0f3e1abf6202295011",
     "seconds": {
      "load": 0.0,
-     "encode": 0.03,
-     "denoise": 18.26,
-     "decode": 1.3,
-     "total": 19.87
+     "encode": 0.12,
+     "denoise": 19.38,
+     "decode": 1.5,
+     "total": 21.78
     },
     "predicted_seconds": 22.57,
     "memory": {
@@ -1365,8 +1365,8 @@
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:46:46",
-    "wall_seconds": 19.89,
+    "created": "2026-12-12T21:47:37",
+    "wall_seconds": 21.81,
     "psnr": Infinity,
     "same": true
    }
@@ -1392,11 +1392,11 @@
     "exact": true,
     "pixels_sha256": "662519642e1aa207036f95a8476c49536e7a6d23bbb9e1d8a5491c03df42ad7d",
     "seconds": {
-     "load": 1.04,
-     "encode": 6.46,
-     "denoise": 6.59,
-     "decode": 1.03,
-     "total": 15.68
+     "load": 2.72,
+     "encode": 8.72,
+     "denoise": 7.08,
+     "decode": 1.22,
+     "total": 21.1
     },
     "predicted_seconds": 13.81,
     "memory": {
@@ -1414,8 +1414,8 @@
     },
     "steps": 2,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:47:10",
-    "wall_seconds": 15.92,
+    "created": "2026-12-12T21:48:19",
+    "wall_seconds": 21.7,
     "psnr": Infinity,
     "same": true
    },
@@ -1440,10 +1440,10 @@
     "pixels_sha256": "6cb36e7eaf32e02bd974fd67a30160badd067774a0a0694742027591e35fd191",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 11.52,
-     "decode": 0.94,
-     "total": 12.77
+     "encode": 0.1,
+     "denoise": 12.09,
+     "decode": 1.04,
+     "total": 14.02
     },
     "predicted_seconds": 13.06,
     "memory": {
@@ -1461,8 +1461,8 @@
     },
     "steps": 4,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:47:23",
-    "wall_seconds": 12.8,
+    "created": "2026-12-12T21:48:34",
+    "wall_seconds": 14.1,
     "psnr": Infinity,
     "same": true
    },
@@ -1487,10 +1487,10 @@
     "pixels_sha256": "fd1493ca0aa8029547f632da6d18642d3213fc42c79a1cb3e2226c318e87d6bc",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 14.39,
-     "decode": 0.94,
-     "total": 15.64
+     "encode": 0.09,
+     "denoise": 15.11,
+     "decode": 1.03,
+     "total": 16.93
     },
     "predicted_seconds": 15.83,
     "memory": {
@@ -1500,16 +1500,16 @@
      "torch_max_allocated_GiB": 2.1,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.11,
-     "process_rss_GiB": 7.47,
-     "process_rss_peak_GiB": 7.47,
+     "process_rss_GiB": 7.49,
+     "process_rss_peak_GiB": 7.49,
      "process_rss_start_GiB": 7.41,
-     "process_private_peak_GiB": 1.35,
+     "process_private_peak_GiB": 1.36,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:47:39",
-    "wall_seconds": 15.66,
+    "created": "2026-12-12T21:48:52",
+    "wall_seconds": 17.06,
     "psnr": Infinity,
     "same": true
    },
@@ -1534,10 +1534,10 @@
     "pixels_sha256": "d90d45bea1ff89e66a4d5aa12f7f74750d63c0f105fb54deb85f89021555dd01",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 17.35,
-     "decode": 0.94,
-     "total": 18.61
+     "encode": 0.1,
+     "denoise": 18.09,
+     "decode": 1.1,
+     "total": 19.97
     },
     "predicted_seconds": 18.59,
     "memory": {
@@ -1547,16 +1547,16 @@
      "torch_max_allocated_GiB": 2.1,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.11,
-     "process_rss_GiB": 7.49,
-     "process_rss_peak_GiB": 7.49,
+     "process_rss_GiB": 7.48,
+     "process_rss_peak_GiB": 7.48,
      "process_rss_start_GiB": 7.41,
-     "process_private_peak_GiB": 1.36,
+     "process_private_peak_GiB": 1.35,
      "rss_metric": "rss"
     },
     "steps": 6,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:47:58",
-    "wall_seconds": 18.64,
+    "created": "2026-12-12T21:49:13",
+    "wall_seconds": 19.99,
     "psnr": Infinity,
     "same": true
    },
@@ -1581,10 +1581,10 @@
     "pixels_sha256": "a9e361bb27b82a6852ca1f3c1d15b69a5e7abf6a5068c81629825297b31f7eb8",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 20.56,
-     "decode": 0.94,
-     "total": 21.81
+     "encode": 0.1,
+     "denoise": 21.1,
+     "decode": 1.1,
+     "total": 23.06
     },
     "predicted_seconds": 21.35,
     "memory": {
@@ -1594,16 +1594,16 @@
      "torch_max_allocated_GiB": 2.1,
      "torch_max_reserved_GiB": 2.35,
      "ram_cache_GiB": 5.11,
-     "process_rss_GiB": 7.47,
-     "process_rss_peak_GiB": 7.47,
+     "process_rss_GiB": 7.49,
+     "process_rss_peak_GiB": 7.49,
      "process_rss_start_GiB": 7.41,
-     "process_private_peak_GiB": 1.35,
+     "process_private_peak_GiB": 1.36,
      "rss_metric": "rss"
     },
     "steps": 7,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:48:20",
-    "wall_seconds": 21.83,
+    "created": "2026-12-12T21:49:37",
+    "wall_seconds": 23.09,
     "psnr": Infinity,
     "same": true
    },
@@ -1628,10 +1628,10 @@
     "pixels_sha256": "bac2da19dfda99a09a04340bfa8fc750f2357f157f33afe502d5a993f36d028c",
     "seconds": {
      "load": 0.0,
-     "encode": 0.02,
-     "denoise": 23.97,
-     "decode": 0.94,
-     "total": 25.23
+     "encode": 0.03,
+     "denoise": 24.48,
+     "decode": 1.1,
+     "total": 26.48
     },
     "predicted_seconds": 24.11,
     "memory": {
@@ -1649,8 +1649,8 @@
     },
     "steps": 8,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:48:46",
-    "wall_seconds": 25.25,
+    "created": "2026-12-12T21:50:05",
+    "wall_seconds": 26.51,
     "psnr": Infinity,
     "same": true
    },
@@ -1675,10 +1675,10 @@
     "pixels_sha256": "fee27dabdbb2b20bccda28852b973a0c4f64b67e03d1af535b0b89c6e4f78ce8",
     "seconds": {
      "load": 0.0,
-     "encode": 3.92,
-     "denoise": 9.02,
-     "decode": 0.39,
-     "total": 14.17
+     "encode": 3.31,
+     "denoise": 11.18,
+     "decode": 0.52,
+     "total": 16.93
     },
     "predicted_seconds": 11.77,
     "memory": {
@@ -1690,14 +1690,14 @@
      "ram_cache_GiB": 5.11,
      "process_rss_GiB": 7.44,
      "process_rss_peak_GiB": 7.44,
-     "process_rss_start_GiB": 4.01,
+     "process_rss_start_GiB": 4.02,
      "process_private_peak_GiB": 1.3,
      "rss_metric": "rss"
     },
     "steps": 5,
     "guidance_scale": 0.0,
-    "created": "2026-12-12T17:49:01",
-    "wall_seconds": 14.18,
+    "created": "2026-12-12T21:50:23",
+    "wall_seconds": 16.93,
     "psnr": Infinity,
     "same": true
    }

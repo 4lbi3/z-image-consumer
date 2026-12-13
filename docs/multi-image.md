@@ -107,6 +107,10 @@ keeps its 36 hidden states until its last layer: 96 MiB per extra prompt
   `group_reserve(tokens, N)`: a larger group keeps fewer blocks resident. The smallest VRAM
   budget grows by the same amount (`minimum_vram_gib`); the text encoder's slots by
   `text_group_reserve`.
+- **The decode.** When the first image is decoded, the latents and the prompts of all the others
+  are in VRAM: 6 MiB each at 1024² with 512 tokens. `vae_live` leaves room for them, in the plan
+  and in the run, so both place the same tensors in host RAM
+  ([measured](evidence/img2img/vast-review/groups.json)).
 - **Time.** The same event simulation (`simulate`), with each unit's compute multiplied by N
   and its bytes read once: the disk time is the single image's, the compute N times. The
   text pass reads the layers once and computes every prompt; the fixed costs per step, the

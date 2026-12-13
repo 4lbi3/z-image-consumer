@@ -1,0 +1,158 @@
+[
+ {
+  "images": 1,
+  "vram_gib": 2.7812,
+  "live_MiB": [
+   16.0,
+   5.9
+  ],
+  "limit_MiB": [
+   2240,
+   [
+    2240
+   ]
+  ],
+  "host_MiB": [
+   0,
+   [
+    0
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.57,
+   9.62
+  ],
+  "pixels": true,
+  "same": true
+ },
+ {
+  "images": 1,
+  "vram_gib": 2.7803,
+  "live_MiB": [
+   16.0,
+   5.9
+  ],
+  "limit_MiB": [
+   2239,
+   [
+    2239
+   ]
+  ],
+  "host_MiB": [
+   512,
+   [
+    512
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.74,
+   9.74
+  ],
+  "pixels": true,
+  "same": true
+ },
+ {
+  "images": 2,
+  "vram_gib": 2.7871,
+  "live_MiB": [
+   22.5,
+   11.9
+  ],
+  "limit_MiB": [
+   2240,
+   [
+    2240
+   ]
+  ],
+  "host_MiB": [
+   0,
+   [
+    0
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.58,
+   9.67
+  ],
+  "pixels": true,
+  "same": true
+ },
+ {
+  "images": 2,
+  "vram_gib": 2.7861,
+  "live_MiB": [
+   22.5,
+   11.9
+  ],
+  "limit_MiB": [
+   2239,
+   [
+    2239
+   ]
+  ],
+  "host_MiB": [
+   512,
+   [
+    512
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.74,
+   9.83
+  ],
+  "pixels": true,
+  "same": true
+ },
+ {
+  "images": 8,
+  "vram_gib": 2.8252,
+  "live_MiB": [
+   61.5,
+   47.9
+  ],
+  "limit_MiB": [
+   2240,
+   [
+    2240
+   ]
+  ],
+  "host_MiB": [
+   0,
+   [
+    0
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.59,
+   10.03
+  ],
+  "pixels": true,
+  "same": true
+ },
+ {
+  "images": 8,
+  "vram_gib": 2.8242,
+  "live_MiB": [
+   61.5,
+   47.9
+  ],
+  "limit_MiB": [
+   2239,
+   [
+    2239
+   ]
+  ],
+  "host_MiB": [
+   512,
+   [
+    512
+   ]
+  ],
+  "ram_peak_GiB": [
+   9.71,
+   9.9
+  ],
+  "pixels": true,
+  "same": true
+ }
+]

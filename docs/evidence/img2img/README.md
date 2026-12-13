@@ -16,8 +16,9 @@ Results of `tools/img2img_check.py` ([docs/img2img.md](../../img2img.md)): per i
   - `circuits.json`: every profile forced, by `transformer-text encoder` (`-exact-2048`, `-tiles-2048`: the decode at 2048²).
   - `api.json`: the same through the server.
   - `step-cache.json`: ConvRot with each step skipped in turn; not in the product.
-- `vast-review/`: the VAST, December 12, after the fixes of 0.3.0's external review, 8 GiB of RAM unless noted:
+- `vast-review/`: the VAST, December 12, after the fixes of 0.3.0's external reviews, 8 GiB of RAM unless noted. `exact.json`, `limits.json` and `groups.json` are with the code after the second one:
   - `reference.json`: the original, run again; `exact.json`: the exact mode against it, by transformer and GiB of VRAM.
   - `encoder.json`: the VAE encoder alone, the original's output and ours at each VRAM limit (`tools/img2img_check.py encoder`). `device_peak_MiB` counts the tensors of the encode, sampled at each operation.
   - `encoded.json`: each image from its own encoding and from the one that another seed left (`tools/img2img_speed.py encoded`).
   - `limits.json`: pairs of the planner's figure and the run's, for the encode and the decode, with 14 GiB of RAM (`tools/img2img_check.py limits`). `gpu_peak_GiB` is PyTorch's count, which includes a decode's workspace placed in host RAM: that is why it can pass the budget.
+  - `groups.json`: the decode of text to image groups of 1, 2 and 8 images of 1024² with prompts of 512 tokens, 10 GiB of RAM, at two budgets 1 MiB apart, the ones between which 512 MiB go to host RAM (`tools/img2img_check.py groups`): pairs of the planner's figure and the run's. `live_MiB` is what the allocator held at the first decode beside the VAE and its input. `pixels`: each image has the same pixels at every budget and group size. The RAM peaks are up to 0.44 GiB above the plan's, and one, 10.03 GiB, above the budget: several groups had run in the process.
